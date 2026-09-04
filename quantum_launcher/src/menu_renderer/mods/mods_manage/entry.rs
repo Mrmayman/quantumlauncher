@@ -1,6 +1,6 @@
 use iced::{
     Alignment, Length,
-    widget::{self, row, tooltip::Position},
+    widget::{self, column, row, tooltip::Position},
 };
 use ql_mod_manager::store::{ModConfig, ModId, ModIndex, QueryType, SelectedMod};
 
@@ -262,10 +262,7 @@ impl MenuEditMods {
 }
 
 fn empty_icon() -> Element<'static> {
-    widget::Column::new()
-        .width(ICON_SIZE)
-        .height(ICON_SIZE)
-        .into()
+    column![].width(ICON_SIZE).height(ICON_SIZE).into()
 }
 
 fn mod_toggler_or_indicator<'a>(

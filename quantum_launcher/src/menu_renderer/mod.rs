@@ -308,9 +308,7 @@ fn sidebar<'a>(
 ) -> widget::Container<'a, Message, LauncherTheme> {
     widget::container(
         column![
-            widget::Column::new()
-                .push_maybe(header)
-                .padding(PADDING_NOT_BOTTOM),
+            column![].push_maybe(header).padding(PADDING_NOT_BOTTOM),
             widget::scrollable(widget::column(children))
                 .style(LauncherTheme::style_scrollable_flat_extra_dark)
                 .height(Length::Fill)
