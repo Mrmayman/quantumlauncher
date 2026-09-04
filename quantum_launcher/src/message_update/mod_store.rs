@@ -4,9 +4,7 @@ use iced::{Task, futures::executor::block_on, widget::scrollable::AbsoluteOffset
 use ql_core::{
     InstanceConfigJson, InstanceKind, IntoStringError, JsonFileError, err, json::VersionDetails,
 };
-use ql_mod_manager::store::{
-    self, ModId, ModIndex, Query, QueryType, StoreBackendType, get_description,
-};
+use ql_mod_manager::store::{self, ModId, ModIndex, Query, QueryType, StoreBackendType};
 
 use crate::state::{
     InstallModsMessage, Launcher, MenuCurseforgeManualDownload, MenuModsDownload, Message,
@@ -87,7 +85,7 @@ impl Launcher {
                     }
                 }
             }
-            InstallModsMessage::Open => match block_on(self.open_mods_store()) {
+            InstallModsMessage::Open => match block_on(self.mod_store_open()) {
                 Ok(command) => return command,
                 Err(err) => self.set_error(err),
             },
@@ -107,48 +105,7 @@ impl Launcher {
                 }
             }
             InstallModsMessage::Click(i) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.opened_mod = Some(i);
-                    menu.reload_description(&mut self.images);
-                    if let Some(results) = &menu.results {
-                        let hit = results.mods.get(i).unwrap();
-                        if !menu
-                            .mod_descriptions
-                            .contains_key(&ModId::from_pair(&hit.id, results.backend))
-                        {
-                            let backend = menu.backend;
-                            let id = ModId::from_pair(&hit.id, backend);
-
-                            let t1 = Task::perform(get_description(id.clone()), |n| {
-                                InstallModsMessage::LoadedDescription(n.strerr()).into()
-                            });
-                            let id2 = id.clone();
-                            let id3 = id.clone();
-                            let t2 = Task::perform(
-                                async move { store::get_info(&id2).await },
-                                move |n| {
-                                    let id = id.clone();
-                                    InstallModsMessage::LoadedExtendedInfo(
-                                        n.strerr().map(move |n| (id, n)),
-                                    )
-                                    .into()
-                                },
-                            );
-                            let instance = self.instance().clone();
-                            let include = self.config.show_incompatible_mod_versions;
-                            let version_id = id3.clone();
-                            let t3 = Task::perform(
-                                async move {
-                                    store::get_versions(&version_id, &instance, include, false)
-                                        .await
-                                        .map(|v| (version_id, v))
-                                },
-                                |n| InstallModsMessage::VersionsLoaded(n.strerr()).into(),
-                            );
-                            return Task::batch([t1, t2, t3]);
-                        }
-                    }
-                }
+                return self.mod_store_expand_details(i);
             }
             InstallModsMessage::BackToMainScreen => {
                 if let State::ModsDownload(menu) = &mut self.state {
@@ -181,7 +138,7 @@ impl Launcher {
                 }
             }
             InstallModsMessage::Download(index) => {
-                return self.mod_download(index);
+                return self.mod_store_click_download(index);
             }
             InstallModsMessage::SelectVersion(version) => {
                 if let State::ModsDownload(menu) = &mut self.state {
@@ -316,7 +273,7 @@ impl Launcher {
                     return Task::none();
                 }
 
-                return match block_on(self.open_mods_store()) {
+                return match block_on(self.mod_store_open()) {
                     Ok(task) => task,
                     Err(err) => {
                         self.set_error(err);
@@ -426,7 +383,55 @@ impl Launcher {
         Task::none()
     }
 
-    async fn open_mods_store(&mut self) -> Result<Task<Message>, JsonFileError> {
+    fn mod_store_expand_details(&mut self, i: usize) -> Task<Message> {
+        let State::ModsDownload(menu) = &mut self.state else {
+            return Task::none();
+        };
+        menu.opened_mod = Some(i);
+        menu.reload_description(&mut self.images);
+        let Some(results) = &menu.results else {
+            return Task::none();
+        };
+        let Some(hit) = results.mods.get(i) else {
+            return Task::none();
+        };
+        if menu
+            .mod_descriptions
+            .contains_key(&ModId::from_pair(&hit.id, results.backend))
+        {
+            // Already Loaded
+            return Task::none();
+        }
+        let backend = menu.backend;
+
+        let id = ModId::from_pair(&hit.id, backend);
+        let t_get_description = Task::perform(store::get_description(id.clone()), |n| {
+            InstallModsMessage::LoadedDescription(n.strerr()).into()
+        });
+
+        let id2 = id.clone();
+        let id3 = id.clone();
+        let t_get_info = Task::perform(async move { store::get_info(&id2).await }, move |n| {
+            let id = id3.clone();
+            InstallModsMessage::LoadedExtendedInfo(n.strerr().map(move |n| (id, n))).into()
+        });
+
+        let instance = self.instance().clone();
+        let include = self.config.show_incompatible_mod_versions;
+        let version_id = id.clone();
+        let t_get_versions = Task::perform(
+            async move {
+                store::get_versions(&version_id, &instance, include, false)
+                    .await
+                    .map(|v| (version_id, v))
+            },
+            |n| InstallModsMessage::VersionsLoaded(n.strerr()).into(),
+        );
+
+        Task::batch([t_get_description, t_get_info, t_get_versions])
+    }
+
+    async fn mod_store_open(&mut self) -> Result<Task<Message>, JsonFileError> {
         let instance = self.instance();
 
         let config = InstanceConfigJson::read(instance).await?;
@@ -475,7 +480,7 @@ impl Launcher {
         Ok(command)
     }
 
-    fn mod_download(&mut self, index: usize) -> Task<Message> {
+    fn mod_store_click_download(&mut self, index: usize) -> Task<Message> {
         let selected_instance = self.instance().clone();
         let State::ModsDownload(menu) = &mut self.state else {
             return Task::none();
