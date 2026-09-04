@@ -95,7 +95,8 @@ pub struct LauncherConfig {
     /// Default: `true`
     // Since: v0.4.2
     #[serde(rename = "antialiasing")]
-    pub ui_antialiasing: Option<bool>,
+    #[serde(default = "btrue")]
+    pub ui_antialiasing: bool,
     /// Many launcher window related config options.
     // Since: v0.4.2
     pub window: Option<WindowProperties>,
@@ -140,7 +141,7 @@ impl Default for LauncherConfig {
             do_cache: true,
             show_incompatible_mod_versions: false,
             java_installs: Some(Vec::new()),
-            ui_antialiasing: Some(true),
+            ui_antialiasing: true,
             account_selected: None,
             window: None,
             global_settings: None,

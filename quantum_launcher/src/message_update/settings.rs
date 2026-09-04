@@ -82,7 +82,7 @@ impl Launcher {
                 Err(err) => self.set_error(err),
             },
             LauncherSettingsMessage::ToggleAntialiasing(t) => {
-                self.config.ui_antialiasing = Some(t);
+                self.config.ui_antialiasing = t;
             }
             LauncherSettingsMessage::ToggleWindowSize(t) => {
                 self.config.c_window().save_window_size = t;
