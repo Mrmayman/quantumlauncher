@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-use super::{Backend, CurseforgeNotAllowed, ModError, Query, SearchResult};
+use super::{Backend, CurseforgeNotAllowed, ModError, Query, SearchResult, delete_mods};
 
 mod download;
 mod info;
@@ -26,97 +26,6 @@ mod search;
 mod versions;
 
 pub struct ModrinthBackend;
-
-impl ModrinthBackend {
-    pub async fn get_versions(
-        id: &str,
-        instance: &Instance,
-        include_incompatible: bool,
-        all_versions: bool,
-    ) -> Result<Vec<ModVersionInfo>, ModError> {
-        let details = ql_core::json::VersionDetails::load(instance).await?;
-        let config = ql_core::InstanceConfigJson::read(instance).await?;
-        let installed_ver = details.get_id();
-        let loader = config.mod_type.to_modrinth_str();
-
-        let first_page_ids = if include_incompatible && !all_versions {
-            ModVersion::download_page(id, 0)
-                .await?
-                .into_iter()
-                .map(|version| version.id)
-                .collect()
-        } else {
-            HashSet::new()
-        };
-
-        let versions = ModVersion::download_all(id).await?;
-        Ok(versions
-            .into_iter()
-            .filter_map(|v| {
-                let compatible = v.game_versions.iter().any(|ver| *ver == installed_ver)
-                    && (config.mod_type.is_vanilla() || v.loaders.iter().any(|n| n == loader));
-                let visible = if include_incompatible && !all_versions {
-                    first_page_ids.contains(&v.id) || compatible
-                } else {
-                    include_incompatible || compatible
-                };
-                visible.then_some(ModVersionInfo {
-                    id: v.id,
-                    name: v.name.to_string(),
-                    date_published: v.date_published,
-                    game_versions: v.game_versions,
-                    loaders: v.loaders,
-                    compatible,
-                })
-            })
-            .collect())
-    }
-
-    pub async fn download_version(
-        id: &str,
-        version_id: &str,
-        instance: &Instance,
-        sender: Option<Sender<GenericProgress>>,
-    ) -> Result<HashSet<CurseforgeNotAllowed>, ModError> {
-        if let Some(sender) = &sender {
-            _ = sender.send(GenericProgress {
-                done: 0,
-                total: 3,
-                message: Some("Preparing selected version".to_owned()),
-                has_finished: false,
-            });
-        }
-        let project = crate::store::get_info(&ModId::Modrinth(Arc::from(id))).await?;
-        crate::store::delete_mod_named(&project.title, instance.clone()).await?;
-        if let Some(sender) = &sender {
-            _ = sender.send(GenericProgress {
-                done: 1,
-                total: 3,
-                message: Some("Removed installed version".to_owned()),
-                has_finished: false,
-            });
-        }
-        let _guard = lock().await;
-        if let Some(sender) = &sender {
-            _ = sender.send(GenericProgress {
-                done: 2,
-                total: 3,
-                message: Some("Downloading selected version".to_owned()),
-                has_finished: false,
-            });
-        }
-        let progress_sender = sender.clone();
-        let mut downloader = download::ModDownloader::new(instance, sender).await?;
-        downloader
-            .download_version(id.into(), None, true, version_id)
-            .await?;
-        downloader.index.save(instance).await?;
-        if let Some(sender) = &progress_sender {
-            _ = sender.send(GenericProgress::finished());
-        }
-        Ok(HashSet::new())
-    }
-}
 
 impl Backend for ModrinthBackend {
     async fn search(query: Query, offset: usize) -> Result<SearchResult, ModError> {
@@ -136,9 +45,8 @@ impl Backend for ModrinthBackend {
                     downloads: entry.downloads,
                     internal_name: entry.slug,
                     project_type: entry.project_type,
-                    id: entry.project_id,
+                    id: ModId::Modrinth(entry.project_id),
                     icon_url: entry.icon_url,
-                    backend: StoreBackendType::Modrinth,
                     gallery: entry
                         .gallery
                         .into_iter()
@@ -149,6 +57,7 @@ impl Backend for ModrinthBackend {
                         })
                         .collect(),
                     urls: Vec::new(),
+                    is_complete_info: false, // Lacking urls
                 })
                 .collect(),
             start_time: instant,
@@ -201,6 +110,50 @@ impl Backend for ModrinthBackend {
             download_version.date_published,
             download_version.version_number,
         ))
+    }
+
+    async fn get_versions(
+        id: &str,
+        version_info: Option<(String, Loader)>,
+    ) -> Result<Vec<ModVersionInfo>, ModError> {
+        let versions = ModVersion::download_all(id).await?;
+        Ok(versions
+            .into_iter()
+            .filter_map(|v| {
+                let compatible = version_info.as_ref().is_none_or(|(installed_ver, loader)| {
+                    v.game_versions.iter().any(|ver| ver == installed_ver)
+                        && (loader.is_vanilla()
+                            || v.loaders.iter().any(|n| n == loader.to_modrinth_str()))
+                });
+                let visible = version_info.is_none() || compatible;
+                visible.then_some(ModVersionInfo {
+                    id: v.id,
+                    name: v.name.to_string(),
+                    date_published: v.date_published,
+                    game_versions: v.game_versions,
+                    loaders: v.loaders,
+                    compatible,
+                })
+            })
+            .collect())
+    }
+
+    async fn download_specific_version(
+        id: &str,
+        version_id: &str,
+        instance: &Instance,
+        sender_for_modpack: Option<Sender<GenericProgress>>,
+    ) -> Result<HashSet<CurseforgeNotAllowed>, ModError> {
+        let modid = ModId::Modrinth(Arc::from(id));
+        delete_mods(vec![modid], instance.clone(), true).await?;
+
+        let _guard = lock().await;
+        let mut downloader = download::ModDownloader::new(instance, sender_for_modpack).await?;
+        downloader
+            .download_version(id.into(), None, true, version_id)
+            .await?;
+        downloader.index.save(instance).await?;
+        Ok(HashSet::new())
     }
 
     async fn download(
@@ -339,10 +292,10 @@ impl Backend for ModrinthBackend {
             downloads: info.downloads,
             internal_name: info.slug,
             project_type: info.project_type,
-            id: info.id,
+            id: ModId::Modrinth(info.id),
             icon_url: info.icon_url,
-            backend: StoreBackendType::Modrinth,
             gallery: info.gallery.into_iter().map(GalleryItem::from).collect(),
+            is_complete_info: true,
         })
     }
 
@@ -359,10 +312,10 @@ impl Backend for ModrinthBackend {
                     downloads: info.downloads,
                     internal_name: info.slug,
                     project_type: info.project_type,
-                    id: info.id,
+                    id: ModId::Modrinth(info.id),
                     icon_url: info.icon_url,
-                    backend: StoreBackendType::Modrinth,
                     gallery: info.gallery.into_iter().map(GalleryItem::from).collect(),
+                    is_complete_info: true,
                 }
             })
             .collect())

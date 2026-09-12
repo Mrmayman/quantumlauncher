@@ -4,11 +4,12 @@ use iced::{Task, futures::executor::block_on, widget::scrollable::AbsoluteOffset
 use ql_core::{
     InstanceConfigJson, InstanceKind, IntoStringError, JsonFileError, err, json::VersionDetails,
 };
-use ql_mod_manager::store::{self, ModId, ModIndex, Query, QueryType, StoreBackendType};
+use ql_mod_manager::store::{self, ModIndex, Query, QueryType, StoreBackendType};
 
 use crate::state::{
-    InstallModsMessage, Launcher, MenuCurseforgeManualDownload, MenuModsDownload, Message,
-    ModCategoryState, ModOperation, ProgressBar, State,
+    DescriptionCache, InstallModsMessage, Launcher, MenuCurseforgeManualDownload,
+    MenuModDescription, MenuModsDownload, Message, ModCategoryState, ModOperation, ProgressBar,
+    State,
 };
 
 impl Launcher {
@@ -19,21 +20,13 @@ impl Launcher {
         );
 
         match message {
-            InstallModsMessage::LoadedDescription(Err(err))
-            | InstallModsMessage::LoadedExtendedInfo(Err(err))
-            | InstallModsMessage::DownloadComplete(Err(err))
+            InstallModsMessage::DownloadComplete(Err(err))
             | InstallModsMessage::SearchResult(Err(err))
             | InstallModsMessage::IndexUpdated(Err(err))
             | InstallModsMessage::UninstallComplete(Err(err))
             | InstallModsMessage::DownloadCompleteToStore(Err(err)) => {
                 self.set_error(err);
             }
-            InstallModsMessage::VersionsLoaded(Ok((_id, versions))) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.versions = Some(Ok(versions));
-                }
-            }
-            InstallModsMessage::VersionsLoaded(Err(err)) => self.set_error(err),
 
             InstallModsMessage::SearchResult(Ok(search)) => {
                 if let State::ModsDownload(menu) = &mut self.state {
@@ -89,163 +82,26 @@ impl Launcher {
                 Ok(command) => return command,
                 Err(err) => self.set_error(err),
             },
-            InstallModsMessage::TickDesc(update_msg) => {
-                if let State::ModsDownload(MenuModsDownload {
-                    description: Some(description),
-                    ..
-                }) = &mut self.state
-                {
-                    description.update(update_msg);
-                }
-            }
             InstallModsMessage::SearchInput(input) => {
                 if let State::ModsDownload(menu) = &mut self.state {
                     menu.query = input;
                     return menu.search_store(is_server, 0);
                 }
             }
-            InstallModsMessage::Click(i) => {
+            InstallModsMessage::DescriptionOpen(i) => {
                 return self.mod_store_expand_details(i);
             }
             InstallModsMessage::BackToMainScreen => {
                 if let State::ModsDownload(menu) = &mut self.state {
-                    menu.opened_mod = None;
-                    menu.description = None;
-                    menu.show_all_versions = false;
+                    menu.description_menu = None;
                     return iced::widget::scrollable::scroll_to(
                         iced::widget::scrollable::Id::new("MenuModsDownload:main:mods_list"),
                         menu.scroll_offset,
                     );
                 }
             }
-            InstallModsMessage::LoadedDescription(Ok((id, description))) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.mod_descriptions.insert(id, description);
-                    menu.reload_description(&mut self.images);
-                }
-            }
-            InstallModsMessage::LoadedExtendedInfo(Ok((id, info))) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    if let Some(res) = &mut menu.results {
-                        for m in &mut res.mods {
-                            // Fill in that mod's entry with extended info
-                            if m.get_id() == id {
-                                *m = info;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
             InstallModsMessage::Download(index) => {
                 return self.mod_store_click_download(index);
-            }
-            InstallModsMessage::SelectVersion(version) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.selected_version = Some(version);
-                }
-            }
-            InstallModsMessage::DownloadVersion(version) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.selected_version = Some(version);
-                }
-                return self.update_install_mods(InstallModsMessage::DownloadSelectedVersion);
-            }
-            InstallModsMessage::SetVersionGameFilter(filter) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.version_game_filter = filter;
-                }
-            }
-            InstallModsMessage::SetVersionLoaderFilter(filter) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.version_loader_filter = filter;
-                }
-            }
-            InstallModsMessage::ShowAllVersions => {
-                let Some((version_id, instance, include)) = (|| {
-                    if let State::ModsDownload(menu) = &mut self.state {
-                        let index = menu.opened_mod?;
-                        let hit = menu.results.as_ref()?.mods.get(index)?;
-                        menu.show_all_versions = true;
-                        menu.versions = None;
-                        Some((
-                            ModId::from_pair(&hit.id, menu.backend),
-                            self.instance().clone(),
-                            self.config.show_incompatible_mod_versions,
-                        ))
-                    } else {
-                        None
-                    }
-                })() else {
-                    return Task::none();
-                };
-                return Task::perform(
-                    async move {
-                        store::get_versions(&version_id, &instance, include, true)
-                            .await
-                            .map(|versions| (version_id, versions))
-                    },
-                    |n| InstallModsMessage::VersionsLoaded(n.strerr()).into(),
-                );
-            }
-            InstallModsMessage::BackFromVersions => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.show_all_versions = false;
-                }
-            }
-            InstallModsMessage::DownloadSelectedVersion => {
-                let Some((id, version)) = (|| -> Option<(ModId, String)> {
-                    if let State::ModsDownload(menu) = &self.state {
-                        let version = menu.selected_version.clone()?;
-                        let index = menu.opened_mod?;
-                        let hit = menu.results.as_ref()?.mods.get(index)?;
-                        Some((ModId::from_pair(&hit.id, menu.backend), version))
-                    } else {
-                        None
-                    }
-                })() else {
-                    return Task::none();
-                };
-                let incompatible = if let State::ModsDownload(menu) = &self.state {
-                    menu.selected_version
-                        .as_deref()
-                        .and_then(|id| {
-                            menu.versions
-                                .as_ref()?
-                                .as_ref()
-                                .ok()?
-                                .iter()
-                                .find(|v| v.id.as_ref() == id)
-                        })
-                        .is_some_and(|v| !v.compatible)
-                } else {
-                    false
-                };
-                if incompatible {
-                    self.state = State::ConfirmAction {
-                        msg1: "download an incompatible mod version".to_owned(),
-                        msg2: "This version may not work with this Minecraft version or loader. Continue anyway?".to_owned(),
-                        yes: InstallModsMessage::DownloadSelectedVersionConfirmed(id, version).into(),
-                        no: InstallModsMessage::BackToMainScreen.into(),
-                    };
-                    return Task::none();
-                }
-                return self.update_install_mods(
-                    InstallModsMessage::DownloadSelectedVersionConfirmed(id, version),
-                );
-            }
-            InstallModsMessage::DownloadSelectedVersionConfirmed(id, version) => {
-                let instance = self.instance().clone();
-                let (sender, receiver) = std::sync::mpsc::channel();
-                self.state = State::ImportModpack(ProgressBar::with_recv(receiver));
-                return Task::perform(
-                    async move {
-                        store::download_mod_version(&id, &version, &instance, Some(sender))
-                            .await
-                            .map(|n| (id, n))
-                    },
-                    |n| InstallModsMessage::DownloadCompleteToStore(n.strerr()).into(),
-                );
             }
             InstallModsMessage::DownloadComplete(Ok((id, not_allowed))) => {
                 if !not_allowed.is_empty() {
@@ -362,14 +218,14 @@ impl Launcher {
                     return Task::none();
                 };
 
-                let mod_id = ModId::from_pair(&hit.id, results.backend);
                 mods_download_in_progress
-                    .insert(mod_id.clone(), (hit.title.clone(), ModOperation::Deleting));
-                let selected_instance = self.instance().clone();
+                    .insert(hit.id.clone(), (hit.title.clone(), ModOperation::Deleting));
+                let selected_instance = self.selected_instance.clone().unwrap();
 
-                return Task::perform(store::delete_mods(vec![mod_id], selected_instance), |n| {
-                    InstallModsMessage::UninstallComplete(n.strerr()).into()
-                });
+                return Task::perform(
+                    store::delete_mods(vec![hit.id.clone()], selected_instance, true),
+                    |n| InstallModsMessage::UninstallComplete(n.strerr()).into(),
+                );
             }
             InstallModsMessage::UninstallComplete(Ok(ids)) => {
                 if let State::ModsDownload(menu) = &mut self.state {
@@ -387,48 +243,21 @@ impl Launcher {
         let State::ModsDownload(menu) = &mut self.state else {
             return Task::none();
         };
-        menu.opened_mod = Some(i);
-        menu.reload_description(&mut self.images);
         let Some(results) = &menu.results else {
             return Task::none();
         };
         let Some(hit) = results.mods.get(i) else {
             return Task::none();
         };
-        if menu
-            .mod_descriptions
-            .contains_key(&ModId::from_pair(&hit.id, results.backend))
-        {
-            // Already Loaded
-            return Task::none();
-        }
-        let backend = menu.backend;
-
-        let id = ModId::from_pair(&hit.id, backend);
-        let t_get_description = Task::perform(store::get_description(id.clone()), |n| {
-            InstallModsMessage::LoadedDescription(n.strerr()).into()
-        });
-
-        let id2 = id.clone();
-        let id3 = id.clone();
-        let t_get_info = Task::perform(async move { store::get_info(&id2).await }, move |n| {
-            let id = id3.clone();
-            InstallModsMessage::LoadedExtendedInfo(n.strerr().map(move |n| (id, n))).into()
-        });
-
-        let instance = self.instance().clone();
-        let include = self.config.show_incompatible_mod_versions;
-        let version_id = id.clone();
-        let t_get_versions = Task::perform(
-            async move {
-                store::get_versions(&version_id, &instance, include, false)
-                    .await
-                    .map(|v| (version_id, v))
-            },
-            |n| InstallModsMessage::VersionsLoaded(n.strerr()).into(),
+        let (menu_inner, task) = MenuModDescription::load(
+            hit.id.clone(),
+            Some(hit.clone()),
+            Some(&menu.description_cache),
+            InstallModsMessage::BackToMainScreen.into(),
         );
 
-        Task::batch([t_get_description, t_get_info, t_get_versions])
+        menu.description_menu = Some(menu_inner);
+        task
     }
 
     async fn mod_store_open(&mut self) -> Result<Task<Message>, JsonFileError> {
@@ -441,31 +270,19 @@ impl Launcher {
             Box::new(VersionDetails::load(instance).await?)
         };
         let mod_index = ModIndex::load(instance).await?;
-        let version_game_filter = Some(version_json.get_id().to_owned());
-        let version_loader_filter = config
-            .mod_type
-            .not_vanilla()
-            .map(|loader| loader.to_modrinth_str().to_owned());
-
         let menu = MenuModsDownload {
+            description_menu: None,
+            description_cache: DescriptionCache::default(),
             scroll_offset: AbsoluteOffset::default(),
             config,
             version_json,
             latest_load: Instant::now(),
             query: String::new(),
             results: None,
-            opened_mod: None,
-            mod_descriptions: HashMap::new(),
             mods_download_in_progress: HashMap::new(),
             mod_index,
             is_loading_continuation: false,
             has_continuation_ended: false,
-            description: None,
-            versions: None,
-            selected_version: None,
-            version_game_filter,
-            version_loader_filter,
-            show_all_versions: false,
             categories: ModCategoryState::default(),
             force_open_source: false,
 
@@ -495,24 +312,21 @@ impl Launcher {
         };
 
         menu.mods_download_in_progress.insert(
-            ModId::from_pair(&hit.id, results.backend),
+            hit.id.clone(),
             (hit.title.clone(), ModOperation::Downloading),
         );
-
-        let project_id = hit.id.clone();
-        let backend = menu.backend;
-        let id = ModId::from_pair(&project_id, backend);
 
         if let QueryType::ModPacks = menu.query_type {
             self.state = State::ConfirmAction {
                 msg1: format!("install the modpack: {}", hit.title),
                 msg2: "This might take a while, install many files, and use a lot of network..."
                     .to_owned(),
-                yes: InstallModsMessage::InstallModpack(id).into(),
+                yes: InstallModsMessage::InstallModpack(hit.id.clone()).into(),
                 no: InstallModsMessage::Open.into(),
             };
             Task::none()
         } else {
+            let id = hit.id.clone();
             Task::perform(
                 async move {
                     store::download_mod(&id, &selected_instance, None)

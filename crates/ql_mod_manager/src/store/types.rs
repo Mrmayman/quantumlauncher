@@ -243,12 +243,14 @@ pub struct SearchMod {
     pub downloads: usize,
     pub internal_name: String,
     pub project_type: String,
-    pub id: Arc<str>,
+    pub id: ModId,
     pub icon_url: Option<String>,
-    pub backend: StoreBackendType,
 
     pub gallery: Vec<GalleryItem>,
     pub urls: Vec<(UrlKind, String)>,
+    /// If `false`, some things like `gallery` and `urls` are unpopulated.
+    /// Get the full info using [`super::get_info`] or [`super::get_info_bulk`].
+    pub is_complete_info: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -259,13 +261,6 @@ pub struct ModVersionInfo {
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub compatible: bool,
-}
-
-impl SearchMod {
-    #[must_use]
-    pub fn get_id(&self) -> ModId {
-        ModId::from_pair(&self.id, self.backend)
-    }
 }
 
 #[derive(Deserialize, Debug, Clone)]

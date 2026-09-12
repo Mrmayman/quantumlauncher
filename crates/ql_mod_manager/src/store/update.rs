@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use chrono::Local;
@@ -7,7 +8,7 @@ use ql_core::{GenericProgress, Instance, do_jobs, err, info, json::VersionDetail
 
 use crate::store::{get_latest_version_date, toggle_mods};
 
-use super::{ModError, ModId, ModIndex, delete_mods_for_update, download_mods_bulk};
+use super::{ModError, ModId, ModIndex, delete_mods, download_mods_bulk};
 
 #[derive(Debug, Clone)]
 pub struct ChangelogFile {
@@ -15,31 +16,40 @@ pub struct ChangelogFile {
     pub filename: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct UpdateRecord {
+    pub id: ModId,
+    pub name: Arc<str>,
+    pub version: String,
+    pub old_version: String,
+    pub manually_installed: bool,
+    pub enabled: bool,
+}
+
 pub async fn apply_updates(
     instance: Instance,
-    updates: Vec<(ModId, String)>,
+    updates: Vec<UpdateRecord>,
     progress: Option<Sender<GenericProgress>>,
     make_changelog: bool,
 ) -> Result<Option<ChangelogFile>, ModError> {
-    let mod_index = ModIndex::load(&instance).await?;
+    let update_ids: Vec<ModId> = updates.iter().map(|u| u.id.clone()).collect();
 
-    let update_ids: Vec<ModId> = updates.iter().map(|(id, _)| id.clone()).collect();
-
-    let disabled_mods: Vec<_> = update_ids
-        .iter()
-        .filter_map(|n| mod_index.mods.get_key_value(n))
-        .filter(|n| !n.1.enabled)
-        .map(|n| n.0.clone())
-        .collect();
+    // Only delete the manually-installed mods.
+    // The dependencies will be handled automatically.
+    let (ids_manual, ids_auto): (Vec<_>, Vec<_>) =
+        updates.iter().cloned().partition(|n| n.manually_installed);
+    let ids_manual: Vec<_> = ids_manual.into_iter().map(|n| n.id).collect();
+    let ids_auto: Vec<_> = ids_auto.into_iter().map(|n| n.id).collect();
 
     let changelog_entries = if make_changelog {
-        build_changelog_entries(&mod_index, &updates)
+        build_changelog_entries(&updates)
     } else {
         Vec::new()
     };
 
-    // It's as simple as that!
-    delete_mods_for_update(update_ids.clone(), instance.clone()).await?;
+    delete_mods(ids_manual, instance.clone(), true).await?;
+    delete_mods(ids_auto, instance.clone(), false).await?;
+
     download_mods_bulk(update_ids, instance.clone(), progress).await?;
 
     let mut changelog_file = None;
@@ -47,6 +57,11 @@ pub async fn apply_updates(
         changelog_file = write_changelog(changelog_entries, instance.clone()).await;
     }
 
+    let disabled_mods = updates
+        .iter()
+        .filter(|n| !n.enabled)
+        .map(|n| n.id.clone())
+        .collect();
     // Ensure disabled mods stay disabled
     toggle_mods(disabled_mods, instance).await?;
 
@@ -75,18 +90,13 @@ async fn write_changelog(entries: Vec<String>, instance: Instance) -> Option<Cha
     Some(ChangelogFile { path, filename })
 }
 
-fn build_changelog_entries(mod_index: &ModIndex, updates: &[(ModId, String)]) -> Vec<String> {
+fn build_changelog_entries(updates: &[UpdateRecord]) -> Vec<String> {
     updates
         .iter()
-        .map(|(mod_id, new_version)| {
-            let (name, old_version) = match mod_index.mods.get(mod_id) {
-                Some(mod_cfg) => (mod_cfg.name.clone(), mod_cfg.installed_version.clone()),
-                None => (mod_id.get_internal_id(), String::new()),
-            };
-
-            let name = trim(&name);
-            let old_version = trim(&old_version);
-            let new_version = trim(new_version);
+        .map(|u| {
+            let name = trim(&u.name);
+            let old_version = trim(&u.old_version);
+            let new_version = trim(&u.version);
 
             format!("- {name}: {old_version} -> {new_version}")
         })
@@ -102,7 +112,7 @@ fn trim(value: &str) -> &str {
     }
 }
 
-pub async fn check_for_updates(instance: Instance) -> Result<Vec<(ModId, String)>, ModError> {
+pub async fn check_for_updates(instance: Instance) -> Result<Vec<UpdateRecord>, ModError> {
     let index = ModIndex::load(&instance).await?;
     let version_json = VersionDetails::load(&instance).await?;
     let config = InstanceConfigJson::read(&instance).await?;
@@ -116,25 +126,28 @@ pub async fn check_for_updates(instance: Instance) -> Result<Vec<(ModId, String)
 
     let version = &version_json.get_id();
 
-    let updated_mods: Result<Vec<Option<(ModId, String)>>, ModError> = do_jobs(
-        index
-            .mods
-            .into_iter()
-            .map(|(mod_id, installed_mod)| async move {
-                if installed_mod.pinned_version.is_some() {
-                    return Ok(None);
-                }
-                let (download_version_time, download_version) =
-                    get_latest_version_date(loader, &mod_id, version).await?;
+    let updated_mods: Result<Vec<Option<UpdateRecord>>, ModError> =
+        do_jobs(index.mods.into_iter().map(|(id, info)| async move {
+            if info.pinned_version.is_some() {
+                return Ok(None);
+            }
+            let (new_version_time, version) = get_latest_version_date(loader, &id, version).await?;
 
-                let installed_version_time = installed_mod.version_release_time;
+            let existing_version_time = info.version_release_time;
 
-                Ok((download_version_time > installed_version_time)
-                    .then_some((mod_id, download_version)))
-            }),
-    )
-    .await;
-    let updated_mods: Vec<(ModId, String)> = updated_mods?.into_iter().flatten().collect();
+            Ok(
+                (new_version_time > existing_version_time).then_some(UpdateRecord {
+                    id,
+                    name: info.name.clone(),
+                    version,
+                    old_version: info.installed_version.clone(),
+                    manually_installed: info.manually_installed,
+                    enabled: info.enabled,
+                }),
+            )
+        }))
+        .await;
+    let updated_mods: Vec<UpdateRecord> = updated_mods?.into_iter().flatten().collect();
 
     if updated_mods.is_empty() {
         info!("No mod updates found");
