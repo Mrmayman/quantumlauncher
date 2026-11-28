@@ -16,7 +16,9 @@ use crate::export::{
 #[derive(Serialize)]
 struct CurseForgeModpackManifest {
     minecraft: CurseForgeMinecraftConfig,
+    #[serde(rename = "manifestType")]
     manifest_type: String,
+    #[serde(rename = "manifestVersion")]
     manifest_version: u32,
     name: String,
     version: String,
@@ -29,6 +31,7 @@ struct CurseForgeModpackManifest {
 #[derive(Serialize)]
 struct CurseForgeMinecraftConfig {
     version: String,
+    #[serde(rename = "modLoaders")]
     mod_loaders: Vec<CurseForgeModLoader>,
 }
 
@@ -40,7 +43,9 @@ struct CurseForgeModLoader {
 
 #[derive(Serialize)]
 struct CurseForgeFileEntry {
+    #[serde(rename = "projectID")]
     project_id: u64,
+    #[serde(rename = "fileID")]
     file_id: u64,
     required: bool,
 }
@@ -126,7 +131,7 @@ pub async fn export_curseforge_modpack(
     )
     ?;
 
-    package_format_1_modpack("manifest".to_string(), json_data, zip_path, overrides)
+    package_format_1_modpack("manifest.json".to_string(), json_data, zip_path, overrides)
         .await
         ?;
 
