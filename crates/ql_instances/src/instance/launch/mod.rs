@@ -1,4 +1,5 @@
 use error::GameLaunchError;
+use owo_colors::OwoColorize;
 use ql_auth::AccountData;
 use ql_core::{
     GenericProgress, Instance, LaunchedProcess, err, flags::redact_sensitive_info, info,
@@ -88,7 +89,10 @@ pub async fn launch(
     );
     java_arguments.push(main_class);
 
-    info!("Java args: {java_arguments:?}\n");
+    info!(
+        "Java args: {}\n",
+        java_arguments.join(" ").to_string().bright_black()
+    );
 
     print_censored_args(auth.as_ref(), &mut game_arguments);
 
@@ -113,7 +117,10 @@ pub async fn launch(
 
 fn print_censored_args(auth: Option<&AccountData>, game_arguments: &mut Vec<String>) {
     if !redact_sensitive_info() {
-        info!("Game args: {:?}\n", game_arguments);
+        info!(
+            "Game args: {}\n",
+            game_arguments.join(" ").to_string().bright_black()
+        );
         return;
     }
 
@@ -128,7 +135,7 @@ fn print_censored_args(auth: Option<&AccountData>, game_arguments: &mut Vec<Stri
                             .and_then(|n| n.access_token.clone())
                             .unwrap_or_default(),
                         |args| {
-                            info!("Game args: {:?}\n", args);
+                            info!("Game args: {}\n", args.join(" ").to_string().bright_black());
                         },
                     );
                 });

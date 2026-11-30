@@ -244,7 +244,8 @@ async fn download_libraries(
     for (i, library) in optifine_json
         .libraries
         .iter()
-        .filter_map(|lib| (!lib.name.starts_with("optifine")).then_some(&lib.name))
+        .map(|n| &n.name)
+        .filter(|n| !n.starts_with("optifine:"))
         .enumerate()
     {
         // l = com.mojang:netty:1.8.8

@@ -96,12 +96,7 @@ impl GameLauncher {
             if let Some(arguments) = &self.version_json.minecraftArguments {
                 arguments.split(' ').map(ToOwned::to_owned).collect()
             } else if let Some(arguments) = &self.version_json.arguments {
-                arguments
-                    .game
-                    .iter()
-                    .filter_map(|arg| arg.as_str())
-                    .map(ToOwned::to_owned)
-                    .collect()
+                arguments.game().collect()
             } else {
                 return Err(GameLaunchError::VersionJsonNoArgumentsField(Box::new(
                     self.version_json.clone(),
@@ -189,7 +184,7 @@ impl GameLauncher {
         Ok(())
     }
 
-    async fn set_assets_argument(&self, argument: &mut String) -> Result<(), GameLaunchError> {
+    async fn set_assets_argument(&self, arg: &mut String) -> Result<(), GameLaunchError> {
         let launcher_dir = &*LAUNCHER_DIR;
 
         let old_assets_path_v2 = launcher_dir
@@ -219,8 +214,8 @@ impl GameLauncher {
         let Some(assets_path) = assets_path_fixed.to_str() else {
             return Err(GameLaunchError::PathBufToString(assets_path_fixed));
         };
-        replace_var(argument, "assets_root", assets_path);
-        replace_var(argument, "game_assets", assets_path);
+        replace_var(arg, "assets_root", assets_path);
+        replace_var(arg, "game_assets", assets_path);
         Ok(())
     }
 
@@ -330,12 +325,9 @@ impl GameLauncher {
         }
 
         let fabric_json = self.get_fabric_json().await?;
-        if let Some(jvm) = fabric_json.arguments.as_ref().and_then(|n| n.jvm.as_ref()) {
-            java_arguments.extend(jvm.clone());
-        }
-
-        if let Some(jvm) = fabric_json.arguments.as_ref().and_then(|n| n.game.as_ref()) {
-            game_arguments.extend(jvm.clone());
+        if let Some(args) = &fabric_json.arguments {
+            java_arguments.extend(args.jvm());
+            game_arguments.extend(args.game());
         }
 
         Ok(Some(fabric_json))
@@ -414,7 +406,8 @@ impl GameLauncher {
 
         let (optifine_json, jar) = JsonOptifine::read(&self.instance_name).await?;
         if let Some(arguments) = &optifine_json.arguments {
-            game_arguments.extend(arguments.game.clone());
+            let optifine_args: Vec<_> = arguments.game().collect();
+            *game_arguments = deduplicate_game_args(game_arguments, &optifine_args);
         } else if let Some(arguments) = &optifine_json.minecraftArguments {
             let new: Vec<String> = arguments.split(' ').map(str::to_owned).collect();
             *game_arguments = deduplicate_game_args(game_arguments, &new);
@@ -424,15 +417,17 @@ impl GameLauncher {
     }
 
     pub fn fill_java_arguments(&self, java_arguments: &mut Vec<String>) {
-        for argument in java_arguments {
-            replace_var(
-                argument,
-                "classpath_separator",
-                &CLASSPATH_SEPARATOR.to_string(),
-            );
+        let version_name = self.version_json.get_id();
+        let value = if let Loader::OptiFine = self.config.mod_type {
+            std::borrow::Cow::Owned(format!("OptiFine {version_name}"))
+        } else {
+            version_name
+        };
+        for arg in java_arguments {
+            replace_var(arg, "classpath_separator", &CLASSPATH_SEPARATOR.to_string());
             // I think this argument is only used by forge? Not sure
-            replace_var(argument, "library_directory", "../forge/libraries");
-            replace_var(argument, "version_name", &self.version_json.get_id());
+            replace_var(arg, "library_directory", "../forge/libraries");
+            replace_var(arg, "version_name", &*value);
         }
     }
 

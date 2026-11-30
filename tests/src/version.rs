@@ -32,7 +32,7 @@ pub const VERSIONS_LWJGL3: &[Version] = &[
     Version("1.21.1", &MODERN),
     Version("1.21.11", &MODERN),
     Version("26.1-snap1", &NOT_FORGE),
-    Version("26.1-snap11", &NOT_FORGE),
+    Version("26.1-snapshot-11", &NOT_FORGE),
     Version("26.1", &MODERN),
-    Version("26.4-snapshot-4", &FABRIC_FAMILY),
+    Version("26.4-snap4", &FABRIC_FAMILY),
 ];

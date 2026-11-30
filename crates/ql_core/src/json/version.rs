@@ -3,7 +3,6 @@ use std::{borrow::Cow, collections::BTreeMap, fmt::Debug, path::Path};
 use cfg_if::cfg_if;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::{
     Instance, IntoIoError, IntoJsonError, JsonFileError, OS_NAME, err,
@@ -270,8 +269,70 @@ pub struct VersionDetailsPatch {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Arguments {
-    pub game: Vec<Value>,
-    jvm: Vec<Value>,
+    #[serde(default)]
+    game: Vec<Arg>,
+    #[serde(default)]
+    jvm: Vec<Arg>,
+}
+
+impl Arguments {
+    pub fn game(&self) -> impl Iterator<Item = String> {
+        self.game.iter().filter_map(|n| n.get()).map(str::to_owned)
+    }
+
+    pub fn jvm(&self) -> impl Iterator<Item = String> {
+        self.jvm.iter().filter_map(|n| n.get()).map(str::to_owned)
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(untagged)]
+pub enum Arg {
+    Plain(String),
+    Object(ArgObj),
+}
+
+impl Arg {
+    #[must_use]
+    pub fn get(&self) -> Option<&str> {
+        match self {
+            Arg::Plain(s) => Some(s),
+            Arg::Object(obj) => obj.get(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ArgObj {
+    pub rules: Vec<Rule>,
+    pub value: ArgValue,
+}
+
+impl ArgObj {
+    pub fn get(&self) -> Option<&str> {
+        // TODO: implement rules
+        // No one really cares about rules, so this is just a placeholder for now.
+        None
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ArgValue {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RuleFeatures {
+    #[serde(default = "btrue")]
+    pub has_instance_id: bool,
+    #[serde(default = "btrue")]
+    pub has_instance_name: bool,
+}
+
+fn btrue() -> bool {
+    true
 }
 
 #[allow(non_snake_case)]
@@ -323,7 +384,7 @@ pub struct Library {
     pub downloads: Option<LibraryDownloads>,
     pub extract: Option<LibraryExtract>,
     pub name: Option<String>,
-    pub rules: Option<Vec<LibraryRule>>,
+    pub rules: Option<Vec<Rule>>,
     pub natives: Option<BTreeMap<String, String>>,
     // Fabric:
     // pub sha1: Option<String>,
@@ -376,7 +437,8 @@ impl Library {
             allowed = false;
 
             for rule in rules {
-                if let Some(ref os) = rule.os {
+                let Some(ref os) = rule.os else { continue };
+                if let Some(ref osname) = os.name {
                     cfg_if!(
                         if #[cfg(any(
                             target_arch = "aarch64",
@@ -386,17 +448,17 @@ impl Library {
                             feature = "simulate_macos_arm64",
                             feature = "simulate_linux_arm32",
                         ))] {
-                            if os.name == format!("{OS_NAME}-{ARCH}") {
-                                allowed = rule.action == "allow";
+                            if osname == format!("{OS_NAME}-{ARCH}") {
+                                allowed = rule.action.is_allowed();
                             }
                             if let Some(libname) = &self.name {
-                                if os.name == OS_NAME && libname.contains(ARCH) {
-                                    allowed = rule.action == "allow";
+                                if osname == OS_NAME && libname.contains(ARCH) {
+                                    allowed = rule.action.is_allowed();
                                 }
                             }
                         } else {
-                            if os.name == OS_NAME {
-                                allowed = rule.action == "allow";
+                            if osname == OS_NAME {
+                                allowed = rule.action.is_allowed();
                             }
                         }
                     );
@@ -405,16 +467,17 @@ impl Library {
                         all(target_os = "macos", target_arch = "aarch64"),
                         feature = "simulate_macos_arm64"
                     ))]
-                    if os.name == OS_NAME
+                    if osname == OS_NAME
                         && self.name.as_ref().is_some_and(|n| {
                             n.contains("natives-macos-arm64")
                                 || n == "ca.weblite:java-objc-bridge:1.1"
                         })
                     {
-                        allowed = rule.action == "allow";
+                        allowed = rule.action.is_allowed();
                     }
-                } else {
-                    allowed = rule.action == "allow";
+                }
+                if let Some(ref arch) = os.arch {
+                    println!("ARCH SPOTTED: {self:#?}");
                 }
             }
         }
@@ -527,12 +590,13 @@ pub struct LibraryClassifier {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-pub struct LibraryRule {
-    action: String,
-    os: Option<LibraryRuleOS>,
+pub struct Rule {
+    action: RulePolicy,
+    os: Option<RuleOS>,
+    features: Option<RuleFeatures>,
 }
 
-impl Debug for LibraryRule {
+impl Debug for Rule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(os) = &self.os {
             write!(f, "{} for {os:?}", self.action)
@@ -542,15 +606,47 @@ impl Debug for LibraryRule {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "lowercase")]
+enum RulePolicy {
+    Allow,
+    Disallow,
+}
+
+impl std::fmt::Display for RulePolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RulePolicy::Allow => write!(f, "allow"),
+            RulePolicy::Disallow => write!(f, "disallow"),
+        }
+    }
+}
+
+impl RulePolicy {
+    fn is_allowed(&self) -> bool {
+        matches!(self, RulePolicy::Allow)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
-pub struct LibraryRuleOS {
-    name: String,
+pub struct RuleOS {
+    name: Option<String>,
+    arch: Option<String>,
     // pub version: Option<String>, // Regex for OS version. TODO: Use this
 }
 
-impl Debug for LibraryRuleOS {
+impl Debug for RuleOS {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.name)
+        if let Some(os) = &self.name {
+            if let Some(arch) = &self.arch {
+                write!(f, "os: {os}, arch: {arch}")?;
+            } else {
+                write!(f, "os: {os}")?;
+            }
+        } else if let Some(arch) = &self.arch {
+            write!(f, "arch: {arch}")?;
+        }
+        Ok(())
     }
 }
 

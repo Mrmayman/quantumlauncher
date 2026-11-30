@@ -2,7 +2,7 @@ use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
 
 use serde::Deserialize;
 
-use crate::json::version::LibraryRule;
+use crate::json::version::{Arguments, Rule};
 
 #[derive(Deserialize, Debug)]
 #[allow(non_snake_case)]
@@ -14,16 +14,10 @@ pub struct FabricJSON {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Arguments {
-    pub jvm: Option<Vec<String>>,
-    pub game: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 pub struct Library {
     pub name: String,
     pub url: Option<String>,
-    pub rules: Option<Vec<LibraryRule>>,
+    pub rules: Option<Vec<Rule>>,
 }
 
 impl Library {

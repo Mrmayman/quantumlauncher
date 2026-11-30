@@ -8,7 +8,7 @@ pub mod manifest;
 pub mod version;
 
 pub use fabric::FabricJSON;
-pub use optifine::{JsonOptifine, OptifineArguments, OptifineLibrary};
+pub use optifine::{JsonOptifine, OptifineLibrary};
 
 pub use asset_index::AssetIndex;
 pub use instance_config::{GlobalSettings, InstanceConfigJson};

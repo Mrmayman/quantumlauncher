@@ -103,6 +103,16 @@ impl Manifest {
             );
         }
 
+        let l1 = &older_manifest.latest.release;
+        let l2 = &newer_manifest.latest.release;
+        if let (Some(ver1), Some(ver2)) =
+            (older_manifest.find_name(l1), newer_manifest.find_name(l2))
+        {
+            if ver1.releaseTime < ver2.releaseTime && older_manifest.find_name(l2).is_some() {
+                older_manifest.latest.release = l2.clone();
+            }
+        }
+
         Ok(older_manifest)
     }
 
@@ -128,7 +138,7 @@ impl Manifest {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Latest {
     release: String,
-    // snapshot: String,
+    // snapshot: String, // NOTE: on some manifests this points to nonexistent versions, so guard against it
 }
 
 #[allow(non_snake_case)]

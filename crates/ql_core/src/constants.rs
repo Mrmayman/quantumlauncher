@@ -38,5 +38,7 @@ cfg_if!(
         pub const ARCH: &str = "arm32";
     } else if #[cfg(target_arch = "x86")] {
         pub const ARCH: &str = "x86";
+    } else if #[cfg(target_arch = "x86_64")] {
+        pub const ARCH: &str = "x86_64";
     }
 );
