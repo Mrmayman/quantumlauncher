@@ -47,7 +47,7 @@ pub async fn launch(name: &str, timeout: f32, verbose: bool) -> Result<bool, Str
         if start_time.elapsed() >= timeout_duration {
             break;
         }
-        tokio::time::sleep(Duration::from_secs_f32(timeout / 30.0)).await;
+        tokio::time::sleep(Duration::from_secs_f32(timeout / 200.0)).await;
 
         if handle.is_finished() {
             return handle_process_exit(handle).await;

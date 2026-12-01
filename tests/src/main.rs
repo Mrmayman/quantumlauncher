@@ -61,6 +61,9 @@ struct Cli {
     #[arg(short, long)]
     #[arg(help = "See all the logs to diagnose issues")]
     verbose: bool,
+    #[arg(long)]
+    #[arg(help = "Ignore failures and continue running tests till the end")]
+    ignore_fails: bool,
 }
 
 #[derive(clap::Subcommand)]
@@ -72,14 +75,16 @@ enum Command {
 struct State {
     errors: Mutex<Vec<String>>,
     stop: watch::Sender<bool>,
+    ignore_fails: bool,
 }
 
 impl State {
-    fn new() -> Self {
+    fn new(ignore_fails: bool) -> Self {
         let (stop, _) = watch::channel(false);
         Self {
             errors: Mutex::new(Vec::new()),
             stop,
+            ignore_fails,
         }
     }
 
@@ -90,7 +95,7 @@ impl State {
     fn add_error(&self, err: String) {
         let mut errors = self.errors.lock().unwrap();
         errors.push(err);
-        if errors.len() > BATCH {
+        if !self.ignore_fails && errors.len() > BATCH {
             let _ = self.stop.send(true);
         }
     }
@@ -102,7 +107,7 @@ async fn main() -> std::process::ExitCode {
     let test_dir = get_test_dir();
 
     if let Some(Command::Clean) = cli.command {
-        clean(&test_dir).await;
+        clean(&test_dir.join("instances")).await;
         return std::process::ExitCode::SUCCESS;
     }
 
@@ -124,7 +129,7 @@ async fn main() -> std::process::ExitCode {
 
     println!("Testing {} versions", versions.len());
 
-    let state = Arc::new(State::new());
+    let state = Arc::new(State::new(cli.ignore_fails));
 
     if SIMULATE {
         download_all(
@@ -153,6 +158,8 @@ async fn main() -> std::process::ExitCode {
         ));
         let _ = tokio::join!(download, launch);
     }
+
+    search::cleanup();
 
     let errors = state.errors.lock().unwrap();
     if !errors.is_empty() {
@@ -281,6 +288,7 @@ async fn launch_all(
     state: Arc<State>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
+    let mut i = 1;
     loop {
         if *stop_rx.borrow() {
             break;
@@ -305,16 +313,17 @@ async fn launch_all(
 
         println!("Launching {name}");
         match launch::launch(&name, timeout, verbose).await {
-            Ok(true) => println!("{name} succeeded"),
+            Ok(true) => println!("{name} succeeded ({i})"),
             Ok(false) => {
-                println!("{name} failed");
+                println!("{name} failed ({i})");
                 state.add_error(format!("{name}: no window found"));
             }
             Err(err) => {
-                println!("{name} failed");
+                println!("{name} failed ({i})");
                 state.add_error(format!("{name}: {err}"));
             }
         }
+        i += 1;
     }
 }
 
