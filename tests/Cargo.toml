@@ -6,11 +6,11 @@ license = "GPL-3.0-only"
 
 [dependencies]
 ql_instances.path = "../crates/ql_instances"
-ql_mod_manager.path = "../crates/ql_mod_manager"
 ql_core.path = "../crates/ql_core"
 
 tokio.workspace = true
 clap.workspace = true
+chrono.workspace = true
 owo-colors.workspace = true
 sysinfo.workspace = true
 

@@ -5630,6 +5630,7 @@ dependencies = [
 name = "tests"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "core-foundation 0.10.1",
  "core-graphics 0.25.0",
@@ -5637,7 +5638,6 @@ dependencies = [
  "owo-colors",
  "ql_core",
  "ql_instances",
- "ql_mod_manager",
  "sysinfo",
  "tokio",
  "which",

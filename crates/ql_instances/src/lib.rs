@@ -53,7 +53,9 @@
 mod download;
 mod instance;
 
-pub use download::{DownloadError, create_instance, repeat_stage};
+pub use download::{
+    DOWNLOAD_LOCK_FILE, DownloadError, create_instance, is_instance_downloaded, repeat_stage,
+};
 pub use instance::{launch::launch, list_versions::list_versions, notes};
 pub use ql_core::jarmod;
 pub use ql_java_handler::delete_java_installs;

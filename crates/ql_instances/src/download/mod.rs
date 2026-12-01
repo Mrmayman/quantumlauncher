@@ -2,7 +2,7 @@ use std::sync::mpsc::Sender;
 
 use ql_core::{
     DownloadProgress, Instance, IntoIoError, IntoStringError, LAUNCHER_DIR, LAUNCHER_VERSION_NAME,
-    ListEntry, info, json::VersionDetails, sanitize_instance_name,
+    ListEntry, file_utils::exists, info, json::VersionDetails, sanitize_instance_name,
 };
 
 mod downloader;
@@ -10,6 +10,22 @@ mod libraries;
 
 pub use downloader::DownloadError;
 pub(crate) use downloader::GameDownloader;
+
+/// Name of the lockfile created while an instance is being downloaded.
+///
+/// It is deleted once the download completes successfully, so its
+/// presence means the instance is incomplete.
+pub const DOWNLOAD_LOCK_FILE: &str = ".ql_download_lock";
+
+/// Returns whether an instance was fully downloaded.
+///
+/// An instance is considered downloaded if its directory exists and
+/// its download lockfile is gone.
+#[must_use]
+pub async fn is_instance_downloaded(instance: &Instance) -> bool {
+    let path = instance.get_instance_path();
+    exists(&path).await && !exists(path.join(DOWNLOAD_LOCK_FILE)).await
+}
 
 /// Creates a Minecraft instance.
 ///
@@ -85,6 +101,8 @@ pub async fn create_instance(
         .join(&instance_name)
         .join(".minecraft/mods");
     tokio::fs::create_dir_all(&mods_dir).await.path(mods_dir)?;
+
+    game_downloader.remove_lockfile().await?;
 
     info!("Finished creating instance: {instance_name}");
 

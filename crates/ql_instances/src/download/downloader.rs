@@ -17,6 +17,8 @@ use ql_core::{
 use thiserror::Error;
 use tokio::{fs, sync::Mutex};
 
+use super::DOWNLOAD_LOCK_FILE;
+
 const DOWNLOAD_ERR_PREFIX: &str = "while creating instance:\n";
 
 #[derive(Debug, Error)]
@@ -299,6 +301,11 @@ impl GameDownloader {
         Ok(())
     }*/
 
+    pub async fn remove_lockfile(&self) -> Result<(), IoError> {
+        let path = self.instance_dir.join(DOWNLOAD_LOCK_FILE);
+        tokio::fs::remove_file(&path).await.path(path)
+    }
+
     pub async fn create_config_json(&self) -> Result<(), DownloadError> {
         let config_json = InstanceConfigJson::new(
             ql_core::InstanceKind::Client,
@@ -352,6 +359,12 @@ impl GameDownloader {
         tokio::fs::create_dir_all(&current_instance_dir)
             .await
             .path(&current_instance_dir)?;
+
+        let lockfile = current_instance_dir.join(DOWNLOAD_LOCK_FILE);
+        if let Err(err) = tokio::fs::write(&lockfile, "").await.path(&lockfile) {
+            _ = tokio::fs::remove_dir_all(&current_instance_dir).await;
+            return Err(err);
+        }
 
         let dotmc_dir = current_instance_dir.join(".minecraft");
         tokio::fs::create_dir_all(&dotmc_dir)
