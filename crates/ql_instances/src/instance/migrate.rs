@@ -5,7 +5,9 @@ use std::{
 
 use ql_core::{
     CLASSPATH_SEPARATOR, IntoIoError, LAUNCHER_DIR, LAUNCHER_VERSION, LAUNCHER_VERSION_NAME,
-    file_utils::exists, info, json::version::LibraryDownloads,
+    file_utils::exists,
+    info,
+    json::{VersionDetails, version::LibraryDownloads},
 };
 
 use crate::download::GameDownloader;
@@ -129,6 +131,10 @@ impl GameLauncher {
         Ok(())
     }
 
+    /// Extracts native libraries from an already-downloaded library jar.
+    ///
+    /// This is only used to migrate from QuantumLauncher
+    /// v0.1/0.2 to 0.3 or above.
     async fn migrate_download_missing_native_libs(&self) -> Result<(), GameLaunchError> {
         info!("Downloading missing native libraries");
 
@@ -148,13 +154,18 @@ impl GameLauncher {
                     .join(artifact.get_path());
                 let library_file = tokio::fs::read(&library_path).await.path(library_path)?;
 
-                GameDownloader::migrate_extract_native_library(
-                    &self.instance_dir,
-                    library,
-                    library_file,
-                    artifact,
-                )
-                .await?;
+                let d = GameDownloader::with_existing_instance(
+                    VersionDetails::load_from_path(&self.instance_dir).await?,
+                    self.instance_dir.clone(),
+                    None,
+                );
+
+                d.extract_natives_from_jar(library, library_file, artifact)
+                    .await?;
+
+                if let Some(url) = library.get_native_url() {
+                    d.download_native_classifier(url).await?;
+                }
             }
         }
 
