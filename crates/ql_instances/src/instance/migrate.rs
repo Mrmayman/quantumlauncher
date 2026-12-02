@@ -15,7 +15,7 @@ use crate::download::GameDownloader;
 use super::launch::{GameLauncher, error::GameLaunchError};
 
 impl GameLauncher {
-    pub async fn migrate_old_instances(&self) -> Result<(), GameLaunchError> {
+    pub async fn migrate_old_instances(&mut self) -> Result<(), GameLaunchError> {
         self.cleanup_junk_files().await?;
 
         let version = self.migrate_get_version().await?;
@@ -23,9 +23,9 @@ impl GameLauncher {
         self.migrate_natives(&version).await?;
         self.migrate_classpath_to_relative(&version).await?;
 
-        if version <= ver(0, 5, 0) {
-            // Force it to download the new version (1.2.7),
-            // upgrading from 1.2.5
+        if version < ver(0, 5, 2) {
+            // Force it to download the new version (1.2.8),
+            // upgrading from 1.2.5/1.2.7
             let old_authlib_version = LAUNCHER_DIR.join("downloads/authlib_injector.jar");
             _ = tokio::fs::remove_file(&old_authlib_version).await;
         }

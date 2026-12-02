@@ -144,10 +144,7 @@ async fn download_library(
     }
 
     let library_path = libraries_dir.join(library.get_path());
-
-    let library_parent_dir = library_path
-        .parent()
-        .ok_or(FabricInstallError::PathBufParentError(library_path.clone()))?;
+    let library_parent_dir = libraries_dir.join(library.get_path_dir());
     tokio::fs::create_dir_all(&library_parent_dir)
         .await
         .path(library_parent_dir)?;

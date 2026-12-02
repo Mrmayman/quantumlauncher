@@ -21,17 +21,42 @@ pub struct Library {
 }
 
 impl Library {
+    /// QuantumLauncher 0.5.1 and below stored fabric libraries in incorrect locations.
+    ///
+    /// It still worked then, but is ugly and confusing so we've switched to the new convention
+    /// matching other launchers. ([`Library::get_path`]).
+    ///
+    /// This function exists only for migration.
+    pub fn get_old_path(&self) -> String {
+        let parts: Vec<&str> = self.name.split(':').collect();
+        format!(
+            "{}{MAIN_SEPARATOR}{one}{MAIN_SEPARATOR}{two}{MAIN_SEPARATOR}{one}-{two}{MAIN_SEPARATOR}{}.jar",
+            parts[0].replace('.', MAIN_SEPARATOR_STR),
+            parts[0].replace(' ', "_"),
+            one = parts[1],
+            two = parts[2],
+        )
+    }
+
+    #[must_use]
+    pub fn get_path_dir(&self) -> String {
+        let parts: Vec<&str> = self.name.split(':').collect();
+        format!(
+            "{}{MAIN_SEPARATOR}{one}{MAIN_SEPARATOR}{two}",
+            parts[0].replace('.', MAIN_SEPARATOR_STR),
+            one = parts[1],
+            two = parts[2],
+        )
+    }
+
     #[must_use]
     pub fn get_path(&self) -> String {
         let parts: Vec<&str> = self.name.split(':').collect();
         format!(
-            "{}{MAIN_SEPARATOR}{}{MAIN_SEPARATOR}{}{MAIN_SEPARATOR}{}-{}{MAIN_SEPARATOR}{}.jar",
+            "{}{MAIN_SEPARATOR}{one}{MAIN_SEPARATOR}{two}{MAIN_SEPARATOR}{one}-{two}.jar",
             parts[0].replace('.', MAIN_SEPARATOR_STR),
-            parts[1],
-            parts[2],
-            parts[1],
-            parts[2],
-            parts[0].replace(' ', "_")
+            one = parts[1],
+            two = parts[2],
         )
     }
 

@@ -512,6 +512,24 @@ pub struct Library {
 }
 
 impl Library {
+    pub async fn fix(&self, dir: &Path) {
+        if let Some(name) = &self.name
+            && let Some(url) = &self.url
+            && self.downloads.is_none()
+        {
+            // Fabric
+            let f = self.fabric_lib(name, url);
+            let old = dir.join(f.get_old_path());
+
+            let new = dir.join(f.get_path_dir());
+            _ = tokio::fs::create_dir_all(&new).await;
+
+            let new = dir.join(f.get_path());
+            _ = tokio::fs::rename(&old, &new).await;
+            // If it errored, the migration wasn't necessary anyway
+        }
+    }
+
     #[must_use]
     #[allow(clippy::missing_panics_doc)] // will never panic
     pub fn get_artifact(&self) -> Option<LibraryDownloadArtifact> {
@@ -525,15 +543,7 @@ impl Library {
                 _,
             ) => Some(artifact.clone()),
             (Some(name), None, Some(url)) => {
-                let flib = super::fabric::Library {
-                    name: name.clone(),
-                    url: Some(if url.ends_with('/') {
-                        url.clone()
-                    } else {
-                        format!("{url}/")
-                    }),
-                    rules: self.rules.clone(),
-                };
+                let flib = self.fabric_lib(name, url);
                 Some(LibraryDownloadArtifact {
                     path: Some(flib.get_path()),
                     sha1: String::new(),
@@ -542,6 +552,18 @@ impl Library {
                 })
             }
             _ => None,
+        }
+    }
+
+    fn fabric_lib(&self, name: &str, url: &str) -> super::fabric::Library {
+        super::fabric::Library {
+            name: name.to_owned(),
+            url: Some(if url.ends_with('/') {
+                url.to_owned()
+            } else {
+                format!("{url}/")
+            }),
+            rules: self.rules.clone(),
         }
     }
 

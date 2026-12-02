@@ -483,7 +483,8 @@ impl GameLauncher {
         if optifine_json.is_some() {
             self.classpath_optifine(&mut class_path).await?;
         }
-        self.classpath_fabric_and_quilt(fabric_json, &mut class_path, &mut classpath_entries)?;
+        self.classpath_fabric_and_quilt(fabric_json, &mut class_path, &mut classpath_entries)
+            .await?;
 
         // Vanilla libraries, have to load after everything else
         self.classpath_vanilla(&mut class_path, &mut classpath_entries, main_class)
@@ -533,47 +534,57 @@ impl GameLauncher {
             })
     }
 
-    fn classpath_fabric_and_quilt(
+    async fn classpath_fabric_and_quilt(
         &self,
         fabric_json: Option<&FabricJSON>,
         class_path: &mut String,
         classpath_entries: &mut HashSet<String>,
     ) -> Result<(), GameLaunchError> {
-        if let Some(fabric_json) = fabric_json {
-            for library in &fabric_json.libraries {
-                if !library.is_allowed() {
-                    continue;
-                }
-                if library.is_lwjgl2() && self.version_json.is_before_or_eq(V_1_12_2) {
-                    continue;
-                }
-                if let Some(name) = remove_version_from_library(&library.name) {
-                    if self
-                        .version_json
-                        .q_patch_overrides
-                        .contains(&name.replace(':', "."))
-                    {
-                        continue;
-                    }
-                    if !classpath_entries.insert(name) {
-                        continue;
-                    }
-                }
+        let Some(fabric_json) = fabric_json else {
+            return Ok(());
+        };
 
-                let library_path = self.instance_dir.join("libraries").join(library.get_path());
-                debug_assert!(
-                    library_path.is_file(),
-                    "Couldn't find library {}",
-                    library_path.display()
-                );
-                class_path.push_str(
-                    library_path
-                        .to_str()
-                        .ok_or(GameLaunchError::PathBufToString(library_path.clone()))?,
-                );
-                class_path.push(CLASSPATH_SEPARATOR);
+        let library_dir = self.instance_dir.join("libraries");
+        for library in &fabric_json.libraries {
+            if !library.is_allowed() {
+                continue;
             }
+            if library.is_lwjgl2() && self.version_json.is_before_or_eq(V_1_12_2) {
+                continue;
+            }
+            if let Some(name) = remove_version_from_library(&library.name) {
+                if self
+                    .version_json
+                    .q_patch_overrides
+                    .contains(&name.replace(':', "."))
+                {
+                    continue;
+                }
+                if !classpath_entries.insert(name) {
+                    continue;
+                }
+            }
+
+            let library_path = library_dir.join(library.get_path());
+
+            let old_library_path = library_dir.join(library.get_old_path());
+            let new_dir = library_dir.join(library.get_path_dir());
+            _ = tokio::fs::create_dir_all(&new_dir).await;
+            _ = tokio::fs::rename(&old_library_path, &library_path).await;
+
+            debug_assert!(
+                library_path.is_file(),
+                "Couldn't find library {}",
+                library_path.display()
+            );
+            class_path.push_str(
+                library_path
+                    .to_str()
+                    .ok_or(GameLaunchError::PathBufToString(library_path.clone()))?,
+            );
+            class_path.push(CLASSPATH_SEPARATOR);
         }
+
         Ok(())
     }
 
@@ -669,12 +680,14 @@ impl GameLauncher {
             None,
         );
 
+        let lib_dir = self.instance_dir.join("libraries");
         for library in self
             .version_json
             .libraries
             .iter()
             .filter(|n| n.is_allowed())
         {
+            library.fix(&lib_dir).await;
             self.add_entry_to_classpath(
                 classpath_entries,
                 class_path,

@@ -105,12 +105,12 @@ impl Manifest {
 
         let l1 = &older_manifest.latest.release;
         let l2 = &newer_manifest.latest.release;
-        if let (Some(ver1), Some(ver2)) =
-            (older_manifest.find_name(l1), newer_manifest.find_name(l2))
+        if let Some(ver1) = older_manifest.find_name(l1)
+            && let Some(ver2) = newer_manifest.find_name(l2)
+            && ver1.releaseTime < ver2.releaseTime
+            && older_manifest.find_name(l2).is_some()
         {
-            if ver1.releaseTime < ver2.releaseTime && older_manifest.find_name(l2).is_some() {
-                older_manifest.latest.release = l2.clone();
-            }
+            older_manifest.latest.release = l2.clone();
         }
 
         Ok(older_manifest)

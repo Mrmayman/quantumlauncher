@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use ql_core::{
-    Instance, InstanceKind, IntoIoError, IntoJsonError, IoError, LAUNCHER_DIR, Loader, err,
+    Instance, InstanceKind, IntoIoError, IntoJsonError, LAUNCHER_DIR, Loader, err,
     file_utils::exists, info, json::FabricJSON,
 };
 
@@ -9,13 +9,12 @@ use crate::loaders::change_instance_type;
 
 use super::error::FabricInstallError;
 
-async fn delete(server_dir: &Path, name: &str) -> Result<(), IoError> {
-    let path = server_dir.join(name);
-    if exists(&path).await {
-        tokio::fs::remove_file(&path).await.path(&path)?;
+async fn delete(path: &Path) {
+    if exists(path).await
+        && let Err(err) = tokio::fs::remove_file(&path).await.path(&path)
+    {
+        err!("While uninstalling fabric/quilt: {err}");
     }
-
-    Ok(())
 }
 
 async fn uninstall_server(server_name: &str) -> Result<(), FabricInstallError> {
@@ -23,8 +22,8 @@ async fn uninstall_server(server_name: &str) -> Result<(), FabricInstallError> {
 
     info!("Uninstalling fabric from server: {server_name}");
 
-    delete(&server_dir, "fabric-server-launch.jar").await?;
-    delete(&server_dir, "fabric-server-launcher.properties").await?;
+    delete(&server_dir.join("fabric-server-launch.jar")).await;
+    delete(&server_dir.join("fabric-server-launcher.properties")).await;
 
     let json_path = server_dir.join("fabric.json");
     if exists(&json_path).await {
@@ -38,12 +37,8 @@ async fn uninstall_server(server_name: &str) -> Result<(), FabricInstallError> {
 
         if libraries_dir.is_dir() {
             for library in &json.libraries {
-                let library_path = libraries_dir.join(library.get_path());
-                if exists(&library_path).await {
-                    tokio::fs::remove_file(&library_path)
-                        .await
-                        .path(&library_path)?;
-                }
+                delete(&libraries_dir.join(library.get_path())).await;
+                delete(&libraries_dir.join(library.get_old_path())).await;
             }
         }
     }
@@ -72,20 +67,14 @@ async fn uninstall_client(instance_name: &str) -> Result<(), FabricInstallError>
                 .path(fabric_json_path)?;
 
             for library in &libraries {
-                let library_path = libraries_dir.join(library.get_path());
-                if exists(&library_path).await
-                    && let Err(err) = tokio::fs::remove_file(&library_path)
-                        .await
-                        .path(library_path)
-                {
-                    err!("While uninstalling fabric/quilt: {err}");
-                }
+                delete(&libraries_dir.join(library.get_path())).await;
+                delete(&libraries_dir.join(library.get_old_path())).await;
             }
         }
     }
 
     let cache_dir = instance_dir.join(".minecraft/.fabric");
-    if tokio::fs::try_exists(&cache_dir).await.path(&cache_dir)? {
+    if exists(&cache_dir).await {
         tokio::fs::remove_dir_all(&cache_dir)
             .await
             .path(&cache_dir)?;

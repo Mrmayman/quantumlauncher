@@ -10,7 +10,7 @@ use ql_core::{DownloadFileError, IntoIoError, LAUNCHER_DIR, download, pt};
 /// and sets it up if not present, and then returns
 /// `-javaagent:YOUR_LAUNCHER_DIR/downloads/authlib_injector.jar=ely.by`
 pub async fn get_authlib_injector(url: &str) -> Result<String, DownloadFileError> {
-    const URL: &str = "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.7/authlib-injector-1.2.7.jar";
+    const URL: &str = "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar";
 
     let dir = LAUNCHER_DIR.join("downloads");
     tokio::fs::create_dir_all(&dir).await.path(&dir)?;
