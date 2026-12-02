@@ -66,6 +66,10 @@ pub async fn clean_cache(kinds: Vec<CleanType>) -> Result<(), Box<dyn std::error
                     let bytes = clean::assets_dir().await?;
                     info!("Cleaned {}", format_memory_bytes(bytes));
                 }
+                CleanType::Libraries => {
+                    let bytes = clean::libraries_dir().await?;
+                    info!("Cleaned {}", format_memory_bytes(bytes));
+                }
                 CleanType::Logs => clean::dir(logs_dir.clone()).await?,
                 CleanType::Downloads => {
                     clean::clear_cache_dir().await?;

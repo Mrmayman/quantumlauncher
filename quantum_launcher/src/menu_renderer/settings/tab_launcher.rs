@@ -39,6 +39,19 @@ impl MenuLauncherSettings {
                 .align_y(Alignment::Center)
                 .spacing(10),
                 row![
+                    button_with_icon(icons::bin_s(12), "Clean unused libraries", 12)
+                        .padding([5, 10])
+                        .on_press(LauncherSettingsMessage::CleanLibraries.into()),
+                ]
+                .push_maybe(
+                    self.outmsg
+                        .as_ref()
+                        .filter(|_| matches!(self.outmsg_at, SettingsOutmsg::Libraries))
+                        .map(|size| widget::text!("Cleaned {size}!").size(14))
+                )
+                .align_y(Alignment::Center)
+                .spacing(10),
+                row![
                     button_with_icon(icons::bin_s(12), "Clear Java installs", 12)
                         .padding([5, 10])
                         .on_press(LauncherSettingsMessage::ClearJavaInstalls.into()),

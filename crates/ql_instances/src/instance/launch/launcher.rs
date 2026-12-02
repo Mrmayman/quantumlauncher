@@ -443,7 +443,7 @@ impl GameLauncher {
             replace_var(arg, "classpath_separator", &CLASSPATH_SEPARATOR.to_string());
             // I think this argument is only used by forge? Not sure
             replace_var(arg, "library_directory", "../forge/libraries");
-            replace_var(arg, "version_name", &*value);
+            replace_var(arg, "version_name", &value);
         }
     }
 

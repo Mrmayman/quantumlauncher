@@ -11,7 +11,7 @@ use super::error::FabricInstallError;
 
 async fn delete(path: &Path) {
     if exists(path).await
-        && let Err(err) = tokio::fs::remove_file(&path).await.path(&path)
+        && let Err(err) = tokio::fs::remove_file(&path).await.path(path)
     {
         err!("While uninstalling fabric/quilt: {err}");
     }

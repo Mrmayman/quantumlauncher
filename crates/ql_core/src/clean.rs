@@ -8,10 +8,11 @@ use fs::DirEntry;
 use tokio::fs;
 
 use crate::{
-    IntoIoError, IntoJsonError, IoError, JsonFileError, LAUNCHER_CACHE_DIR, LAUNCHER_DIR,
+    InstanceKind, IntoIoError, IntoJsonError, IoError, JsonFileError, LAUNCHER_CACHE_DIR,
+    LAUNCHER_DIR,
     file_utils::exists,
     info,
-    json::{AssetIndex, VersionDetails},
+    json::{AssetIndex, FabricJSON, VersionDetails},
     pt,
 };
 
@@ -243,4 +244,110 @@ async fn get_used_indexes() -> Result<Vec<String>, JsonFileError> {
     }
 
     Ok(used_files)
+}
+
+/// Cleans the launcher-wide libraries directory by deleting library files
+/// that are not used by any instance.
+///
+/// Libraries referenced by an existing client or server instance are never
+/// deleted, so launching an instance won't have to redownload them.
+///
+/// # Returns
+/// The number of bytes freed.
+///
+/// # Errors
+/// - User lacks permissions
+/// - File/directory/JSON structure is invalid
+pub async fn libraries_dir() -> Result<u64, JsonFileError> {
+    let libraries_dir = crate::libraries::get_libraries_dir();
+    if !exists(&libraries_dir).await {
+        return Ok(0);
+    }
+
+    let used = get_used_libraries().await?;
+    let cleaned_size = clean_unused_libraries(&libraries_dir, &libraries_dir, &used).await?;
+
+    Ok(cleaned_size)
+}
+
+/// Collects the library paths (relative to the libraries directory) that are
+/// referenced by any client or server instance.
+async fn get_used_libraries() -> Result<HashSet<PathBuf>, JsonFileError> {
+    let mut used = HashSet::new();
+
+    for kind in [InstanceKind::Client, InstanceKind::Server] {
+        let root = kind.get_root_directory();
+        if !exists(&root).await {
+            continue;
+        }
+
+        let mut instances = fs::read_dir(&root).await.dir(&root)?;
+        while let Some(instance) = instances.next_entry().await.dir(&root)? {
+            let instance_dir = instance.path();
+            if !instance.file_type().await.path(&instance_dir)?.is_dir() {
+                continue;
+            }
+
+            // Vanilla libraries are listed in details.json.
+            let details_path = instance_dir.join("details.json");
+            if let Ok(json) = fs::read_to_string(&details_path).await
+                && let Ok(details) = serde_json::from_str::<VersionDetails>(&json)
+            {
+                for library in &details.libraries {
+                    if let Some(artifact) = library.get_artifact() {
+                        used.insert(PathBuf::from(artifact.get_path()));
+                    }
+                }
+            }
+
+            // Fabric libraries are listed in fabric.json.
+            let fabric_path = instance_dir.join("fabric.json");
+            if let Ok(json) = fs::read_to_string(&fabric_path).await
+                && let Ok(fabric) = serde_json::from_str::<FabricJSON>(&json)
+            {
+                for library in &fabric.libraries {
+                    used.insert(PathBuf::from(library.get_path()));
+                }
+            }
+        }
+    }
+
+    Ok(used)
+}
+
+/// Recursively deletes library files that are not in `used`, then removes any
+/// directories that became empty. Returns the number of bytes freed.
+async fn clean_unused_libraries(
+    root: &Path,
+    dir: &Path,
+    used: &HashSet<PathBuf>,
+) -> Result<u64, IoError> {
+    let mut cleaned_size = 0;
+    let mut entries = fs::read_dir(dir).await.dir(dir)?;
+
+    while let Some(entry) = entries.next_entry().await.dir(dir)? {
+        let path = entry.path();
+        let file_type = entry.file_type().await.path(&path)?;
+
+        if file_type.is_dir() {
+            cleaned_size += Box::pin(clean_unused_libraries(root, &path, used)).await?;
+            if is_dir_empty(&path).await? {
+                fs::remove_dir(&path).await.path(&path)?;
+            }
+        } else if file_type.is_file() {
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            if !used.contains(relative) {
+                let metadata = entry.metadata().await.path(&path)?;
+                fs::remove_file(&path).await.path(&path)?;
+                cleaned_size += metadata.len();
+            }
+        }
+    }
+
+    Ok(cleaned_size)
+}
+
+async fn is_dir_empty(dir: &Path) -> Result<bool, IoError> {
+    let mut entries = fs::read_dir(dir).await.dir(dir)?;
+    Ok(entries.next_entry().await.dir(dir)?.is_none())
 }

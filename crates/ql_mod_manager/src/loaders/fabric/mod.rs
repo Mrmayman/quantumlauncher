@@ -80,7 +80,7 @@ pub async fn install_server(
         let version_json: &VersionDetails = &version_json;
         let i: &Mutex<usize> = &i;
         async move {
-            library.download(libraries_dir, &version_json).await?;
+            library.download(libraries_dir, version_json).await?;
             send_progress(i, library, progress, number_of_libraries);
             Ok::<_, FabricInstallError>(Some(libraries_dir.join(library.get_path())))
         }
@@ -167,7 +167,7 @@ pub async fn install_client(
         let version_json: &VersionDetails = &version_json;
         let i: &Mutex<usize> = &i;
         async move {
-            library.download(libraries_dir, &version_json).await?;
+            library.download(libraries_dir, version_json).await?;
             send_progress(i, library, progress, number_of_libraries);
             Ok::<_, FabricInstallError>(Some(libraries_dir.join(library.get_path())))
         }

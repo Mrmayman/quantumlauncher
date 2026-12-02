@@ -765,6 +765,7 @@ pub struct MenuLauncherSettings {
 
 pub enum SettingsOutmsg {
     Assets,
+    Libraries,
     Cache,
 }
 

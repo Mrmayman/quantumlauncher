@@ -297,6 +297,9 @@ pub enum LauncherSettingsMessage {
     CleanAssets, // Non-destructive
     CleanAssetsFinished(Res<u64>),
 
+    CleanLibraries, // Non-destructive
+    CleanLibrariesFinished(Res<u64>),
+
     DefaultMinecraftWidthChanged(String),
     DefaultMinecraftHeightChanged(String),
     Rpc(RpcMessage),
