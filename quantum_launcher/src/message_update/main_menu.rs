@@ -65,6 +65,7 @@ impl Launcher {
             InstanceKind::Server => {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 self.java_recv = Some(ProgressBar::with_recv(receiver));
+                self.library_recv = None;
 
                 let server = selected_instance.name.clone();
                 Task::perform(ql_servers::run(server, Some(sender)), |n| {
@@ -86,6 +87,9 @@ impl Launcher {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.java_recv = Some(ProgressBar::with_recv(receiver));
 
+        let (library_sender, library_receiver) = std::sync::mpsc::channel();
+        self.library_recv = Some(ProgressBar::with_recv(library_receiver));
+
         let global_settings = self.config.global_settings.clone();
         let extra_java_args = self.config.extra_java_args.clone().unwrap_or_default();
 
@@ -95,6 +99,7 @@ impl Launcher {
                 instance_name,
                 username,
                 Some(sender),
+                Some(library_sender),
                 account_data,
                 global_settings,
                 extra_java_args,
@@ -147,6 +152,7 @@ impl Launcher {
 
     fn finish_launching(&mut self, result: Result<LaunchedProcess, String>) -> Task<Message> {
         self.java_recv = None;
+        self.library_recv = None;
         self.is_launching_game = false;
 
         let child = match result {

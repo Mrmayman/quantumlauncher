@@ -23,6 +23,10 @@ impl Launcher {
                     return Task::none();
                 }
 
+                if let Some(receiver) = &mut self.library_recv {
+                    receiver.tick();
+                }
+
                 let mut tasks = Vec::new();
 
                 let edit_config = if let State::Launch(launch_menu) = &self.state

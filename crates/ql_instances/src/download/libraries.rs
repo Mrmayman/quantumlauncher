@@ -88,11 +88,11 @@ impl GameDownloader {
     }
 
     async fn prepare_library_directories(&self) -> Result<(), IoError> {
-        let library_path = self.instance_dir.join("libraries");
+        let library_path = ql_core::libraries::get_libraries_dir();
         fs::create_dir_all(&library_path)
             .await
             .path(&library_path)?;
-        let natives_path = library_path.join("natives");
+        let natives_path = self.instance_dir.join("libraries/natives");
         fs::create_dir_all(&natives_path).await.path(natives_path)?;
         Ok(())
     }
@@ -102,7 +102,7 @@ impl GameDownloader {
         library: &Library,
         artifact_fallback: Option<&LibraryDownloadArtifact>,
     ) -> Result<(), DownloadError> {
-        let libraries_dir = self.instance_dir.join("libraries");
+        let libraries_dir = ql_core::libraries::get_libraries_dir();
 
         let artifact = library
             .downloads
@@ -152,21 +152,13 @@ impl GameDownloader {
     ) -> Result<Vec<u8>, DownloadError> {
         let lib_file_path = libraries_dir.join(PathBuf::from(artifact.get_path()));
 
-        let lib_dir_path = lib_file_path
-            .parent()
-            .expect(
-                "Downloaded java library does not have parent module like the sun in com.sun.java",
-            )
-            .to_path_buf();
+        if self.force_library_redownload {
+            ql_core::libraries::redownload_library_file(&artifact.url, &lib_file_path).await?;
+        } else {
+            ql_core::libraries::download_library_file(&artifact.url, &lib_file_path).await?;
+        }
 
-        fs::create_dir_all(&lib_dir_path).await.path(lib_dir_path)?;
-        let library_downloaded = file_utils::download_file_to_bytes(&artifact.url, false).await?;
-
-        fs::write(&lib_file_path, &library_downloaded)
-            .await
-            .path(lib_file_path)?;
-
-        Ok(library_downloaded)
+        Ok(fs::read(&lib_file_path).await.path(lib_file_path)?)
     }
 
     pub(crate) async fn download_native_classifier(

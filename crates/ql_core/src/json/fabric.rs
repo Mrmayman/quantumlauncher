@@ -1,8 +1,14 @@
-use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path};
 
 use serde::Deserialize;
 
-use crate::json::version::{Arguments, Rule};
+use crate::{
+    DownloadFileError,
+    json::{
+        V_1_12_2, VersionDetails,
+        version::{Arguments, Rule},
+    },
+};
 
 #[derive(Deserialize, Debug)]
 #[allow(non_snake_case)]
@@ -89,5 +95,21 @@ impl Library {
     #[must_use]
     pub fn is_lwjgl2(&self) -> bool {
         self.name.contains("org.lwjgl.lwjgl:") && self.name.contains(":2.")
+    }
+
+    pub async fn download(
+        &self,
+        libraries_dir: &Path,
+        details: &VersionDetails,
+    ) -> Result<(), DownloadFileError> {
+        if !self.is_allowed() || (self.is_lwjgl2() && details.is_before_or_eq(V_1_12_2)) {
+            return Ok(());
+        }
+        let Some(url) = self.get_url() else {
+            return Ok(());
+        };
+        let path = libraries_dir.join(self.get_path());
+        crate::libraries::redownload_library_file(&url, &path).await?;
+        Ok(())
     }
 }

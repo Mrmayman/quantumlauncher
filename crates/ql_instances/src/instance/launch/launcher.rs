@@ -32,6 +32,9 @@ pub struct GameLauncher {
     /// to the GUI during installation.
     java_install_progress_sender: Option<Sender<GenericProgress>>,
 
+    /// Sends progress updates when a missing library has to be redownloaded.
+    library_progress_sender: Option<Sender<GenericProgress>>,
+
     /// Client: `QuantumLauncher/instances/NAME/`
     /// Server: `QuantumLauncher/servers/NAME/`
     pub instance_dir: PathBuf,
@@ -52,6 +55,7 @@ impl GameLauncher {
         instance_name: Arc<str>,
         username: String,
         java_install_progress_sender: Option<Sender<GenericProgress>>,
+        library_progress_sender: Option<Sender<GenericProgress>>,
         global_settings: Option<GlobalSettings>,
         extra_java_args: Vec<String>,
     ) -> Result<Self, GameLaunchError> {
@@ -79,6 +83,7 @@ impl GameLauncher {
             username,
             instance_name,
             java_install_progress_sender,
+            library_progress_sender,
             instance_dir,
             minecraft_dir,
             config,
@@ -86,6 +91,17 @@ impl GameLauncher {
             global_settings,
             extra_java_args,
         })
+    }
+
+    fn send_library_progress(&self, message: String) {
+        if let Some(sender) = &self.library_progress_sender {
+            _ = sender.send(GenericProgress {
+                done: 0,
+                total: 1,
+                message: Some(message),
+                has_finished: false,
+            });
+        }
     }
 
     pub fn init_game_arguments(
@@ -544,7 +560,7 @@ impl GameLauncher {
             return Ok(());
         };
 
-        let library_dir = self.instance_dir.join("libraries");
+        let library_dir = ql_core::libraries::get_libraries_dir();
         for library in &fabric_json.libraries {
             if !library.is_allowed() {
                 continue;
@@ -567,16 +583,26 @@ impl GameLauncher {
 
             let library_path = library_dir.join(library.get_path());
 
+            // Migrate libraries stored in the old (incorrect) location.
             let old_library_path = library_dir.join(library.get_old_path());
             let new_dir = library_dir.join(library.get_path_dir());
             _ = tokio::fs::create_dir_all(&new_dir).await;
             _ = tokio::fs::rename(&old_library_path, &library_path).await;
 
-            debug_assert!(
-                library_path.is_file(),
-                "Couldn't find library {}",
-                library_path.display()
-            );
+            if !exists(&library_path).await {
+                self.send_library_progress(format!("Redownloading library: {}", library.name));
+                let Some(url) = library.get_url() else {
+                    err!("Couldn't download fabric library {}: no URL", library.name);
+                    continue;
+                };
+                if let Err(err) =
+                    ql_core::libraries::download_library_file(&url, &library_path).await
+                {
+                    err!("Couldn't download fabric library {}: {err}", library.name);
+                    continue;
+                }
+            }
+
             class_path.push_str(
                 library_path
                     .to_str()
@@ -680,7 +706,7 @@ impl GameLauncher {
             None,
         );
 
-        let lib_dir = self.instance_dir.join("libraries");
+        let lib_dir = ql_core::libraries::get_libraries_dir();
         for library in self
             .version_json
             .libraries
@@ -721,13 +747,14 @@ impl GameLauncher {
         let Some(artifact) = library.get_artifact() else {
             return Ok(());
         };
-        let library_path = self
-            .instance_dir
-            .join("libraries")
-            .join(artifact.get_path());
+        let library_path = ql_core::libraries::get_libraries_dir().join(artifact.get_path());
 
         if !exists(&library_path).await {
             pt!("library {library_path:?} not found! Downloading...");
+            self.send_library_progress(format!(
+                "Redownloading library: {}",
+                library.name.as_deref().unwrap_or("unknown")
+            ));
             if let Err(err) = downloader.download_library(library, Some(&artifact)).await {
                 err!("Couldn't download library! Skipping...\n{err}");
             } else if !library_path.exists() {

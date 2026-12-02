@@ -4,7 +4,8 @@ use std::{
 };
 
 use ql_core::{
-    CLASSPATH_SEPARATOR, IntoIoError, LAUNCHER_DIR, LAUNCHER_VERSION, LAUNCHER_VERSION_NAME,
+    CLASSPATH_SEPARATOR, IntoIoError, IoError, LAUNCHER_DIR, LAUNCHER_VERSION,
+    LAUNCHER_VERSION_NAME,
     file_utils::exists,
     info,
     json::{VersionDetails, version::LibraryDownloads},
@@ -17,6 +18,7 @@ use super::launch::{GameLauncher, error::GameLaunchError};
 impl GameLauncher {
     pub async fn migrate_old_instances(&mut self) -> Result<(), GameLaunchError> {
         self.cleanup_junk_files().await?;
+        self.migrate_libraries().await?;
 
         let version = self.migrate_get_version().await?;
 
@@ -30,6 +32,44 @@ impl GameLauncher {
             _ = tokio::fs::remove_file(&old_authlib_version).await;
         }
 
+        Ok(())
+    }
+
+    /// Moves libraries from the old per-instance `libraries` folder into the
+    /// launcher-wide `libraries` folder.
+    ///
+    /// The `natives` folder is left in place because natives are extracted
+    /// per-instance. This is a no-op if the old folder doesn't exist.
+    async fn migrate_libraries(&self) -> Result<(), GameLaunchError> {
+        let old_dir = self.instance_dir.join("libraries");
+        if !exists(&old_dir).await {
+            return Ok(());
+        }
+
+        let new_dir = ql_core::libraries::get_libraries_dir();
+        tokio::fs::create_dir_all(&new_dir).await.path(&new_dir)?;
+
+        let mut entries = tokio::fs::read_dir(&old_dir).await.path(&old_dir)?;
+        while let Some(entry) = entries.next_entry().await.path(&old_dir)? {
+            if entry.file_name().to_str() == Some("natives") {
+                continue;
+            }
+
+            let src = entry.path();
+            let dst = new_dir.join(entry.file_name());
+            let file_type = entry.file_type().await.path(&src)?;
+
+            if file_type.is_dir() {
+                Box::pin(merge_move_dir(&src, &dst)).await?;
+            } else if !exists(&dst).await {
+                move_file(&src, &dst).await?;
+            } else {
+                tokio::fs::remove_file(&src).await.path(&src)?;
+            }
+        }
+
+        // Only removes the folder if nothing is left.
+        _ = tokio::fs::remove_dir(&old_dir).await;
         Ok(())
     }
 
@@ -148,10 +188,8 @@ impl GameLauncher {
                 ..
             }) = &library.downloads
             {
-                let library_path = self
-                    .instance_dir
-                    .join("libraries")
-                    .join(artifact.get_path());
+                let library_path =
+                    ql_core::libraries::get_libraries_dir().join(artifact.get_path());
                 let library_file = tokio::fs::read(&library_path).await.path(library_path)?;
 
                 let d = GameDownloader::with_existing_instance(
@@ -262,6 +300,52 @@ fn classpath_v0_3_1_to_v0_4(input: &str) -> String {
     }
 
     parts.join(":")
+}
+
+/// Recursively moves `src` into `dst`, merging with an existing `dst`.
+///
+/// Files that already exist in `dst` are kept, and the duplicate in `src` is
+/// removed.
+async fn merge_move_dir(src: &Path, dst: &Path) -> Result<(), IoError> {
+    if !exists(dst).await {
+        if let Some(parent) = dst.parent() {
+            tokio::fs::create_dir_all(parent).await.path(parent)?;
+        }
+        if tokio::fs::rename(src, dst).await.is_ok() {
+            return Ok(());
+        }
+        // Rename can fail across filesystems; fall back to a recursive merge.
+        tokio::fs::create_dir_all(dst).await.path(dst)?;
+    }
+
+    let mut entries = tokio::fs::read_dir(src).await.path(src)?;
+    while let Some(entry) = entries.next_entry().await.path(src)? {
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        let file_type = entry.file_type().await.path(&src_path)?;
+
+        if file_type.is_dir() {
+            Box::pin(merge_move_dir(&src_path, &dst_path)).await?;
+        } else if !exists(&dst_path).await {
+            move_file(&src_path, &dst_path).await?;
+        } else {
+            tokio::fs::remove_file(&src_path).await.path(&src_path)?;
+        }
+    }
+
+    _ = tokio::fs::remove_dir(src).await;
+    Ok(())
+}
+
+async fn move_file(src: &Path, dst: &Path) -> Result<(), IoError> {
+    if let Some(parent) = dst.parent() {
+        tokio::fs::create_dir_all(parent).await.path(parent)?;
+    }
+    if tokio::fs::rename(src, dst).await.is_err() {
+        tokio::fs::copy(src, dst).await.path(src)?;
+        tokio::fs::remove_file(src).await.path(src)?;
+    }
+    Ok(())
 }
 
 const fn ver(major: u64, minor: u64, patch: u64) -> semver::Version {

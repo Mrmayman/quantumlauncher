@@ -2,7 +2,11 @@ use std::sync::mpsc::Sender;
 
 use ql_core::{
     DownloadProgress, Instance, IntoIoError, IntoStringError, LAUNCHER_DIR, LAUNCHER_VERSION_NAME,
-    ListEntry, file_utils::exists, info, json::VersionDetails, sanitize_instance_name,
+    ListEntry,
+    file_utils::exists,
+    info,
+    json::{FabricJSON, VersionDetails},
+    sanitize_instance_name,
 };
 
 mod downloader;
@@ -126,13 +130,41 @@ pub async fn repeat_stage(
 
     match stage {
         DownloadProgress::DownloadingLibraries { .. } => {
-            let libraries_dir = instance_dir.join("libraries");
-            tokio::fs::remove_dir_all(&libraries_dir)
-                .await
-                .path(&libraries_dir)
-                .strerr()?;
+            // Natives are extracted per-instance, so clear them to force a
+            // fresh extraction. The shared libraries themselves are kept.
+            let natives_dir = instance_dir.join("libraries/natives");
+            _ = tokio::fs::remove_dir_all(&natives_dir).await;
 
+            downloader.force_library_redownload = true;
             downloader.download_libraries().await.strerr()?;
+            downloader.library_extras().await.strerr()?;
+
+            // Fabric libraries are listed in fabric.json, not the vanilla
+            // version JSON, so redownload them separately.
+            let fabric_json_path = instance_dir.join("fabric.json");
+            if exists(&fabric_json_path).await {
+                let json = tokio::fs::read_to_string(&fabric_json_path)
+                    .await
+                    .path(&fabric_json_path)
+                    .strerr()?;
+                let fabric_json: FabricJSON = serde_json::from_str(&json).strerr()?;
+                let libraries_dir = ql_core::libraries::get_libraries_dir();
+                let out_of = fabric_json.libraries.len();
+
+                for (i, library) in fabric_json.libraries.iter().enumerate() {
+                    library
+                        .download(&libraries_dir, &downloader.version_json)
+                        .await
+                        .strerr()?;
+                    downloader.send_progress(
+                        DownloadProgress::DownloadingLibraries {
+                            progress: i,
+                            out_of,
+                        },
+                        true,
+                    );
+                }
+            }
         }
         DownloadProgress::DownloadingAssets { .. } => {
             downloader.download_assets().await.strerr()?;

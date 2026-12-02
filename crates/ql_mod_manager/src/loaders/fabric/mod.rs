@@ -18,7 +18,7 @@ use ql_core::{
     do_jobs, download,
     file_utils::exists,
     info,
-    json::{FabricJSON, V_1_12_2, VersionDetails, instance_config::ModTypeInfo},
+    json::{FabricJSON, VersionDetails, instance_config::ModTypeInfo},
     pt,
 };
 use version_compare::compare_versions;
@@ -76,14 +76,14 @@ pub async fn install_server(
     let i = Mutex::new(0);
 
     let library_files: Vec<PathBuf> = do_jobs(json.libraries.iter().map(|library| {
-        download_library(
-            library,
-            &libraries_dir,
-            &version_json,
-            &i,
-            number_of_libraries,
-            progress,
-        )
+        let libraries_dir: &Path = &libraries_dir;
+        let version_json: &VersionDetails = &version_json;
+        let i: &Mutex<usize> = &i;
+        async move {
+            library.download(libraries_dir, &version_json).await?;
+            send_progress(i, library, progress, number_of_libraries);
+            Ok::<_, FabricInstallError>(Some(libraries_dir.join(library.get_path())))
+        }
     }))
     .await?
     .into_iter()
@@ -130,35 +130,6 @@ pub async fn install_server(
     Ok(())
 }
 
-async fn download_library(
-    library: &ql_core::json::fabric::Library,
-    libraries_dir: &Path,
-    version_json: &VersionDetails,
-    i: &Mutex<usize>,
-    number_of_libraries: usize,
-    progress: Option<&Sender<GenericProgress>>,
-) -> Result<Option<PathBuf>, FabricInstallError> {
-    if !library.is_allowed() || (library.is_lwjgl2() && version_json.is_before_or_eq(V_1_12_2)) {
-        pt!("Skipping {}", library.name);
-        return Ok(None);
-    }
-
-    let library_path = libraries_dir.join(library.get_path());
-    let library_parent_dir = libraries_dir.join(library.get_path_dir());
-    tokio::fs::create_dir_all(&library_parent_dir)
-        .await
-        .path(library_parent_dir)?;
-
-    let Some(url) = library.get_url() else {
-        pt!("Skipping (no url): {}", library.name);
-        return Ok(None);
-    };
-    download(&url).path(&library_path).await?;
-
-    send_progress(i, library, progress, number_of_libraries);
-    Ok::<_, FabricInstallError>(Some(library_path.clone()))
-}
-
 pub async fn install_client(
     loader_version: String,
     instance_name: &str,
@@ -166,7 +137,7 @@ pub async fn install_client(
     backend: BackendType,
 ) -> Result<(), FabricInstallError> {
     let instance_dir = LAUNCHER_DIR.join("instances").join(instance_name);
-    let libraries_dir = instance_dir.join("libraries");
+    let libraries_dir = ql_core::libraries::get_libraries_dir();
     migrate_index_file(&instance_dir).await?;
 
     let version_json = VersionDetails::load_from_path(&instance_dir).await?;
@@ -192,14 +163,14 @@ pub async fn install_client(
     let i = Mutex::new(0);
 
     do_jobs(json.libraries.iter().map(|library| {
-        download_library(
-            library,
-            &libraries_dir,
-            &version_json,
-            &i,
-            number_of_libraries,
-            progress,
-        )
+        let libraries_dir: &Path = &libraries_dir;
+        let version_json: &VersionDetails = &version_json;
+        let i: &Mutex<usize> = &i;
+        async move {
+            library.download(libraries_dir, &version_json).await?;
+            send_progress(i, library, progress, number_of_libraries);
+            Ok::<_, FabricInstallError>(Some(libraries_dir.join(library.get_path())))
+        }
     }))
     .await?;
 

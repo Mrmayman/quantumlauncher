@@ -8,7 +8,7 @@ use std::{
 use crate::{InstancePackageError, import::OUT_OF, import::pipe_progress};
 use ql_core::{
     GenericProgress, Instance, IntoIoError, IntoJsonError, LAUNCHER_DIR, ListEntry, Loader,
-    do_jobs, download, err,
+    do_jobs, err,
     file_utils::{self, exists},
     info,
     jarmod::{JarMod, JarMods},
@@ -339,7 +339,7 @@ async fn install_fabric(
         serde_json::from_str(&fabric_json_text).json(fabric_json_text.clone())?;
 
     let instance_path = instance_selection.get_instance_path();
-    let libraries_dir = instance_path.join("libraries");
+    let libraries_dir = ql_core::libraries::get_libraries_dir();
 
     info!("Custom fabric implementation, installing libraries:");
     let i = Mutex::new(0);
@@ -353,14 +353,7 @@ async fn install_fabric(
             return Ok::<_, InstancePackageError>(());
         };
         let path = libraries_dir.join(&path_str);
-
-        let parent_dir = path
-            .parent()
-            .ok_or(InstancePackageError::PathBufParent(path.clone()))?;
-        tokio::fs::create_dir_all(parent_dir)
-            .await
-            .path(parent_dir)?;
-        download(&url).path(&path).await?;
+        ql_core::libraries::download_library_file(&url, &path).await?;
 
         {
             let mut i = i.lock().unwrap();

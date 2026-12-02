@@ -264,6 +264,7 @@ pub async fn launch_instance(
                 instance_name,
                 username,
                 None,
+                None,
                 account.clone(),
                 None, // No global defaults in CLI mode
                 Vec::new(),

@@ -205,7 +205,7 @@ impl Launcher {
             }
         };
 
-        column![
+        let mut content = column![
             row![widget::text(selected.get_name()).font(FONT_MONO).size(20)]
                 .push_maybe(is_running.then_some(icons::play_s(20)))
                 .push_maybe(
@@ -219,31 +219,43 @@ impl Launcher {
                 .spacing(16)
                 .align_y(Alignment::Center),
             main_buttons,
-            notes,
-            row![
+        ];
+
+        if let Some(message) = self
+            .library_recv
+            .as_ref()
+            .and_then(|n| n.message.as_deref())
+        {
+            content = content.push(widget::text(message).size(12).style(tsubtitle));
+        }
+
+        content
+            .push(notes)
+            .push(
                 row![
-                    widget::button(icons::lines_s(10)).padding([5, 8]).on_press(
-                        MainMenuMessage::Modal(Some(LaunchModal::InstanceOptions)).into()
-                    ),
-                    widget::button(
-                        row![
-                            icons::edit_s(10),
-                            widget::text("Edit Notes").size(12).style(tsubtitle)
-                        ]
-                        .align_y(Alignment::Center)
-                        .spacing(8),
-                    )
-                    .padding([4, 8])
-                    .on_press(NotesMessage::OpenEdit.into()),
+                    row![
+                        widget::button(icons::lines_s(10)).padding([5, 8]).on_press(
+                            MainMenuMessage::Modal(Some(LaunchModal::InstanceOptions)).into()
+                        ),
+                        widget::button(
+                            row![
+                                icons::edit_s(10),
+                                widget::text("Edit Notes").size(12).style(tsubtitle)
+                            ]
+                            .align_y(Alignment::Center)
+                            .spacing(8),
+                        )
+                        .padding([4, 8])
+                        .on_press(NotesMessage::OpenEdit.into()),
+                    ]
+                    .spacing(5),
+                    get_footer_text(),
                 ]
-                .spacing(5),
-                get_footer_text(),
-            ]
-            .align_y(Alignment::End)
-        ]
-        .padding(16)
-        .spacing(10)
-        .into()
+                .align_y(Alignment::End),
+            )
+            .padding(16)
+            .spacing(10)
+            .into()
     }
 
     fn get_mods_button() -> widget::Button<'static, Message, LauncherTheme> {

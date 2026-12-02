@@ -31,6 +31,7 @@ impl Launcher {
             AccountMessage::RefreshComplete(Err(err)) => {
                 self.is_launching_game = false;
                 self.java_recv = None;
+                self.library_recv = None;
                 self.set_error(err);
             }
             AccountMessage::Selected(account) => self.account_selected(account),

@@ -67,6 +67,8 @@ pub struct Launcher {
     pub discord_connection_state: Arc<Mutex<PresenceConnectionState>>,
 
     pub java_recv: Option<ProgressBar<GenericProgress>>,
+    /// Progress for libraries being redownloaded while launching.
+    pub library_recv: Option<ProgressBar<GenericProgress>>,
     pub custom_jar: Option<CustomJarState>,
     /// See [`AutoSaveKind`]
     pub autosave: HashSet<AutoSaveKind>,
@@ -237,6 +239,7 @@ impl Launcher {
 
             instances: InstanceStore::default(),
             java_recv: None,
+            library_recv: None,
             custom_jar: None,
 
             keys_pressed: HashSet::new(),
@@ -289,6 +292,7 @@ impl Launcher {
             state: State::Error { error },
 
             java_recv: None,
+            library_recv: None,
             instances: InstanceStore::default(),
             selected_instance: None,
             custom_jar: None,

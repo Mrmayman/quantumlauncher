@@ -21,6 +21,8 @@ use ql_core::json::GlobalSettings;
 /// Optional:
 /// - `java_install_progress_sender`: Sends progress updates if Java is being installed.
 ///   To track progress, connect a progress bar receiver and poll it frequently.
+/// - `library_progress_sender`: Sends progress updates when a missing library
+///   has to be redownloaded before launching.
 /// - `auth`: Account authentication data. Pass `None` for offline play.
 /// - `global_settings`: Global launcher-level settings that apply to instance
 ///   like window width/height, etc.
@@ -29,6 +31,7 @@ pub async fn launch(
     instance_name: Arc<str>,
     username: String,
     java_install_progress_sender: Option<Sender<GenericProgress>>,
+    library_progress_sender: Option<Sender<GenericProgress>>,
     auth: Option<AccountData>,
     global_settings: Option<GlobalSettings>,
     extra_java_args: Vec<String>,
@@ -44,6 +47,7 @@ pub async fn launch(
         instance_name.clone(),
         username,
         java_install_progress_sender,
+        library_progress_sender,
         global_settings,
         extra_java_args,
     )

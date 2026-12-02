@@ -61,6 +61,8 @@ pub(crate) struct GameDownloader {
     pub version_json: VersionDetails,
     sender: Option<Sender<DownloadProgress>>,
     pub(crate) already_downloaded_natives: Mutex<HashSet<String>>,
+    /// If set, existing library files are overwritten instead of skipped.
+    pub(crate) force_library_redownload: bool,
 }
 
 impl GameDownloader {
@@ -105,6 +107,7 @@ impl GameDownloader {
             version_json,
             sender,
             already_downloaded_natives: already_downloaded_natives(),
+            force_library_redownload: false,
         })
     }
 
@@ -119,6 +122,7 @@ impl GameDownloader {
             version_json,
             sender,
             already_downloaded_natives: already_downloaded_natives(),
+            force_library_redownload: false,
         }
     }
 

@@ -52,24 +52,15 @@ async fn uninstall_server(server_name: &str) -> Result<(), FabricInstallError> {
 async fn uninstall_client(instance_name: &str) -> Result<(), FabricInstallError> {
     let instance_dir = LAUNCHER_DIR.join("instances").join(instance_name);
 
-    let libraries_dir = instance_dir.join("libraries");
-
     let fabric_json_path = instance_dir.join("fabric.json");
     if exists(&fabric_json_path).await {
         let fabric_json = tokio::fs::read_to_string(&fabric_json_path)
             .await
             .path(&fabric_json_path)?;
-        if let Ok(FabricJSON { libraries, .. }) =
-            serde_json::from_str(&fabric_json).json(fabric_json)
-        {
+        if serde_json::from_str::<FabricJSON>(&fabric_json).is_ok() {
             tokio::fs::remove_file(&fabric_json_path)
                 .await
                 .path(fabric_json_path)?;
-
-            for library in &libraries {
-                delete(&libraries_dir.join(library.get_path())).await;
-                delete(&libraries_dir.join(library.get_old_path())).await;
-            }
         }
     }
 

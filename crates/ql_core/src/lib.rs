@@ -40,6 +40,8 @@ pub mod file_utils;
 pub mod jarmod;
 /// JSON structs for version, instance config, Fabric, Forge, Optifine, Quilt, Neoforge, etc.
 pub mod json;
+/// Launcher-wide storage for vanilla and Fabric libraries.
+pub mod libraries;
 /// Logging macros.
 pub mod print;
 mod progress;
