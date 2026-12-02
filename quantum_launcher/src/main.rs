@@ -115,6 +115,24 @@ impl Launcher {
         #[cfg(not(feature = "auto_update"))]
         let task_check_updates = Task::none();
 
+        let should_cleanup = config.as_ref().is_ok_and(LauncherConfig::should_cleanup);
+
+        let task_auto_cleanup = if should_cleanup {
+            Task::perform(ql_core::clean::all(), Message::CoreAutoCleanupDone)
+        } else {
+            Task::none()
+        };
+
+        // Logs are cleaned on every startup, unless the weekly cleanup (which
+        // also handles logs) is about to run.
+        let task_clean_logs = if should_cleanup {
+            Task::none()
+        } else {
+            Task::perform(ql_core::clean::dir(LAUNCHER_DIR.join("logs")), |n| {
+                Message::CoreCleanComplete(n.strerr())
+            })
+        };
+
         let mut launcher =
             Launcher::load_new(is_new_user, config).unwrap_or_else(Launcher::with_error);
         // let mut launcher = Launcher::with_error("test");
@@ -143,9 +161,8 @@ impl Launcher {
                 Task::perform(get_entries(InstanceKind::Server), Message::CoreListLoaded),
                 task_load_notes,
                 presence_task,
-                Task::perform(ql_core::clean::dir(LAUNCHER_DIR.join("logs")), |n| {
-                    Message::CoreCleanComplete(n.strerr())
-                }),
+                task_auto_cleanup,
+                task_clean_logs,
                 CustomJarState::load(),
             ]),
         )

@@ -546,6 +546,7 @@ pub enum Message {
     CoreOpenIntro,
     CoreEvent(iced::Event, iced::event::Status),
     CoreCleanComplete(Res),
+    CoreAutoCleanupDone(u64),
     CoreFocusNext,
     CoreTryQuit,
     CoreHideModal,

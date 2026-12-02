@@ -18,7 +18,7 @@ use crate::{
 
 const SIZE_LIMIT_BYTES: u64 = 100 * 1024 * 1024; // 100 MB
 
-/// Cleans the contents of a directory (by last accessed)
+/// Cleans the contents of a directory (by last modified)
 /// if it's larger than 100 MB.
 ///
 /// # Arguments
@@ -57,9 +57,14 @@ pub async fn dir(dir: PathBuf) -> Result<(), IoError> {
 }
 
 fn file_time(metadata: &Metadata) -> std::time::SystemTime {
+    // Modification time is a far more reliable "last used" signal than
+    // access time. Access-time updates are disabled or delayed on many
+    // setups (`noatime`/`relatime` on Linux, NTFS last-access updates off
+    // on Windows), and merely reading a log in the launcher would otherwise
+    // make it look fresh. Logs are append-only, so mtime tracks the last write.
     metadata
-        .accessed()
-        .or_else(|_| metadata.modified())
+        .modified()
+        .or_else(|_| metadata.accessed())
         .or_else(|_| metadata.created())
         .unwrap_or(std::time::SystemTime::now())
 }
@@ -350,4 +355,34 @@ async fn clean_unused_libraries(
 async fn is_dir_empty(dir: &Path) -> Result<bool, IoError> {
     let mut entries = fs::read_dir(dir).await.dir(dir)?;
     Ok(entries.next_entry().await.dir(dir)?.is_none())
+}
+
+/// Runs all non-destructive cleanups: unused assets, unused libraries, old
+/// logs and the download cache.
+///
+/// Individual failures are logged and skipped, so one cleanup can't prevent
+/// the others from running.
+///
+/// # Returns
+/// The total number of bytes freed.
+pub async fn all() -> u64 {
+    let mut cleaned = 0;
+
+    match assets_dir().await {
+        Ok(n) => cleaned += n,
+        Err(err) => crate::err!("While cleaning assets: {err}"),
+    }
+    match libraries_dir().await {
+        Ok(n) => cleaned += n,
+        Err(err) => crate::err!("While cleaning libraries: {err}"),
+    }
+    if let Err(err) = dir(LAUNCHER_DIR.join("logs")).await {
+        crate::err!("While cleaning logs: {err}");
+    }
+    match clear_cache_dir().await {
+        Ok(n) => cleaned += n,
+        Err(err) => crate::err!("While cleaning cache: {err}"),
+    }
+
+    cleaned
 }

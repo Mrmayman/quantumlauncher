@@ -126,18 +126,30 @@ impl Launcher {
             self.instances.logs_set_crashed(instance);
         }
 
+        let crash_message = if has_crashed {
+            let mut msg = format!("{kind} crashed! ({status})\nCheck \"Logs\" for more info");
+            if let Some(diag) = diagnostic {
+                msg.push_str("\n\n");
+                msg.push_str(&diag.to_string());
+            }
+            Some(InfoMessage::error(msg))
+        } else {
+            None
+        };
+
         let log_state = if let State::Launch(menu) = &mut self.state {
-            if has_crashed {
-                let mut msg = format!("{kind} crashed! ({status})\nCheck \"Logs\" for more info");
-                if let Some(diag) = diagnostic {
-                    msg.push_str("\n\n");
-                    msg.push_str(&diag.to_string());
-                }
-                menu.message = Some(InfoMessage::error(msg));
+            if let Some(message) = crash_message {
+                menu.message = Some(message);
             }
 
             &mut menu.log_state
         } else {
+            // The user navigated away while the game was running, so show the
+            // crash message when they next return to the launch screen.
+            if let Some(message) = crash_message {
+                self.pending_info_message = Some(message);
+            }
+
             &mut None
         };
 
@@ -258,6 +270,8 @@ impl Launcher {
             MainMenuMessage::SetInfoMessage(msg) => {
                 if let State::Launch(menu) = &mut self.state {
                     menu.message = msg;
+                } else {
+                    self.pending_info_message = msg;
                 }
             }
         }

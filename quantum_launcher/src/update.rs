@@ -39,6 +39,25 @@ impl Launcher {
                 err!(no_log, "{err}");
             }
 
+            Message::CoreAutoCleanupDone(bytes) => {
+                self.config.cleanup_set_now();
+                let config = self.config.clone();
+                tokio::spawn(async move { config.save().await });
+
+                if bytes > 0 {
+                    let size = crate::message_update::format_memory_bytes(bytes);
+                    info!(no_log, "Auto-cleaned {size}");
+
+                    let message =
+                        InfoMessage::success(format!("Weekly cleanup freed {size} of disk space"));
+                    if let State::Launch(menu) = &mut self.state {
+                        menu.message = Some(message);
+                    } else {
+                        self.pending_info_message = Some(message);
+                    }
+                }
+            }
+
             Message::UninstallLoaderEnd(Err(err))
             | Message::InstallForgeEnd(Err(err))
             | Message::CoreListLoaded(Err(err)) => self.set_error(err),

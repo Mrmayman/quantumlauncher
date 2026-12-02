@@ -53,6 +53,8 @@ pub struct InstanceLog {
 
 pub struct Launcher {
     pub state: State,
+    /// An info message to show the next time the launch screen is opened.
+    pub pending_info_message: Option<InfoMessage>,
     pub selected_instance: Option<Instance>,
     pub config: LauncherConfig,
     pub theme: LauncherTheme,
@@ -227,6 +229,7 @@ impl Launcher {
         Ok(Self {
             selected_instance,
             state,
+            pending_info_message: None,
             config,
             theme,
             accounts,
@@ -290,6 +293,7 @@ impl Launcher {
             theme,
 
             state: State::Error { error },
+            pending_info_message: None,
 
             java_recv: None,
             library_recv: None,
@@ -332,6 +336,7 @@ impl Launcher {
     }
 
     pub fn go_to_main_menu(&mut self, message: Option<InfoMessage>) -> Task<Message> {
+        let message = message.or_else(|| self.pending_info_message.take());
         let mut menu_launch = MenuLaunch::new(message);
         menu_launch.resize_sidebar(SIDEBAR_WIDTH);
         let t = if let Some(inst) = &self.selected_instance {
