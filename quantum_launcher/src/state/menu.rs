@@ -20,9 +20,10 @@ use iced::{
     Rectangle, Task,
     widget::{self, scrollable::AbsoluteOffset},
 };
+use indexmap::IndexMap;
 use ql_core::{
     DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry,
-    OptifineUniqueVersion,
+    ListEntryKind, OptifineUniqueVersion,
     file_utils::DirItem,
     flags::log_verbose,
     jarmod::JarMods,
@@ -955,7 +956,7 @@ pub enum State {
         url: String,
     },
     CreateShortcut(MenuShortcut),
-
+    TestSuite(MenuTestSuite),
     License(MenuLicense),
 }
 
@@ -1080,4 +1081,38 @@ impl MenuInstallOptifine {
             OPTIFINE_DOWNLOADS
         }
     }
+}
+
+pub struct MenuTestSuite {
+    pub versions: IndexMap<String, TestState>,
+    pub versions_forge: Option<HashSet<String>>,
+    pub versions_neoforge: Option<HashSet<String>>,
+    pub loaders: TestLoaders,
+}
+
+bitflags::bitflags! {
+    #[derive(Copy, Clone, Debug)]
+    pub struct TestLoaders: u8 {
+        const VANILLA = 1;
+        const FORGE = 1 << 1;
+        const NEOFORGE = 1 << 2;
+        const FABRIC = 1 << 3;
+        const QUILT = 1 << 4;
+    }
+}
+
+pub struct TestState {
+    pub status: TestStatus,
+    pub tested_loaders: TestLoaders,
+    pub kind: ListEntryKind,
+}
+
+pub enum TestStatus {
+    NotInstalled,
+    Installing,
+    InstallingLoader(TestLoaders),
+    Installed,
+    Failed(String),
+    Launching,
+    AllDone,
 }

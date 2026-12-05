@@ -216,44 +216,63 @@ pub async fn get_list_of_versions_from_backend(
     backend: BackendType,
     kind: InstanceKind,
 ) -> Result<List, JsonDownloadError> {
-    let versions: List =
-        if let BackendType::CursedLegacy = backend {
-            vec![FabricVersionListItem {
-                loader: FabricVersion {
-                    version: "b1.7.3".to_owned(),
-                },
-            }]
-        } else if let BackendType::OrnitheMCFabric | BackendType::OrnitheMCQuilt = backend {
-            let name = if backend.is_quilt() {
-                "quilt"
-            } else {
-                "fabric"
-            };
-            let url1 = format!("https://meta.ornithemc.net/v3/versions/{name}-loader/{version}");
-            let url2 = format!(
-                "https://meta.ornithemc.net/v3/versions/{name}-loader/{version}-{}",
-                if kind.is_server() { "server" } else { "client" }
-            );
-
-            let list = download(&url1).json::<List>().await?;
-            if list.is_empty() {
-                download(&url2).json::<List>().await.unwrap_or_default()
-            } else {
-                list
-            }
+    let versions: List = if let BackendType::CursedLegacy = backend {
+        vec![FabricVersionListItem {
+            loader: FabricVersion {
+                version: "b1.7.3".to_owned(),
+            },
+        }]
+    } else if let BackendType::OrnitheMCFabric | BackendType::OrnitheMCQuilt = backend {
+        let name = if backend.is_quilt() {
+            "quilt"
         } else {
-            match download(&format!("{}/versions/loader/{version}", backend.get_url()))
-                .json()
-                .await
-            {
-                Ok(n) => n,
-                Err(JsonDownloadError::RequestError(RequestError::DownloadError {
-                    code, ..
-                })) if code.as_u16() == 400 => Vec::new(),
-                Err(err) => return Err(err),
-            }
+            "fabric"
         };
+        let url1 = format!("https://meta.ornithemc.net/v3/versions/{name}-loader/{version}");
+        let url2 = format!(
+            "https://meta.ornithemc.net/v3/versions/{name}-loader/{version}-{}",
+            if kind.is_server() { "server" } else { "client" }
+        );
+
+        let list = download(&url1).json::<List>().await?;
+        if list.is_empty() {
+            download(&url2).json::<List>().await.unwrap_or_default()
+        } else {
+            list
+        }
+    } else if let BackendType::Quilt = backend {
+        // For some reason, Quilt returns versions in random order
+        let mut list = fetch_list_from_endpoint(version, backend).await?;
+        list.sort_by_cached_key(|n| {
+            // "0.20.0-beta.9" -> 20
+            let v = &n.loader.version;
+            let v = v.split("-").next().unwrap_or(v);
+            v.split(".").nth(1).and_then(|n| n.parse::<usize>().ok())
+        });
+        list.reverse();
+        list
+    } else {
+        return fetch_list_from_endpoint(version, backend).await;
+    };
     Ok(versions)
+}
+
+async fn fetch_list_from_endpoint(
+    version: &str,
+    backend: BackendType,
+) -> Result<Vec<FabricVersionListItem>, JsonDownloadError> {
+    match download(&format!("{}/versions/loader/{version}", backend.get_url()))
+        .json()
+        .await
+    {
+        Ok(n) => Ok(n),
+        Err(JsonDownloadError::RequestError(RequestError::DownloadError { code, .. }))
+            if code.as_u16() == 400 =>
+        {
+            Ok(Vec::new())
+        }
+        Err(err) => return Err(err),
+    }
 }
 
 async fn get_list_of_versions_inner(

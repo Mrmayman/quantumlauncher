@@ -30,6 +30,7 @@ mod onboarding;
 mod settings;
 mod shortcuts;
 mod sidebar;
+mod tests;
 
 pub use onboarding::changelog;
 

@@ -68,6 +68,8 @@ rfd.workspace = true     # File picker
 constcat = "0.6"
 rand = "0.10"            # Instance folder unique id
 sysinfo.workspace = true # Dynamic min/max RAM allocation
+bitflags = "2"
+indexmap = "2"
 
 # For Discord Rich Presence management
 filthy-rich = "1"

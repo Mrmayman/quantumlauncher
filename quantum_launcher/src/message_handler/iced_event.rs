@@ -334,7 +334,7 @@ impl Launcher {
                 ret_to_main_screen = true;
             }
 
-            State::License(_) => {
+            State::License(_) | State::TestSuite(_) => {
                 if affect {
                     self.go_to_launcher_settings(LauncherSettingsTab::About);
                 }

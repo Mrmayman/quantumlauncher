@@ -16,6 +16,7 @@ mod presets;
 mod recommended;
 mod settings;
 mod shortcuts;
+mod test_suite;
 
 use crate::state::{
     self, GameLogMessage, InfoMessage, InstallFabricMessage, InstallOptifineMessage,

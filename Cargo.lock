@@ -4157,7 +4157,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "ql_auth"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "keyring",
  "owo-colors",
@@ -4296,6 +4296,7 @@ dependencies = [
 name = "quantum_launcher"
 version = "0.5.2"
 dependencies = [
+ "bitflags 2.13.2",
  "cfg-if",
  "chrono",
  "clap",
@@ -4308,6 +4309,7 @@ dependencies = [
  "frostmark",
  "futures",
  "iced",
+ "indexmap",
  "notify",
  "notify-rust",
  "open",
@@ -5638,6 +5640,7 @@ dependencies = [
  "owo-colors",
  "ql_core",
  "ql_instances",
+ "ql_mod_manager",
  "sysinfo",
  "tokio",
  "which",

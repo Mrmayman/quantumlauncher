@@ -6,7 +6,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll},
+    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestLoaders},
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
@@ -480,6 +480,15 @@ pub enum LaunchMessage {
 }
 
 #[derive(Debug, Clone)]
+pub enum TestSuiteMessage {
+    Open,
+    LoadedManifest(Res<Vec<ListEntry>>),
+    LoadedForge(Res<HashSet<String>>),
+    LoadedNeoforge(Res<HashSet<String>>),
+    ToggleLoader(TestLoaders, bool),
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     Nothing,
     Error(String),
@@ -511,6 +520,7 @@ pub enum Message {
     MainMenu(MainMenuMessage),
     Sidebar(SidebarMessage),
     ModDescription(ModDescriptionMessage),
+    TestSuite(TestSuiteMessage),
 
     MScreenOpen {
         message: Option<InfoMessage>,
@@ -602,6 +612,7 @@ from_m!(GameLog, GameLogMessage);
 from_m!(Window, WindowMessage);
 from_m!(Shortcut, ShortcutMessage);
 from_m!(ModDescription, ModDescriptionMessage);
+from_m!(TestSuite, TestSuiteMessage);
 
 impl From<RpcMessage> for LauncherSettingsMessage {
     fn from(value: RpcMessage) -> Self {

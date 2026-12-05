@@ -233,6 +233,20 @@ fn send_progress(f_progress: Option<&Sender<ForgeInstallProgress>>, message: For
     }
 }
 
+/// Returns the subset of `minecraft_versions` that NeoForge has a version for.
+pub async fn supported_minecraft_versions(
+    minecraft_versions: &[String],
+) -> Result<Vec<String>, ForgeInstallError> {
+    let versions: NeoForgeVersions =
+        file_utils::download_file_to_json(NEOFORGE_VERSIONS_URL, false).await?;
+
+    Ok(minecraft_versions
+        .iter()
+        .filter(|version| !filter_versions(&versions.versions, version).is_empty())
+        .cloned()
+        .collect())
+}
+
 pub async fn get_versions(
     instance: Instance,
 ) -> Result<(Vec<String>, VersionDetails), ForgeInstallError> {

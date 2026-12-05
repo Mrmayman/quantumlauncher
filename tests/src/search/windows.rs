@@ -12,19 +12,14 @@ use crate::search::kill_proc;
 pub fn cleanup() {}
 
 pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
-    let all_windows = get_all_windows_with_pids();
-    let wins: Vec<HWND> = all_windows
+    if get_all_windows_with_pids()
         .into_iter()
-        .filter(|&(_, window_pid)| window_pid == pid)
-        .map(|(hwnd, _)| hwnd)
-        .collect();
-
-    if wins.is_empty() {
-        return false;
+        .any(|&(_, window_pid)| window_pid == pid)
+    {
+        kill_proc(pid, sys);
+        return true;
     }
-
-    kill_proc(pid, sys);
-    true
+    false
 }
 
 fn get_all_windows_with_pids() -> Vec<(HWND, u32)> {

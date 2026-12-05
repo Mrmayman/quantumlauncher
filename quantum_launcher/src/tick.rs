@@ -161,6 +161,7 @@ impl Launcher {
             | State::InstallPaper(_)
             | State::CreateShortcut(_)
             | State::ModDescription(_)
+            | State::TestSuite(_)
             | State::ExportModsText(_) => {}
         }
 

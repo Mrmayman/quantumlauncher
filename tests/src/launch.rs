@@ -35,6 +35,7 @@ pub async fn launch(name: &str, timeout: f32, verbose: bool) -> Result<bool, Str
         }
     };
 
+    let child_handle = child.child.clone();
     let handle = tokio::task::spawn(async move {
         child
             .read_logs(Vec::new(), (!verbose).then(|| std::sync::mpsc::channel().0))
@@ -46,7 +47,9 @@ pub async fn launch(name: &str, timeout: f32, verbose: bool) -> Result<bool, Str
 
     loop {
         if start_time.elapsed() >= timeout_duration {
-            break;
+            kill(&child_handle).await;
+            _ = handle.await;
+            return Ok(false);
         }
         tokio::time::sleep(Duration::from_secs_f32(timeout / 200.0)).await;
 
@@ -59,11 +62,16 @@ pub async fn launch(name: &str, timeout: f32, verbose: bool) -> Result<bool, Str
             .await
             .unwrap_or(false)
         {
+            kill(&child_handle).await;
+            _ = handle.await;
             return Ok(true);
         }
     }
+}
 
-    Ok(false)
+async fn kill(child: &tokio::sync::Mutex<tokio::process::Child>) {
+    let mut child = child.lock().await;
+    _ = child.kill().await;
 }
 
 type ProcessExitResult = Option<

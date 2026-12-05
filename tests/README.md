@@ -3,6 +3,11 @@ Command: `cargo run -p tests`
 This downloads and launches every version of Minecraft from the version manifest,
 skipping `-lwjgl3` retrofits. It scans for a window for `timeout` seconds.
 
+By default every version is tested with vanilla, Fabric, Forge, NeoForge and Quilt.
+Each version is tested with vanilla first, then with each loader that supports it.
+Loaders are installed after the previous one is tested and uninstalled in the
+background, so other versions keep launching in parallel.
+
 Instances are downloaded in batches of `BATCH` at a time, and launched one at a
 time as soon as they are ready. Successfully downloaded instances are reused on
 the next run (a lockfile is kept in the instance directory until the download
@@ -18,6 +23,12 @@ Cli Flags (optional):
   - Increase this for slower systems
 - `--verbose`: See all the logs to diagnose issues
 - `--redownload`: Redownload instances even if they were already downloaded
+- `--loader <LOADERS>`: Comma separated list of loaders to test: `fabric`, `forge`,
+  `neoforge`, `quilt`. Defaults to all of them. Use `--loader none` to test
+  vanilla only. Vanilla is always tested as a baseline.
+  - Forge and NeoForge only support a subset of versions; unsupported loaders are
+    skipped for those versions without an install attempt. Fabric and Quilt are
+    attempted on every version.
 - **Selection**:
   - `--specific <VERSION>`: Only test one version from the manifest
   - `--only-lwjgl2`: Only test legacy LWJGL2-based versions (1.12.2 and below).

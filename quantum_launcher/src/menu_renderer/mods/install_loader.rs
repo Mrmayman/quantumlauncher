@@ -160,7 +160,7 @@ impl MenuInstallFabric {
 fn install_fabric_main<'a>(
     selected_instance: &Instance,
     backend: &'a fabric::BackendType,
-    fabric_version: &'a str,
+    selected_fabric_version: &'a str,
     fabric_versions: &'a FabricVersionList,
 ) -> widget::Column<'a, Message, LauncherTheme> {
     let picker = match fabric_versions {
@@ -168,7 +168,7 @@ fn install_fabric_main<'a>(
         | FabricVersionList::Fabric(l)
         | FabricVersionList::LegacyFabric(l)
         | FabricVersionList::OrnitheMCQuilt(l)
-        | FabricVersionList::OrnitheMCFabric(l) => version_list(l, fabric_version),
+        | FabricVersionList::OrnitheMCFabric(l) => version_list(l, selected_fabric_version),
 
         FabricVersionList::Beta173 {
             ornithe_mc,
@@ -193,7 +193,7 @@ fn install_fabric_main<'a>(
                     Some(backend),
                     |b| InstallFabricMessage::ChangeBackend(b).into()
                 ),
-                version_list(list, fabric_version),
+                version_list(list, selected_fabric_version),
             ]
             .spacing(5)
         }
@@ -217,7 +217,7 @@ fn install_fabric_main<'a>(
                     Some(backend),
                     |b| InstallFabricMessage::ChangeBackend(b).into()
                 ),
-                version_list(list, fabric_version),
+                version_list(list, selected_fabric_version),
             ]
             .spacing(5)
         }

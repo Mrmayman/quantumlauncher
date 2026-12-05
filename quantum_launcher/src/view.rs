@@ -167,6 +167,7 @@ impl Launcher {
             State::InstallOptifine(menu) => menu.view(),
             State::ManagePresets(menu) => menu.view(),
             State::RecommendedMods(menu) => menu.view(),
+            State::TestSuite(menu) => menu.view(),
         };
 
         widget::mouse_area(if let State::Launch(_) = &self.state {

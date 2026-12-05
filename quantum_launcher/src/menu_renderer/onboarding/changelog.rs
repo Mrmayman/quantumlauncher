@@ -174,6 +174,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Fixed more NeoForge version matching issues for Minecraft 26.x"),
                 (0, "Improved handling of new Minecraft snapshots and Fabric download edge cases"),
                 (0, "Fixed garbled version numbers in the mod updater"),
+                (0, "Fixed Quilt not being properly installed for modern versions (reinstall Quilt for the update)")
             ],
             None,
         ),

@@ -84,6 +84,7 @@ impl Launcher {
             Message::InstallPaper(msg) => return self.update_install_paper(msg),
             Message::ModDescription(msg) => return self.update_mod_description(msg),
             Message::CreateInstance(msg) => return self.update_create_instance(msg),
+            Message::TestSuite(msg) => return self.update_test_suite(msg),
             Message::Shortcut(msg) => match self.update_shortcut(msg) {
                 Ok(n) => return n,
                 Err(e) => self.set_error(e),
