@@ -18,6 +18,7 @@ build = "build.rs"
 
 [build-dependencies]
 embed-resource = "3"
+static_vcruntime = "3.0"
 
 [features]
 default = ["wgpu", "tiny_skia", "auto_update"]

@@ -123,7 +123,7 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.event.inputs.create_release }}" == "false" ]]; then
             echo "profile=release-test" >> $GITHUB_OUTPUT
           else
-            echo "profile=release-ql" >> $GITHUB_OUTPUT
+            echo "profile=release" >> $GITHUB_OUTPUT
           fi
 
       - name: Install dependencies

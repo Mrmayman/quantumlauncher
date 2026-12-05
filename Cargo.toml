@@ -57,13 +57,15 @@ regex = "1"
 opt-level = 3
 debug = false
 
-[profile.release-test]
-inherits = "release"
+[profile.release]
 opt-level = "s"
-
-[profile.release-ql]
-inherits = "release"
-opt-level = "s"
-lto = "fat"
+lto = true
 strip = "symbols"
 panic = "abort"
+
+# For profiling, optimized but debuggable
+[profile.release-dbg]
+inherits = "release"
+debug = true
+lto = false
+strip = false

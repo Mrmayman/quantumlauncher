@@ -2,7 +2,7 @@
 set -e
 
 BIN_NAME="quantum_launcher"
-PROFILE="release-ql"
+PROFILE="release"
 RUST_TARGET="aarch64-apple-darwin"
 
 # macOS Sequoia 15 only
