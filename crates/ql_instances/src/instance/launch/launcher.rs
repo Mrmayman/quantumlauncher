@@ -286,7 +286,7 @@ impl GameLauncher {
             args.push("-XX:-UseBASE64Intrinsics".to_owned());
         }
 
-        if cfg!(target_os = "macos") {
+        if cfg!(target_os = "macos") && self.version_json.is_lwjgl3() {
             args.push("-XstartOnFirstThread".to_owned());
         }
 

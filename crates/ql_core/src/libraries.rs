@@ -97,7 +97,7 @@ async fn download_locked(
     // Remove leftovers from a previous interrupted download.
     _ = tokio::fs::remove_file(&temp).await;
 
-    if let Err(err) = download(url).path(&temp).await {
+    if let Err(err) = download(url).uncached().path(&temp).await {
         _ = tokio::fs::remove_file(&temp).await;
         return Err(err);
     }
