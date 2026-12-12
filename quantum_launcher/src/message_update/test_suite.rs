@@ -1,11 +1,29 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use iced::Task;
-use ql_core::{IntoStringError, json::forge::ForgeVersionsJson};
+use ql_core::{IntoStringError, ListEntryKind, json::forge::ForgeVersionsJson};
 
 use crate::state::{
-    Launcher, MenuTestSuite, Message, State, TestLoaders, TestState, TestStatus, TestSuiteMessage,
+    Launcher, MenuTestSuite, Message, State, TestLoaders, TestState, TestSuiteMessage,
 };
+
+/// Versions that cover the most important code paths.
+const ESSENTIAL: &[&str] = &[
+    "in-20100223",
+    "b1.7.3",
+    "b1.7.3-lwjgl3",
+    "1.5.2",
+    "1.6.4",
+    "1.7.10",
+    "1.8.9",
+    "1.12.2",
+    "1.17.1",
+    "1.18.2",
+    "1.19.3",
+    "1.20.5",
+    "26.1-snap1",
+    "26.1-snapshot-11",
+];
 
 impl Launcher {
     pub fn update_test_suite(&mut self, msg: TestSuiteMessage) -> Task<Message> {
@@ -13,14 +31,7 @@ impl Launcher {
             TestSuiteMessage::Open => {
                 self.state = State::GenericMessage("Loading Manifest...".to_owned());
                 return Task::perform(ql_instances::list_versions(), |n| {
-                    TestSuiteMessage::LoadedManifest(
-                        n.map(|(mut n, _)| {
-                            n.retain(|n| !n.name.ends_with("-lwjgl3"));
-                            n
-                        })
-                        .strerr(),
-                    )
-                    .into()
+                    TestSuiteMessage::LoadedManifest(n.map(|(n, _)| n).strerr()).into()
                 });
             }
             TestSuiteMessage::LoadedManifest(versions) => {
@@ -40,20 +51,14 @@ impl Launcher {
                     |n| TestSuiteMessage::LoadedNeoforge(n).into(),
                 );
 
-                let list = self.instances.list_get(ql_core::InstanceKind::Client);
-
-                self.state = State::TestSuite(MenuTestSuite {
+                let mut menu = MenuTestSuite {
                     versions: versions
                         .into_iter()
                         .map(|n| {
                             let test_state = TestState {
-                                status: if list.is_some_and(|l| l.contains(&n.name)) {
-                                    TestStatus::Installed
-                                } else {
-                                    TestStatus::NotInstalled
-                                },
-                                tested_loaders: TestLoaders::empty(),
+                                selected: true,
                                 kind: n.kind,
+                                results: HashMap::new(),
                             };
                             (n.name, test_state)
                         })
@@ -61,7 +66,16 @@ impl Launcher {
                     versions_forge: None,
                     versions_neoforge: None,
                     loaders: TestLoaders::all(),
-                });
+                    shown_categories: ListEntryKind::ALL.iter().copied().collect(),
+                    show_only_selected: false,
+                    filters_open: false,
+                    visible_versions: Vec::new(),
+                    fail_count: 0,
+                    selected_count: 0,
+                    all_selected: false,
+                };
+                menu.refresh();
+                self.state = State::TestSuite(menu);
 
                 return Task::batch([load_forge, load_neoforge]);
             }
@@ -84,6 +98,68 @@ impl Launcher {
             TestSuiteMessage::ToggleLoader(loader, enabled) => {
                 if let State::TestSuite(n) = &mut self.state {
                     n.loaders.set(loader, enabled);
+                }
+            }
+            TestSuiteMessage::ToggleVersion(name) => {
+                if let State::TestSuite(n) = &mut self.state {
+                    if let Some(version) = n.versions.get_mut(&name) {
+                        version.selected = !version.selected;
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::ToggleCategory(kind) => {
+                if let State::TestSuite(n) = &mut self.state {
+                    if !n.shown_categories.remove(&kind) {
+                        n.shown_categories.insert(kind);
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::ToggleShowOnlySelected(enabled) => {
+                if let State::TestSuite(n) = &mut self.state {
+                    n.show_only_selected = enabled;
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::ToggleFilters => {
+                if let State::TestSuite(n) = &mut self.state {
+                    n.filters_open = !n.filters_open;
+                }
+            }
+            TestSuiteMessage::ToggleSelectAll => {
+                if let State::TestSuite(n) = &mut self.state {
+                    let all_selected = n.all_selected;
+                    let categories = &n.shown_categories;
+                    for version in n.versions.values_mut() {
+                        if categories.contains(&version.kind) {
+                            version.selected = !all_selected;
+                        }
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::SelectEssential => {
+                if let State::TestSuite(n) = &mut self.state {
+                    let categories = &n.shown_categories;
+                    for (name, version) in &mut n.versions {
+                        if categories.contains(&version.kind) {
+                            version.selected = ESSENTIAL.contains(&name.as_str());
+                        }
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::SetResult {
+                version,
+                loader,
+                result,
+            } => {
+                if let State::TestSuite(n) = &mut self.state {
+                    if let Some(version) = n.versions.get_mut(&version) {
+                        version.results.insert(loader, result);
+                    }
+                    n.refresh();
                 }
             }
         }

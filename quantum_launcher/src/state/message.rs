@@ -6,7 +6,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestLoaders},
+    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestLoaders, TestResult},
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
@@ -16,7 +16,7 @@ use ql_auth::{
     ms::{AuthCodeResponse, AuthTokenResponse},
 };
 use ql_core::{
-    Instance, InstanceKind, LaunchedProcess, ListEntry, Loader,
+    Instance, InstanceKind, LaunchedProcess, ListEntry, ListEntryKind, Loader,
     file_utils::DirItem,
     jarmod::JarMods,
     json::instance_config::{MainClassMode, PreLaunchPrefixMode},
@@ -486,6 +486,19 @@ pub enum TestSuiteMessage {
     LoadedForge(Res<HashSet<String>>),
     LoadedNeoforge(Res<HashSet<String>>),
     ToggleLoader(TestLoaders, bool),
+    ToggleVersion(String),
+    ToggleCategory(ListEntryKind),
+    ToggleShowOnlySelected(bool),
+    ToggleFilters,
+    ToggleSelectAll,
+    SelectEssential,
+    /// Plug point for the future download/launch worker.
+    #[allow(dead_code)]
+    SetResult {
+        version: String,
+        loader: TestLoaders,
+        result: TestResult,
+    },
 }
 
 #[derive(Debug, Clone)]

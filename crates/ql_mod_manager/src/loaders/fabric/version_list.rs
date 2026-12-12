@@ -271,7 +271,7 @@ async fn fetch_list_from_endpoint(
         {
             Ok(Vec::new())
         }
-        Err(err) => return Err(err),
+        Err(err) => Err(err),
     }
 }
 

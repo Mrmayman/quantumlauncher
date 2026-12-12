@@ -1,55 +1,308 @@
 use iced::{
     Alignment, Length,
-    widget::{self, column, row},
+    widget::{self, column, row, text::Wrapping, tooltip::Position},
 };
+use ql_core::ListEntryKind;
 
 use crate::{
     icons,
-    menu_renderer::{Element, barthin, button_with_icon},
+    menu_renderer::{Column, Element, barthin, button_with_icon, ctxbox, tooltip, tsubtitle},
     state::{
-        LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, TestLoaders, TestSuiteMessage,
+        LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, TestLoaders, TestResult,
+        TestState, TestSuiteMessage,
     },
-    stylesheet::{color::Color, styles::LauncherTheme},
+    stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
+
+const BOX_WIDTH: f32 = 18.0;
+
+fn fail_color() -> iced::Color {
+    iced::Color::from_rgb8(0xe3, 0x44, 0x59)
+}
 
 impl MenuTestSuite {
     pub fn view(&self) -> Element<'_> {
-        let top_bar = widget::container(
+        let main = column![
+            self.view_top_bar(),
+            widget::horizontal_rule(1).style(barthin),
+            self.view_select_bar(),
+            self.view_grid(),
+        ]
+        .width(Length::Fill);
+
+        self.render_filters_overlay(main)
+    }
+
+    fn view_top_bar(&self) -> Element<'_> {
+        widget::container(
             row![
                 button_with_icon(icons::back_s(12), "Back", 13)
                     .padding([5, 8])
                     .on_press(LauncherSettingsMessage::Open(LauncherSettingsTab::About).into()),
-                widget::text("Test Suite").size(16).width(Length::Fill),
-                self.view_loader_choices(),
+                widget::text("Test Suite").size(16),
+                widget::horizontal_space(),
+                self.view_filters_button(),
             ]
             .align_y(Alignment::Center)
             .spacing(10),
         )
         .style(|n: &LauncherTheme| n.style_container_sharp_box(0.0, Color::ExtraDark))
-        .padding([5, 10]);
-
-        column![top_bar, widget::horizontal_rule(1).style(barthin), "TODO"].into()
-    }
-
-    fn view_loader_choices(&self) -> Element<'_> {
-        let cb = |txt, ldr| {
-            widget::checkbox(txt, self.loaders.contains(ldr))
-                .on_toggle(move |n| TestSuiteMessage::ToggleLoader(ldr, n).into())
-                .size(12)
-                .text_size(12)
-        };
-        row![
-            column![cb("Vanilla", TestLoaders::VANILLA)],
-            column![
-                cb("Forge", TestLoaders::FORGE),
-                cb("NeoForge", TestLoaders::NEOFORGE),
-            ],
-            column![
-                cb("Fabric", TestLoaders::FABRIC),
-                cb("Quilt", TestLoaders::QUILT),
-            ],
-        ]
-        .spacing(10)
+        .padding([5, 10])
         .into()
     }
+
+    fn view_filters_button(&self) -> Element<'_> {
+        widget::button(
+            row![icons::filter_s(12), widget::text("Filters").size(13)]
+                .align_y(Alignment::Center)
+                .spacing(6)
+                .padding(1),
+        )
+        .padding([4, 8])
+        .style(|t: &LauncherTheme, s| {
+            t.style_button(
+                s,
+                if self.filters_open {
+                    StyleButton::Round
+                } else {
+                    StyleButton::RoundDark
+                },
+            )
+        })
+        .on_press(TestSuiteMessage::ToggleFilters.into())
+        .into()
+    }
+
+    fn render_filters_overlay<'a>(&'a self, base: Column<'a>) -> Element<'a> {
+        if !self.filters_open {
+            return base.into();
+        }
+
+        let version_types = column![
+            widget::text("Version Types").size(13).style(tsubtitle),
+            widget::column(ListEntryKind::ALL.iter().map(|kind| {
+                widget::checkbox(kind.to_string(), self.shown_categories.contains(kind))
+                    .text_size(12)
+                    .size(12)
+                    .spacing(4)
+                    .style(|t: &LauncherTheme, s| t.style_checkbox(s, Some(Color::SecondLight)))
+                    .on_toggle(move |_| TestSuiteMessage::ToggleCategory(*kind).into())
+                    .into()
+            }))
+            .spacing(4),
+        ]
+        .spacing(6);
+
+        let loaders = column![
+            widget::text("Loaders Tested").size(13).style(tsubtitle),
+            widget::column(TestLoaders::ALL_LOADERS.iter().map(|&loader| {
+                widget::checkbox(loader.name(), self.loaders.contains(loader))
+                    .text_size(12)
+                    .size(12)
+                    .spacing(4)
+                    .style(|t: &LauncherTheme, s| t.style_checkbox(s, Some(Color::SecondLight)))
+                    .on_toggle(move |n| TestSuiteMessage::ToggleLoader(loader, n).into())
+                    .into()
+            }))
+            .spacing(4),
+        ]
+        .spacing(6);
+
+        widget::stack!(
+            base,
+            column![
+                widget::Space::with_height(40),
+                ctxbox(row![version_types, loaders].spacing(20)).width(260),
+            ]
+            .width(Length::Fill)
+            .align_x(Alignment::End)
+        )
+        .into()
+    }
+
+    fn view_select_bar(&self) -> Element<'_> {
+        let fails_label = if self.fail_count == 0 {
+            widget::text!("Fails: {}", self.fail_count)
+                .size(12)
+                .style(tsubtitle)
+        } else {
+            widget::text!("Fails: {}", self.fail_count)
+                .size(12)
+                .color(fail_color())
+        };
+
+        let selected_label = if self.selected_count == 0 {
+            widget::text("Selected: None").size(12).style(tsubtitle)
+        } else {
+            widget::text!("Selected: {}", self.selected_count)
+                .size(12)
+                .style(tsubtitle)
+        };
+
+        let show_only_selected = widget::checkbox("Show only selected", self.show_only_selected)
+            .size(12)
+            .text_size(12)
+            .spacing(4)
+            .style(|t: &LauncherTheme, s| t.style_checkbox(s, Some(Color::SecondLight)))
+            .on_toggle(|n| TestSuiteMessage::ToggleShowOnlySelected(n).into());
+
+        let select_all = widget::button(
+            widget::text(if self.all_selected {
+                "Unselect All"
+            } else {
+                "Select All"
+            })
+            .size(12),
+        )
+        .padding([4, 8])
+        .on_press(TestSuiteMessage::ToggleSelectAll.into());
+
+        let select_essential = widget::button(widget::text("Select Essential").size(12))
+            .padding([4, 8])
+            .on_press(TestSuiteMessage::SelectEssential.into());
+
+        widget::container(
+            row![
+                fails_label,
+                selected_label,
+                show_only_selected,
+                widget::horizontal_space(),
+                select_all,
+                select_essential,
+            ]
+            .align_y(Alignment::Center)
+            .spacing(10),
+        )
+        .padding([6, 10])
+        .style(|t: &LauncherTheme| t.style_container_sharp_box(0.0, Color::Dark))
+        .into()
+    }
+
+    fn view_grid(&self) -> Element<'_> {
+        if self.visible_versions.is_empty() {
+            return widget::container(
+                widget::text("No versions match the filters")
+                    .size(14)
+                    .style(tsubtitle),
+            )
+            .padding(20)
+            .into();
+        }
+
+        let entries = self.visible_versions.iter().filter_map(|name| {
+            self.versions
+                .get(name)
+                .map(|state| self.view_entry(name, state))
+        });
+
+        widget::scrollable(widget::column(entries))
+            .style(LauncherTheme::style_scrollable_flat_extra_dark)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .id(widget::scrollable::Id::new("MenuTestSuite:grid"))
+            .spacing(0)
+            .into()
+    }
+
+    fn view_entry<'a>(&'a self, name: &'a str, state: &'a TestState) -> Element<'a> {
+        let mut expected = self.expected_loaders(name).peekable();
+        let all_success = expected.peek().is_some()
+            && expected.all(|loader| state.result(loader) == TestResult::Success);
+        let any_fail = state
+            .results
+            .values()
+            .any(|&result| result == TestResult::Failed);
+
+        let border = if any_fail {
+            iced::Border {
+                color: fail_color(),
+                width: 2.0,
+                radius: 2.0.into(),
+            }
+        } else {
+            iced::Border::default()
+        };
+
+        let name_color = if state.selected {
+            Color::Light
+        } else {
+            Color::Mid
+        };
+
+        let toggle_name = name.to_owned();
+        let status_boxes = TestLoaders::ALL_LOADERS
+            .iter()
+            .filter(|&&loader| self.loaders.contains(loader))
+            .map(|&loader| {
+                let active = self.supports(name, loader);
+                view_status_box(loader, active, state.result(loader))
+            });
+
+        widget::container(
+            row![
+                widget::checkbox("", state.selected)
+                    .size(12)
+                    .on_toggle(
+                        move |_| TestSuiteMessage::ToggleVersion(toggle_name.clone()).into()
+                    ),
+                widget::text(name)
+                    .size(12)
+                    .width(Length::Fill)
+                    .wrapping(Wrapping::None)
+                    .style(move |t: &LauncherTheme| t.style_text(name_color)),
+                row(status_boxes).spacing(2),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(6),
+        )
+        .padding([3, 6])
+        .style(move |t: &LauncherTheme| widget::container::Style {
+            background: all_success.then_some(t.get_bg(Color::Dark)),
+            border,
+            ..Default::default()
+        })
+        .into()
+    }
+}
+
+fn view_status_box(loader: TestLoaders, active: bool, result: TestResult) -> Element<'static> {
+    let (background, text_color, border) = match result {
+        // Dim loaders that aren't part of the current run.
+        TestResult::NotLaunched if !active => {
+            (Color::ExtraDark, Color::SecondDark, iced::Border::default())
+        }
+        TestResult::NotLaunched => (Color::ExtraDark, Color::Light, iced::Border::default()),
+        TestResult::Success => (
+            Color::SecondLight,
+            Color::ExtraDark,
+            iced::Border::default(),
+        ),
+        TestResult::Failed => (
+            Color::ExtraDark,
+            Color::White,
+            iced::Border {
+                color: fail_color(),
+                width: 2.0,
+                radius: 2.0.into(),
+            },
+        ),
+    };
+
+    tooltip(
+        widget::container(
+            widget::text(loader.short_name())
+                .size(11)
+                .style(move |t: &LauncherTheme| t.style_text(text_color)),
+        )
+        .center_x(Length::Fixed(BOX_WIDTH))
+        .padding([1, 0])
+        .style(move |t: &LauncherTheme| widget::container::Style {
+            background: Some(t.get_bg(background)),
+            border,
+            ..Default::default()
+        }),
+        widget::text(loader.name()).size(12),
+        Position::FollowCursor,
+    )
+    .into()
 }
