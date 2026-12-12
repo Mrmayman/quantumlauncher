@@ -64,6 +64,13 @@ struct Cli {
     #[arg(long)]
     #[arg(help = "Ignore failures and continue running tests till the end")]
     ignore_fails: bool,
+    #[arg(long)]
+    #[arg(help = "A pre-launch prefix command prepended to the Java launch command")]
+    #[arg(help = "(e.g. 'prime-run' to use a discrete NVIDIA GPU, or 'env VAR=value')")]
+    #[arg(
+        help = "Uses no prefix if not present. The string is shell-split, so quotes/escapes are supported."
+    )]
+    prelaunch_prefix: Option<String>,
 }
 
 #[derive(clap::Subcommand)]
@@ -153,6 +160,7 @@ async fn main() -> std::process::ExitCode {
             rx,
             cli.timeout.unwrap_or(60.0),
             cli.verbose,
+            cli.prelaunch_prefix.clone(),
             state.clone(),
             state.stop_receiver(),
         ));
@@ -285,6 +293,7 @@ async fn launch_all(
     mut rx: mpsc::UnboundedReceiver<String>,
     timeout: f32,
     verbose: bool,
+    prelaunch_prefix: Option<String>,
     state: Arc<State>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
@@ -312,7 +321,7 @@ async fn launch_all(
         }
 
         println!("Launching {name}");
-        match launch::launch(&name, timeout, verbose).await {
+        match launch::launch(&name, timeout, verbose, prelaunch_prefix.as_deref()).await {
             Ok(true) => println!("{name} succeeded ({i})"),
             Ok(false) => {
                 println!("{name} failed ({i})");

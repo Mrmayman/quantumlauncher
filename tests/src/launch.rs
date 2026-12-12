@@ -3,12 +3,35 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ql_core::IntoStringError;
+use ql_core::json::GlobalSettings;
 use ql_core::read_log::Diagnostic;
 
 use crate::search::search_for_window;
 
-pub async fn launch(name: &str, timeout: f32, verbose: bool) -> Result<bool, String> {
+pub async fn launch(
+    name: &str,
+    timeout: f32,
+    verbose: bool,
+    prelaunch_prefix: Option<&str>,
+) -> Result<bool, String> {
     let timeout = timeout.max(0.0);
+
+    let global_settings = match prelaunch_prefix {
+        Some(prefix) => match shlex::split(prefix) {
+            Some(parts) if !parts.is_empty() => {
+                let mut global_settings = GlobalSettings::default();
+                global_settings.pre_launch_prefix = Some(parts);
+                Some(global_settings)
+            }
+            Some(_) => None,
+            None => {
+                return Err(format!(
+                    "{name}: failed to parse --prelaunch-prefix (unbalanced quotes?): {prefix:?}"
+                ));
+            }
+        },
+        None => None,
+    };
 
     let child = ql_instances::launch(
         Arc::from(name),
@@ -16,7 +39,7 @@ pub async fn launch(name: &str, timeout: f32, verbose: bool) -> Result<bool, Str
         None,
         None,
         None,
-        None,
+        global_settings,
         Vec::new(),
     )
     .await
