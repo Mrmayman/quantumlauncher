@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use ql_core::{IoError, JsonError, RequestError, impl_3_errs_jri};
 use thiserror::Error;
 
@@ -13,8 +11,6 @@ pub enum FabricInstallError {
     Json(#[from] JsonError),
     #[error("{FABRIC_INSTALL_ERR_PREFIX}{0}")]
     RequestError(#[from] RequestError),
-    #[error("{FABRIC_INSTALL_ERR_PREFIX}could not get parent of path: {0:?}")]
-    PathBufParentError(PathBuf),
     #[error("{FABRIC_INSTALL_ERR_PREFIX}zip error:\n{0}")]
     ZipError(#[from] zip::result::ZipError),
     #[error("{FABRIC_INSTALL_ERR_PREFIX}zip write failed at {1}: {0}")]

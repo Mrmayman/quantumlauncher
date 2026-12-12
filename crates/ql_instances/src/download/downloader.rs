@@ -17,6 +17,8 @@ use ql_core::{
 use thiserror::Error;
 use tokio::{fs, sync::Mutex};
 
+use super::DOWNLOAD_LOCK_FILE;
+
 const DOWNLOAD_ERR_PREFIX: &str = "while creating instance:\n";
 
 #[derive(Debug, Error)]
@@ -36,7 +38,7 @@ pub enum DownloadError {
     VersionNotFoundInManifest(String),
     #[error("{DOWNLOAD_ERR_PREFIX}in assets JSON, field not found: \"{0}\"")]
     AssetsJsonFieldNotFound(String),
-    #[error("{DOWNLOAD_ERR_PREFIX}could not extract native libraries from url {1}\n{0}")]
+    #[error("{DOWNLOAD_ERR_PREFIX}could not extract native libraries from url {1}:\n{0}")]
     NativesExtractError(zip::result::ZipError, String),
     #[error(
         "{DOWNLOAD_ERR_PREFIX}tried to remove natives outside folder. POTENTIAL SECURITY RISK AVOIDED"
@@ -59,6 +61,8 @@ pub(crate) struct GameDownloader {
     pub version_json: VersionDetails,
     sender: Option<Sender<DownloadProgress>>,
     pub(crate) already_downloaded_natives: Mutex<HashSet<String>>,
+    /// If set, existing library files are overwritten instead of skipped.
+    pub(crate) force_library_redownload: bool,
 }
 
 impl GameDownloader {
@@ -103,6 +107,7 @@ impl GameDownloader {
             version_json,
             sender,
             already_downloaded_natives: already_downloaded_natives(),
+            force_library_redownload: false,
         })
     }
 
@@ -117,6 +122,7 @@ impl GameDownloader {
             version_json,
             sender,
             already_downloaded_natives: already_downloaded_natives(),
+            force_library_redownload: false,
         }
     }
 
@@ -127,7 +133,7 @@ impl GameDownloader {
             .instance_dir
             .join(".minecraft")
             .join("versions")
-            .join(self.version_json.get_id());
+            .join(&*self.version_json.get_id());
         tokio::fs::create_dir_all(&version_dir)
             .await
             .path(&version_dir)?;
@@ -300,6 +306,11 @@ impl GameDownloader {
         Ok(())
     }*/
 
+    pub async fn remove_lockfile(&self) -> Result<(), IoError> {
+        let path = self.instance_dir.join(DOWNLOAD_LOCK_FILE);
+        tokio::fs::remove_file(&path).await.path(path)
+    }
+
     pub async fn create_config_json(&self) -> Result<(), DownloadError> {
         let config_json = InstanceConfigJson::new(
             ql_core::InstanceKind::Client,
@@ -354,6 +365,12 @@ impl GameDownloader {
             .await
             .path(&current_instance_dir)?;
 
+        let lockfile = current_instance_dir.join(DOWNLOAD_LOCK_FILE);
+        if let Err(err) = tokio::fs::write(&lockfile, "").await.path(&lockfile) {
+            _ = tokio::fs::remove_dir_all(&current_instance_dir).await;
+            return Err(err);
+        }
+
         let dotmc_dir = current_instance_dir.join(".minecraft");
         tokio::fs::create_dir_all(&dotmc_dir)
             .await
@@ -363,17 +380,17 @@ impl GameDownloader {
     }
 
     pub fn send_progress(&self, progress: DownloadProgress, print: bool) {
-        if let Some(ref sender) = self.sender {
-            if sender.send(progress).is_ok() {
-                return;
-            }
+        if let Some(ref sender) = self.sender
+            && sender.send(progress).is_ok()
+        {
+            return;
         }
         if print {
             pt!("{progress}");
         }
     }
 
-    #[allow(clippy::unused_async)]
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn library_extras(&self) -> Result<(), IoError> {
         // Custom LWJGL 2.9.3 FreeBSD natives compiled by me.
         // See `/assets/binaries/README.md` for more info.

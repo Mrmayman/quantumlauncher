@@ -1,11 +1,11 @@
 use crate::message_handler::arrow_keys::InstSelectOperation;
 use crate::message_update::MSG_RESIZE;
 use crate::state::{
-    AutoSaveKind, CreateInstanceMessage, EditModsUpdates, InfoMessage, LaunchMessage, LaunchTab,
-    Launcher, LauncherSettingsMessage, LauncherSettingsTab, MainMenuMessage, ManageModsMessage,
-    MenuCreateInstance, MenuCreateInstanceChoosing, MenuEditMods, MenuEditPresets,
-    MenuExportInstance, MenuInstallFabric, MenuInstallOptifine, MenuInstallPaper,
-    MenuLoginAlternate, MenuLoginMS, MenuRecommendedMods, MenuWelcome, Message, State,
+    AutoSaveKind, CreateInstanceMessage, InfoMessage, LaunchMessage, LaunchTab, Launcher,
+    LauncherSettingsMessage, LauncherSettingsTab, MainMenuMessage, ManageModsMessage,
+    MenuCreateInstance, MenuCreateInstanceChoosing, MenuEditPresets, MenuExportInstance,
+    MenuInstallFabric, MenuInstallOptifine, MenuInstallPaper, MenuLoginAlternate, MenuLoginMS,
+    MenuRecommendedMods, MenuWelcome, Message, State,
 };
 use iced::{
     Task,
@@ -25,7 +25,7 @@ impl Launcher {
             iced::Event::Window(event) => match event {
                 iced::window::Event::CloseRequested => {
                     pt!(no_log, "Closing...");
-                    self.close_launcher();
+                    return self.close_launcher();
                 }
                 iced::window::Event::Resized(size) => {
                     self.window_state.size = (size.width, size.height);
@@ -41,12 +41,13 @@ impl Launcher {
                     // Clear the "Resize the window to apply changes"
                     // after changing UI scale
                     if let State::GenericMessage(msg) = &self.state
-                        && msg == MSG_RESIZE {
-                            return self.update(
-                                LauncherSettingsMessage::Open(LauncherSettingsTab::UserInterface)
-                                    .into(),
-                            );
-                        }
+                        && msg == MSG_RESIZE
+                    {
+                        return self.update(
+                            LauncherSettingsMessage::Open(LauncherSettingsTab::UserInterface)
+                                .into(),
+                        );
+                    }
                 }
                 iced::window::Event::FileHovered(_) => {
                     self.set_drag_and_drop_hover(true);
@@ -57,10 +58,9 @@ impl Launcher {
                 iced::window::Event::FileDropped(path) => {
                     self.set_drag_and_drop_hover(false);
 
-                    if let (Some(extension), Some(filename)) = (
-                        path.extension().map(OsStr::to_ascii_lowercase),
-                        path.file_name().and_then(OsStr::to_str),
-                    ) {
+                    if let Some(extension) = path.extension().map(OsStr::to_ascii_lowercase)
+                        && let Some(filename) = path.file_name().and_then(OsStr::to_str)
+                    {
                         return self.drag_and_drop(&path, &extension, filename);
                     }
                 }
@@ -113,7 +113,9 @@ impl Launcher {
         status: iced::event::Status,
     ) -> Task<Message> {
         let ignored = matches!(status, iced::event::Status::Ignored);
-        if let (Key::Named(Named::Escape), true) = (key.clone(), ignored) {
+        if let Key::Named(Named::Escape) = key.clone()
+            && ignored
+        {
             return self.key_escape_back(true).1;
         }
 
@@ -133,7 +135,7 @@ impl Launcher {
                 ("a", true, _, true, State::EditMods(_)) => ManageModsMessage::SelectAll.into(),
                 // Ctrl-F search in mods list (with toggling)
                 #[rustfmt::skip]
-                ("f", true, _, _, State::EditMods(MenuEditMods { search: Some(_), .. })) => {
+                ("f", true, _, _, State::EditMods(mods)) if mods.search.is_some() => {
                     ManageModsMessage::SetSearch(None).into()
                 },
                 ("f", true, _, _, State::EditMods(_)) => Message::Multiple(vec![
@@ -188,7 +190,9 @@ impl Launcher {
             } else if let Key::Named(Named::ArrowDown) = key {
                 return Task::done(Message::LicenseChangeTab(menu.selected_tab.next()));
             }
-        } else if let (State::Launch(_), true) = (&self.state, ignored) {
+        } else if let State::Launch(_) = &self.state
+            && ignored
+        {
             if let Key::Named(Named::ArrowUp) = key {
                 return self.select_instance_recursive(InstSelectOperation::Up);
             } else if let Key::Named(Named::ArrowDown) = key {
@@ -198,33 +202,36 @@ impl Launcher {
                     return Task::done(LaunchMessage::Start.into());
                 }
             } else if let Key::Named(Named::Backspace) = key
-                && modifiers.command() {
-                    return Task::done(LaunchMessage::Kill.into());
-                }
+                && modifiers.command()
+            {
+                return Task::done(LaunchMessage::Kill.into());
+            }
         } else if let State::Create(MenuCreateInstance::Choosing(MenuCreateInstanceChoosing {
             list: Ok(Some(_)),
             ..
         })) = &self.state
         {
             if let Key::Named(Named::Enter) = key
-                && modifiers.command() {
-                    return Task::done(CreateInstanceMessage::Start.into());
-                }
-        } else if let State::Welcome(menu) = &mut self.state
-            && let Key::Named(Named::Enter) = key {
-                *menu = match menu {
-                    MenuWelcome::P1InitialScreen => MenuWelcome::P2Theme,
-                    MenuWelcome::P2Theme => MenuWelcome::P3Auth,
-                    MenuWelcome::P3Auth => {
-                        return Task::done(Message::MScreenOpen {
-                            message: Some(InfoMessage::success(
-                                "Install Minecraft by clicking \"+ New\"",
-                            )),
-                            clear_selection: true,
-                        });
-                    }
-                };
+                && modifiers.command()
+            {
+                return Task::done(CreateInstanceMessage::Start.into());
             }
+        } else if let State::Welcome(menu) = &mut self.state
+            && let Key::Named(Named::Enter) = key
+        {
+            *menu = match menu {
+                MenuWelcome::P1InitialScreen => MenuWelcome::P2Theme,
+                MenuWelcome::P2Theme => MenuWelcome::P3Auth,
+                MenuWelcome::P3Auth => {
+                    return Task::done(Message::MScreenOpen {
+                        message: Some(InfoMessage::success(
+                            "Install Minecraft by clicking \"+ New\"",
+                        )),
+                        clear_selection: true,
+                    });
+                }
+            };
+        }
         self.keys_pressed.insert(key);
 
         Task::none()
@@ -305,10 +312,6 @@ impl Launcher {
 
         match &self.state {
             State::ChangeLog
-            | State::EditMods(MenuEditMods {
-                updates: EditModsUpdates { progress: None, .. },
-                ..
-            })
             | State::Create(MenuCreateInstance::Choosing { .. })
             | State::Error { .. }
             | State::LauncherSettings(_)
@@ -324,6 +327,10 @@ impl Launcher {
             }
             #[cfg(feature = "auto_update")]
             State::UpdateFound(crate::state::MenuLauncherUpdate { progress: None, .. }) => {
+                ret_to_main_screen = true;
+            }
+
+            State::EditMods(mods) if mods.updates.progress.is_none() => {
                 ret_to_main_screen = true;
             }
 
@@ -396,18 +403,17 @@ impl Launcher {
             if ret_to_mods {
                 return (true, self.go_to_edit_mods_menu(None));
             }
-            if ret_to_mod_store
-                && let State::ModsDownload(menu) = &mut self.state {
-                    menu.opened_mod = None;
-                    menu.description = None;
-                    return (
-                        true,
-                        iced::widget::scrollable::scroll_to(
-                            iced::widget::scrollable::Id::new("MenuModsDownload:main:mods_list"),
-                            menu.scroll_offset,
-                        ),
-                    );
-                }
+            if ret_to_mod_store && let State::ModsDownload(menu) = &mut self.state {
+                menu.opened_mod = None;
+                menu.description = None;
+                return (
+                    true,
+                    iced::widget::scrollable::scroll_to(
+                        iced::widget::scrollable::Id::new("MenuModsDownload:main:mods_list"),
+                        menu.scroll_offset,
+                    ),
+                );
+            }
         }
 
         (
@@ -427,10 +433,11 @@ impl Launcher {
                 return true;
             }
         } else if let State::Launch(menu) = &mut self.state
-            && menu.modal.is_some() {
-                menu.modal = None;
-                return true;
-            }
+            && menu.modal.is_some()
+        {
+            menu.modal = None;
+            return true;
+        }
         false
     }
 }

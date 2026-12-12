@@ -1,8 +1,5 @@
-use crate::{
-    auth::{AccountData, AccountType, ms::CLIENT_ID},
-    download::GameDownloader,
-    jarmod,
-};
+use crate::{download::GameDownloader, jarmod};
+use ql_auth::{AccountData, AccountType, ms::CLIENT_ID};
 use ql_core::{
     CLASSPATH_SEPARATOR, GenericProgress, Instance, IntoIoError, IntoJsonError, IoError,
     JsonFileError, LAUNCHER_DIR, Loader, err,
@@ -35,6 +32,9 @@ pub struct GameLauncher {
     /// to the GUI during installation.
     java_install_progress_sender: Option<Sender<GenericProgress>>,
 
+    /// Sends progress updates when a missing library has to be redownloaded.
+    library_progress_sender: Option<Sender<GenericProgress>>,
+
     /// Client: `QuantumLauncher/instances/NAME/`
     /// Server: `QuantumLauncher/servers/NAME/`
     pub instance_dir: PathBuf,
@@ -55,6 +55,7 @@ impl GameLauncher {
         instance_name: Arc<str>,
         username: String,
         java_install_progress_sender: Option<Sender<GenericProgress>>,
+        library_progress_sender: Option<Sender<GenericProgress>>,
         global_settings: Option<GlobalSettings>,
         extra_java_args: Vec<String>,
     ) -> Result<Self, GameLaunchError> {
@@ -82,6 +83,7 @@ impl GameLauncher {
             username,
             instance_name,
             java_install_progress_sender,
+            library_progress_sender,
             instance_dir,
             minecraft_dir,
             config,
@@ -89,6 +91,17 @@ impl GameLauncher {
             global_settings,
             extra_java_args,
         })
+    }
+
+    fn send_library_progress(&self, message: String) {
+        if let Some(sender) = &self.library_progress_sender {
+            _ = sender.send(GenericProgress {
+                done: 0,
+                total: 1,
+                message: Some(message),
+                has_finished: false,
+            });
+        }
     }
 
     pub fn init_game_arguments(
@@ -99,26 +112,20 @@ impl GameLauncher {
             if let Some(arguments) = &self.version_json.minecraftArguments {
                 arguments.split(' ').map(ToOwned::to_owned).collect()
             } else if let Some(arguments) = &self.version_json.arguments {
-                arguments
-                    .game
-                    .iter()
-                    .filter_map(|arg| arg.as_str())
-                    .map(ToOwned::to_owned)
-                    .collect()
+                arguments.game().collect()
             } else {
                 return Err(GameLaunchError::VersionJsonNoArgumentsField(Box::new(
                     self.version_json.clone(),
                 )));
             };
 
-        if let Some(account_type) = account_details.map(|n| n.account_type) {
-            if matches!(account_type, AccountType::ElyBy | AccountType::LittleSkin)
-                && !self.version_json.is_legacy_version()
-                && !game_arguments.iter().any(|n| n.contains("uuid"))
-            {
-                game_arguments.push("--uuid".to_owned());
-                game_arguments.push("${uuid}".to_owned());
-            }
+        if let Some(account_type) = account_details.map(|n| n.account_type)
+            && matches!(account_type, AccountType::ElyBy | AccountType::LittleSkin)
+            && !self.version_json.is_legacy_version()
+            && !game_arguments.iter().any(|n| n.contains("uuid"))
+        {
+            game_arguments.push("--uuid".to_owned());
+            game_arguments.push("${uuid}".to_owned());
         }
 
         // Add custom resolution arguments if specified
@@ -147,7 +154,7 @@ impl GameLauncher {
     ) -> Result<(), GameLaunchError> {
         for arg in game_arguments.iter_mut() {
             replace_var(arg, "auth_player_name", &self.username);
-            replace_var(arg, "version_name", self.version_json.get_id());
+            replace_var(arg, "version_name", &self.version_json.get_id());
             let Some(minecraft_dir_path) = self.minecraft_dir.to_str() else {
                 return Err(GameLaunchError::PathBufToString(self.minecraft_dir.clone()));
             };
@@ -193,7 +200,7 @@ impl GameLauncher {
         Ok(())
     }
 
-    async fn set_assets_argument(&self, argument: &mut String) -> Result<(), GameLaunchError> {
+    async fn set_assets_argument(&self, arg: &mut String) -> Result<(), GameLaunchError> {
         let launcher_dir = &*LAUNCHER_DIR;
 
         let old_assets_path_v2 = launcher_dir
@@ -223,8 +230,8 @@ impl GameLauncher {
         let Some(assets_path) = assets_path_fixed.to_str() else {
             return Err(GameLaunchError::PathBufToString(assets_path_fixed));
         };
-        replace_var(argument, "assets_root", assets_path);
-        replace_var(argument, "game_assets", assets_path);
+        replace_var(arg, "assets_root", assets_path);
+        replace_var(arg, "game_assets", assets_path);
         Ok(())
     }
 
@@ -267,7 +274,7 @@ impl GameLauncher {
             args.push("-Dminecraft.api.session.host=https://nope.invalid".to_owned());
             args.push("-Dminecraft.api.services.host=https://nope.invalid".to_owned());
         } else if let Some(authlib) = auth.and_then(AccountData::get_authlib_url) {
-            args.push(crate::auth::get_authlib_injector(authlib).await?);
+            args.push(ql_auth::get_authlib_injector(authlib).await?);
         }
 
         if cfg!(target_pointer_width = "32") {
@@ -279,8 +286,11 @@ impl GameLauncher {
             args.push("-XX:-UseBASE64Intrinsics".to_owned());
         }
 
-        if cfg!(target_os = "macos") {
-            args.push("-XstartOnFirstThread".to_owned());
+        #[cfg(target_os = "macos")]
+        {
+            if self.version_json.is_lwjgl3() {
+                args.push("-XstartOnFirstThread".to_owned());
+            }
 
             let env_var = std::env::var("QL_POLICY_AGENT");
             let apply = match env_var {
@@ -345,12 +355,9 @@ impl GameLauncher {
         }
 
         let fabric_json = self.get_fabric_json().await?;
-        if let Some(jvm) = fabric_json.arguments.as_ref().and_then(|n| n.jvm.as_ref()) {
-            java_arguments.extend(jvm.clone());
-        }
-
-        if let Some(jvm) = fabric_json.arguments.as_ref().and_then(|n| n.game.as_ref()) {
-            game_arguments.extend(jvm.clone());
+        if let Some(args) = &fabric_json.arguments {
+            java_arguments.extend(args.jvm());
+            game_arguments.extend(args.game());
         }
 
         Ok(Some(fabric_json))
@@ -360,7 +367,7 @@ impl GameLauncher {
         &mut self,
         java_arguments: &mut Vec<String>,
         game_arguments: &mut Vec<String>,
-    ) -> Result<Option<forge::JsonDetails>, GameLaunchError> {
+    ) -> Result<Option<forge::ForgeDetailsJson>, GameLaunchError> {
         if !matches!(self.config.mod_type, Loader::Forge | Loader::NeoForge) {
             return Ok(None);
         }
@@ -390,12 +397,12 @@ impl GameLauncher {
         Ok(serde_json::from_str(&fabric_json).json(fabric_json)?)
     }
 
-    async fn get_forge_json(&self) -> Result<forge::JsonDetails, JsonFileError> {
+    async fn get_forge_json(&self) -> Result<forge::ForgeDetailsJson, JsonFileError> {
         let json_path = self.instance_dir.join("forge/details.json");
         let json = tokio::fs::read_to_string(&json_path)
             .await
             .path(json_path)?;
-        let json_details: forge::JsonDetails = match serde_json::from_str(&json) {
+        let json_details: forge::ForgeDetailsJson = match serde_json::from_str(&json) {
             Ok(n) => n,
             Err(err) => {
                 if err.to_string().starts_with("invalid type: string") {
@@ -406,7 +413,7 @@ impl GameLauncher {
                     let json_details: String = serde_json::from_str(&json).json(json)?;
                     serde_json::from_str(&json_details).json(json_details)?
                 } else {
-                    let new: Result<forge::JsonInstallProfile, serde_json::Error> =
+                    let new: Result<forge::ForgeInstallProfile, serde_json::Error> =
                         serde_json::from_str(&json);
                     if let Ok(new) = new {
                         new.versionInfo
@@ -429,7 +436,8 @@ impl GameLauncher {
 
         let (optifine_json, jar) = JsonOptifine::read(&self.instance_name).await?;
         if let Some(arguments) = &optifine_json.arguments {
-            game_arguments.extend(arguments.game.clone());
+            let optifine_args: Vec<_> = arguments.game().collect();
+            *game_arguments = deduplicate_game_args(game_arguments, &optifine_args);
         } else if let Some(arguments) = &optifine_json.minecraftArguments {
             let new: Vec<String> = arguments.split(' ').map(str::to_owned).collect();
             *game_arguments = deduplicate_game_args(game_arguments, &new);
@@ -439,15 +447,17 @@ impl GameLauncher {
     }
 
     pub fn fill_java_arguments(&self, java_arguments: &mut Vec<String>) {
-        for argument in java_arguments {
-            replace_var(
-                argument,
-                "classpath_separator",
-                &CLASSPATH_SEPARATOR.to_string(),
-            );
+        let version_name = self.version_json.get_id();
+        let value = if let Loader::OptiFine = self.config.mod_type {
+            std::borrow::Cow::Owned(format!("OptiFine {version_name}"))
+        } else {
+            version_name
+        };
+        for arg in java_arguments {
+            replace_var(arg, "classpath_separator", &CLASSPATH_SEPARATOR.to_string());
             // I think this argument is only used by forge? Not sure
-            replace_var(argument, "library_directory", "../forge/libraries");
-            replace_var(argument, "version_name", self.version_json.get_id());
+            replace_var(arg, "library_directory", "../forge/libraries");
+            replace_var(arg, "version_name", &value);
         }
     }
 
@@ -467,7 +477,7 @@ impl GameLauncher {
     pub fn get_main_class(
         &self,
         fabric_json: Option<&FabricJSON>,
-        forge_json: Option<&forge::JsonDetails>,
+        forge_json: Option<&forge::ForgeDetailsJson>,
         optifine_json: Option<&(JsonOptifine, PathBuf)>,
     ) -> String {
         if let Some(main_class_override) = self.main_class_override() {
@@ -486,7 +496,7 @@ impl GameLauncher {
     pub async fn get_class_path(
         &self,
         fabric_json: Option<&FabricJSON>,
-        forge_json: Option<&forge::JsonDetails>,
+        forge_json: Option<&forge::ForgeDetailsJson>,
         optifine_json: Option<&(JsonOptifine, PathBuf)>,
         main_class: &str,
     ) -> Result<String, GameLaunchError> {
@@ -503,7 +513,8 @@ impl GameLauncher {
         if optifine_json.is_some() {
             self.classpath_optifine(&mut class_path).await?;
         }
-        self.classpath_fabric_and_quilt(fabric_json, &mut class_path, &mut classpath_entries)?;
+        self.classpath_fabric_and_quilt(fabric_json, &mut class_path, &mut classpath_entries)
+            .await?;
 
         // Vanilla libraries, have to load after everything else
         self.classpath_vanilla(&mut class_path, &mut classpath_entries, main_class)
@@ -553,47 +564,67 @@ impl GameLauncher {
             })
     }
 
-    fn classpath_fabric_and_quilt(
+    async fn classpath_fabric_and_quilt(
         &self,
         fabric_json: Option<&FabricJSON>,
         class_path: &mut String,
         classpath_entries: &mut HashSet<String>,
     ) -> Result<(), GameLaunchError> {
-        if let Some(fabric_json) = fabric_json {
-            for library in &fabric_json.libraries {
-                if !library.is_allowed() {
-                    continue;
-                }
-                if library.is_lwjgl2() && self.version_json.is_before_or_eq(V_1_12_2) {
-                    continue;
-                }
-                if let Some(name) = remove_version_from_library(&library.name) {
-                    if self
-                        .version_json
-                        .q_patch_overrides
-                        .contains(&name.replace(':', "."))
-                    {
-                        continue;
-                    }
-                    if !classpath_entries.insert(name) {
-                        continue;
-                    }
-                }
+        let Some(fabric_json) = fabric_json else {
+            return Ok(());
+        };
 
-                let library_path = self.instance_dir.join("libraries").join(library.get_path());
-                debug_assert!(
-                    library_path.is_file(),
-                    "Couldn't find library {}",
-                    library_path.display()
-                );
-                class_path.push_str(
-                    library_path
-                        .to_str()
-                        .ok_or(GameLaunchError::PathBufToString(library_path.clone()))?,
-                );
-                class_path.push(CLASSPATH_SEPARATOR);
+        let library_dir = ql_core::libraries::get_libraries_dir();
+        for library in &fabric_json.libraries {
+            if !library.is_allowed() {
+                continue;
             }
+            if library.is_lwjgl2() && self.version_json.is_before_or_eq(V_1_12_2) {
+                continue;
+            }
+            if let Some(name) = remove_version_from_library(&library.name) {
+                if self
+                    .version_json
+                    .q_patch_overrides
+                    .contains(&name.replace(':', "."))
+                {
+                    continue;
+                }
+                if !classpath_entries.insert(name) {
+                    continue;
+                }
+            }
+
+            let library_path = library_dir.join(library.get_path());
+
+            // Migrate libraries stored in the old (incorrect) location.
+            let old_library_path = library_dir.join(library.get_old_path());
+            let new_dir = library_dir.join(library.get_path_dir());
+            _ = tokio::fs::create_dir_all(&new_dir).await;
+            _ = tokio::fs::rename(&old_library_path, &library_path).await;
+
+            if !exists(&library_path).await {
+                self.send_library_progress(format!("Redownloading library: {}", library.name));
+                let Some(url) = library.get_url() else {
+                    err!("Couldn't download fabric library {}: no URL", library.name);
+                    continue;
+                };
+                if let Err(err) =
+                    ql_core::libraries::download_library_file(&url, &library_path).await
+                {
+                    err!("Couldn't download fabric library {}: {err}", library.name);
+                    continue;
+                }
+            }
+
+            class_path.push_str(
+                library_path
+                    .to_str()
+                    .ok_or(GameLaunchError::PathBufToString(library_path.clone()))?,
+            );
+            class_path.push(CLASSPATH_SEPARATOR);
         }
+
         Ok(())
     }
 
@@ -614,7 +645,7 @@ impl GameLauncher {
 
     async fn classpath_forge_and_neoforge(
         &self,
-        forge_json: Option<&forge::JsonDetails>,
+        forge_json: Option<&forge::ForgeDetailsJson>,
         class_path: &mut String,
         classpath_entries: &mut HashSet<String>,
     ) -> Result<(), GameLaunchError> {
@@ -639,20 +670,19 @@ impl GameLauncher {
         //
         // So I have to remove all the libraries from the classpath which
         // are in the module path.
-        if let Some(args) = &forge_json.arguments {
-            if let Some(jvm) = &args.jvm {
-                if let Some(module_path) = get_after_p(jvm) {
-                    for lib in module_path
-                        .replace("${library_directory}", "../forge/libraries")
-                        .replace("${classpath_separator}", &CLASSPATH_SEPARATOR.to_string())
-                        .split(CLASSPATH_SEPARATOR)
-                    {
-                        if let Some(n) =
-                            remove_substring(&new_classpath, &format!("{lib}{CLASSPATH_SEPARATOR}"))
-                        {
-                            new_classpath = n;
-                        }
-                    }
+        if let Some(args) = &forge_json.arguments
+            && let Some(jvm) = &args.jvm
+            && let Some(module_path) = get_after_p(jvm)
+        {
+            for lib in module_path
+                .replace("${library_directory}", "../forge/libraries")
+                .replace("${classpath_separator}", &CLASSPATH_SEPARATOR.to_string())
+                .split(CLASSPATH_SEPARATOR)
+            {
+                if let Some(n) =
+                    remove_substring(&new_classpath, &format!("{lib}{CLASSPATH_SEPARATOR}"))
+                {
+                    new_classpath = n;
                 }
             }
         }
@@ -690,12 +720,14 @@ impl GameLauncher {
             None,
         );
 
+        let lib_dir = ql_core::libraries::get_libraries_dir();
         for library in self
             .version_json
             .libraries
             .iter()
             .filter(|n| n.is_allowed())
         {
+            library.fix(&lib_dir).await;
             self.add_entry_to_classpath(
                 classpath_entries,
                 class_path,
@@ -729,13 +761,14 @@ impl GameLauncher {
         let Some(artifact) = library.get_artifact() else {
             return Ok(());
         };
-        let library_path = self
-            .instance_dir
-            .join("libraries")
-            .join(artifact.get_path());
+        let library_path = ql_core::libraries::get_libraries_dir().join(artifact.get_path());
 
         if !exists(&library_path).await {
             pt!("library {library_path:?} not found! Downloading...");
+            self.send_library_progress(format!(
+                "Redownloading library: {}",
+                library.name.as_deref().unwrap_or("unknown")
+            ));
             if let Err(err) = downloader.download_library(library, Some(&artifact)).await {
                 err!("Couldn't download library! Skipping...\n{err}");
             } else if !library_path.exists() {
@@ -819,7 +852,7 @@ impl GameLauncher {
             delete_junk_file(&forge_dir, "ForgeInstaller.java").await?;
 
             let versions_dir = forge_dir.join("versions");
-            delete_junk_dir(&versions_dir.join(self.version_json.get_id())).await?;
+            delete_junk_dir(&versions_dir.join(&*self.version_json.get_id())).await?;
             delete_junk_dir(&versions_dir.join(&self.version_json.id)).await?;
         }
 
@@ -1027,10 +1060,10 @@ fn deduplicate_game_args(arr1: &[String], arr2: &[String]) -> Vec<String> {
             if seen_keys.contains(&key) {
                 if let Some(value) = value {
                     // Update value if the key already exists in result (i.e., in case of conflict, overwrite)
-                    if let Some(pos) = result.iter().position(|x| x == &key) {
-                        if let Some(spot) = result.get_mut(pos + 1) {
-                            *spot = value; // Update the value for this key
-                        }
+                    if let Some(pos) = result.iter().position(|x| x == &key)
+                        && let Some(spot) = result.get_mut(pos + 1)
+                    {
+                        *spot = value; // Update the value for this key
                     }
                 }
             } else {

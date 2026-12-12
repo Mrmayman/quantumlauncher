@@ -52,7 +52,7 @@ Supported systems: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`,
         {
           programs.quantum-launcher.enable = true;
           # Optional: override the package used
-          # programs.quantum-launcher.package = quantumlauncher.packages.x86_64-linux.release-ql;
+          # programs.quantum-launcher.package = quantumlauncher.packages.x86_64-linux.release;
         }
       ];
     };

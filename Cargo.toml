@@ -5,6 +5,7 @@ members = [
     "crates/ql_mod_manager",
     "crates/ql_servers",
     "crates/ql_packager",
+    "crates/ql_auth",
     # Binaries
     "quantum_launcher",
     "tests",
@@ -22,7 +23,7 @@ semver = "1"
 dirs = "7"
 
 sysinfo = "0.40"
-reqwest = { version = "0.13.*", features = ["json", "stream", "query", "form"] }
+reqwest = { version = "0.13", features = ["json", "stream", "query", "form"] }
 
 tokio = { version = "1", features = ["fs", "macros", "process", "rt", "rt-multi-thread"] }
 futures = { version = "0.3", default-features = false, features = ["executor"] }
@@ -36,7 +37,7 @@ clap = { version = "4", features = ["help", "derive"] }
 shlex = "2" # Shell-like word splitting for CLI prefix commands
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-walkdir = "2.3"
+walkdir = "2.5"
 image = { version = "0.24", default-features = false, features = [
     # Web formats are enough
     #"avif",
@@ -56,13 +57,15 @@ regex = "1"
 opt-level = 3
 debug = false
 
-[profile.release-test]
-inherits = "release"
+[profile.release]
 opt-level = "s"
-
-[profile.release-ql]
-inherits = "release"
-opt-level = "s"
-lto = "fat"
+lto = true
 strip = "symbols"
 panic = "abort"
+
+# For profiling, optimized but debuggable
+[profile.release-dbg]
+inherits = "release"
+debug = true
+lto = false
+strip = false

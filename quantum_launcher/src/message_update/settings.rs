@@ -67,6 +67,20 @@ impl Launcher {
                 }
                 Err(err) => self.set_error(err),
             },
+            LauncherSettingsMessage::CleanLibraries => {
+                return Task::perform(ql_core::clean::libraries_dir(), |r| {
+                    LauncherSettingsMessage::CleanLibrariesFinished(r.strerr()).into()
+                });
+            }
+            LauncherSettingsMessage::CleanLibrariesFinished(r) => match r {
+                Ok(b) => {
+                    if let State::LauncherSettings(menu) = &mut self.state {
+                        menu.outmsg = Some(super::format_memory_bytes(b));
+                        menu.outmsg_at = crate::state::SettingsOutmsg::Libraries;
+                    }
+                }
+                Err(err) => self.set_error(err),
+            },
             LauncherSettingsMessage::ClearDownloadCache => {
                 return Task::perform(ql_core::clean::clear_cache_dir(), |r| {
                     LauncherSettingsMessage::ClearDownloadCacheDone(r.strerr()).into()

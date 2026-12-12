@@ -83,18 +83,8 @@ pub enum InstanceNotes {
         mark_state: MarkState,
     },
     Editing {
-        original: String,
         text_editor: widget::text_editor::Content,
     },
-}
-
-impl InstanceNotes {
-    pub fn get_text(&self) -> &str {
-        match self {
-            InstanceNotes::Viewing { content, .. } => content,
-            InstanceNotes::Editing { original, .. } => original,
-        }
-    }
 }
 
 pub struct LogState {
@@ -104,7 +94,6 @@ pub struct LogState {
 /// The home screen of the launcher.
 pub struct MenuLaunch {
     pub message: Option<InfoMessage>,
-    pub login_progress: Option<ProgressBar<GenericProgress>>,
     pub tab: LaunchTab,
     pub edit_instance: Option<MenuEditInstance>,
     pub notes: Option<InstanceNotes>,
@@ -156,7 +145,6 @@ impl MenuLaunch {
             message,
             tab: LaunchTab::default(),
             edit_instance: None,
-            login_progress: None,
             sidebar_scroll: SidebarScroll::default(),
             sidebar_grid_state,
             log_state: None,
@@ -420,40 +408,45 @@ impl ContentWatcher {
 
     pub fn tick(&self) -> Option<QueryType> {
         if let Some(w) = &self.mods
-            && w.has_changed() {
-                if log_verbose() {
-                    pt!("Watch: dir changed (mods)");
-                }
-                return Some(QueryType::Mods);
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (mods)");
             }
+            return Some(QueryType::Mods);
+        }
         if let Some(w) = &self.resource_packs
-            && w.has_changed() {
-                if log_verbose() {
-                    pt!("Watch: dir changed (resourcepacks)");
-                }
-                return Some(QueryType::ResourcePacks);
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (resourcepacks)");
             }
+            return Some(QueryType::ResourcePacks);
+        }
         if let Some(w) = &self.texture_packs
-            && w.has_changed() {
-                if log_verbose() {
-                    pt!("Watch: dir changed (texturepacks)");
-                }
-                return Some(QueryType::ResourcePacks);
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (texturepacks)");
             }
+            return Some(QueryType::ResourcePacks);
+        }
         if let Some(w) = &self.shaders
-            && w.has_changed() {
-                if log_verbose() {
-                    pt!("Watch: dir changed (shaderpacks)");
-                }
-                return Some(QueryType::Shaders);
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (shaderpacks)");
             }
+            return Some(QueryType::Shaders);
+        }
         if let Some(w) = &self.data_packs
-            && w.has_changed() {
-                if log_verbose() {
-                    pt!("Watch: dir changed (datapacks)");
-                }
-                return Some(QueryType::DataPacks);
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (datapacks)");
             }
+            return Some(QueryType::DataPacks);
+        }
 
         None
     }
@@ -772,6 +765,7 @@ pub struct MenuLauncherSettings {
 
 pub enum SettingsOutmsg {
     Assets,
+    Libraries,
     Cache,
 }
 
@@ -907,7 +901,7 @@ pub struct MenuModDescription {
 /// The enum that represents which menu is opened currently.
 pub enum State {
     /// Default home screen
-    Launch(MenuLaunch),
+    Launch(Box<MenuLaunch>),
     Create(MenuCreateInstance),
     /// Screen to guide new users to the launcher
     Welcome(MenuWelcome),
@@ -915,7 +909,7 @@ pub enum State {
     #[cfg(feature = "auto_update")]
     UpdateFound(MenuLauncherUpdate),
 
-    EditMods(MenuEditMods),
+    EditMods(Box<MenuEditMods>),
     ExportModsText(MenuExportModsText),
     EditJarMods(MenuEditJarMods),
     ImportModpack(ProgressBar<GenericProgress>),
@@ -951,7 +945,7 @@ pub enum State {
 
     InstallJava,
 
-    ModsDownload(MenuModsDownload),
+    ModsDownload(Box<MenuModsDownload>),
     ModDescription(MenuModDescription),
     LauncherSettings(MenuLauncherSettings),
     ManagePresets(MenuEditPresets),

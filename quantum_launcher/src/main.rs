@@ -97,7 +97,7 @@ impl Launcher {
         config: Result<LauncherConfig, JsonFileError>,
     ) -> (Self, Task<Message>) {
         #[cfg(feature = "auto_update")]
-        let check_for_updates_command = {
+        let task_check_updates = {
             let should_check = if let Ok(c) = &config {
                 c.should_update_check()
             } else {
@@ -113,13 +113,31 @@ impl Launcher {
             }
         };
         #[cfg(not(feature = "auto_update"))]
-        let check_for_updates_command = Task::none();
+        let task_check_updates = Task::none();
+
+        let should_cleanup = config.as_ref().is_ok_and(LauncherConfig::should_cleanup);
+
+        let task_auto_cleanup = if should_cleanup {
+            Task::perform(ql_core::clean::all(), Message::CoreAutoCleanupDone)
+        } else {
+            Task::none()
+        };
+
+        // Logs are cleaned on every startup, unless the weekly cleanup (which
+        // also handles logs) is about to run.
+        let task_clean_logs = if should_cleanup {
+            Task::none()
+        } else {
+            Task::perform(ql_core::clean::dir(LAUNCHER_DIR.join("logs")), |n| {
+                Message::CoreCleanComplete(n.strerr())
+            })
+        };
 
         let mut launcher =
             Launcher::load_new(is_new_user, config).unwrap_or_else(Launcher::with_error);
         // let mut launcher = Launcher::with_error("test");
 
-        let load_notes_command = if let (Some(instance), State::Launch(menu)) =
+        let task_load_notes = if let (Some(instance), State::Launch(menu)) =
             (launcher.selected_instance.clone(), &mut launcher.state)
         {
             menu.reload_notes(instance)
@@ -138,14 +156,13 @@ impl Launcher {
         (
             launcher,
             Task::batch([
-                check_for_updates_command,
+                task_check_updates,
                 Task::perform(get_entries(InstanceKind::Client), Message::CoreListLoaded),
                 Task::perform(get_entries(InstanceKind::Server), Message::CoreListLoaded),
-                load_notes_command,
+                task_load_notes,
                 presence_task,
-                Task::perform(ql_core::clean::dir(LAUNCHER_DIR.join("logs")), |n| {
-                    Message::CoreCleanComplete(n.strerr())
-                }),
+                task_auto_cleanup,
+                task_clean_logs,
                 CustomJarState::load(),
             ]),
         )
@@ -361,10 +378,9 @@ fn do_migration() {
     // since that runs get_logs_dir which lazy allocates LAUNCHER_DIR
     // which creates the new_dir and that would fail the migration
     println!("Running migration");
-    if let (Some(legacy_dir), Some(new_dir)) = (
-        file_utils::migration_legacy_launcher_dir(),
-        file_utils::migration_launcher_dir(),
-    ) {
+    if let Some(legacy_dir) = file_utils::migration_legacy_launcher_dir()
+        && let Some(new_dir) = file_utils::migration_launcher_dir()
+    {
         if let Err(e) = std::fs::rename(&legacy_dir, &new_dir) {
             eprintln!("Migration failed: {e}");
         } else if let Err(e) = file_utils::create_symlink(&new_dir, &legacy_dir) {

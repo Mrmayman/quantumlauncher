@@ -6,7 +6,7 @@ use ql_core::LAUNCHER_DIR;
 
 use crate::{
     config::LauncherConfig,
-    icons,
+    icons::{self},
     menu_renderer::{Column, button_with_icon, checkered_list, tooltip, tsubtitle},
     state::{LauncherSettingsMessage, MenuLauncherSettings, Message, SettingsOutmsg},
 };
@@ -34,6 +34,19 @@ impl MenuLauncherSettings {
                     self.outmsg
                         .as_ref()
                         .filter(|_| matches!(self.outmsg_at, SettingsOutmsg::Assets))
+                        .map(|size| widget::text!("Cleaned {size}!").size(14))
+                )
+                .align_y(Alignment::Center)
+                .spacing(10),
+                row![
+                    button_with_icon(icons::bin_s(12), "Clean unused libraries", 12)
+                        .padding([5, 10])
+                        .on_press(LauncherSettingsMessage::CleanLibraries.into()),
+                ]
+                .push_maybe(
+                    self.outmsg
+                        .as_ref()
+                        .filter(|_| matches!(self.outmsg_at, SettingsOutmsg::Libraries))
                         .map(|size| widget::text!("Cleaned {size}!").size(14))
                 )
                 .align_y(Alignment::Center)
@@ -71,7 +84,7 @@ impl MenuLauncherSettings {
                     button_with_icon(icons::bin_s(12), "Clear Download Cache", 12)
                         .padding([5, 10])
                         .on_press(LauncherSettingsMessage::ClearDownloadCache.into()),
-                    widget::text("(?)").size(12).style(tsubtitle),
+                    icons::qm_s(12)
                 ]
                 .push_maybe(
                     self.outmsg

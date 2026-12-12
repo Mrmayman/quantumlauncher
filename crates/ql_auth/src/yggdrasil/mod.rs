@@ -1,7 +1,7 @@
-use crate::auth::alt::AccountResponse;
+use crate::alt::AccountResponse;
 
 use super::{AccountData, AccountType};
-use ql_core::{CLIENT, IntoJsonError, info, pt};
+use ql_core::{IntoJsonError, info, pt, request::CLIENT_UNCACHED};
 
 pub use super::alt::{Account, AccountResponseError, Error};
 use ql_core::request::check_for_success;
@@ -34,7 +34,7 @@ pub async fn login_new(
     });
     insert_agent_field(account_type, &mut value);
 
-    let response = CLIENT
+    let response = CLIENT_UNCACHED
         .post(account_type.yggdrasil_authenticate())
         .json(&value)
         .send()
@@ -48,12 +48,11 @@ pub async fn login_new(
     let account_response = match serde_json::from_str::<AccountResponse>(&text).json(text.clone()) {
         Ok(n) => n,
         Err(err) => {
-            if let Ok(res_err) = serde_json::from_str::<AccountResponseError>(&text).json(text) {
-                if res_err.error == "ForbiddenOperationException"
-                    && res_err.errorMessage == "Account protected with two factor auth."
-                {
-                    return Ok(Account::NeedsOTP);
-                }
+            if let Ok(res_err) = serde_json::from_str::<AccountResponseError>(&text).json(text)
+                && res_err.error == "ForbiddenOperationException"
+                && res_err.errorMessage == "Account protected with two factor auth."
+            {
+                return Ok(Account::NeedsOTP);
             }
             return Err(err.into());
         }
@@ -76,10 +75,10 @@ pub async fn login_new(
 }
 
 fn insert_agent_field(account_type: AccountType, value: &mut serde_json::Value) {
-    if account_type.yggdrasil_needs_agent_field() {
-        if let (Some(value), Ok(insert)) = (value.as_object_mut(), serde_json::to_value(AGENT)) {
-            value.insert("agent".to_owned(), insert);
-        }
+    if account_type.yggdrasil_needs_agent_field()
+        && let (Some(value), Ok(insert)) = (value.as_object_mut(), serde_json::to_value(AGENT))
+    {
+        value.insert("agent".to_owned(), insert);
     }
 }
 
@@ -96,7 +95,7 @@ pub async fn login_refresh(
         "clientToken": account_type.get_client_id()
     });
     insert_agent_field(account_type, &mut value);
-    let response = CLIENT
+    let response = CLIENT_UNCACHED
         .post(account_type.yggdrasil_refresh())
         .json(&value)
         .send()

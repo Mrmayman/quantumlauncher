@@ -10,6 +10,9 @@ use core_graphics::window::{
 
 use crate::search::kill_proc;
 
+/// Nothing to clean up on this platform.
+pub fn cleanup() {}
+
 /// Returns `true` if a window owned by `pid` exists; if so, kills the process.
 pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
     let all_windows = get_all_windows_with_pids();

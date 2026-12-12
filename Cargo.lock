@@ -1125,11 +1125,12 @@ dependencies = [
 
 [[package]]
 name = "dbus-secret-service"
-version = "4.1.0"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "708b509edf7889e53d7efb0ffadd994cc6c2345ccb62f55cfd6b0682165e4fa6"
+checksum = "f09471353f53b2f583ca422638cfe48a375050cdcb9e46a442b04123e74163f5"
 dependencies = [
  "dbus",
+ "libc",
  "openssl",
  "zeroize",
 ]
@@ -4155,6 +4156,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
+name = "ql_auth"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "owo-colors",
+ "ql_core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "urlencoding",
+]
+
+[[package]]
 name = "ql_core"
 version = "0.0.0"
 dependencies = [
@@ -4188,8 +4204,8 @@ dependencies = [
  "cfg-if",
  "chrono",
  "indicatif",
- "keyring",
  "owo-colors",
+ "ql_auth",
  "ql_core",
  "ql_java_handler",
  "reqwest",
@@ -4198,7 +4214,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "urlencoding",
  "zip",
 ]
 
@@ -4298,6 +4313,7 @@ dependencies = [
  "open",
  "owo-colors",
  "pastey",
+ "ql_auth",
  "ql_core",
  "ql_instances",
  "ql_mod_manager",
@@ -4309,6 +4325,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shlex",
+ "static_vcruntime",
  "sysinfo",
  "terminal_size",
  "thiserror 2.0.21",
@@ -5364,6 +5381,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "static_vcruntime"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
+
+[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5615,6 +5638,7 @@ dependencies = [
 name = "tests"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "core-foundation 0.10.1",
  "core-graphics 0.25.0",
@@ -5622,7 +5646,6 @@ dependencies = [
  "owo-colors",
  "ql_core",
  "ql_instances",
- "ql_mod_manager",
  "shlex",
  "sysinfo",
  "tokio",

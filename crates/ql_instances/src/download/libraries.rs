@@ -1,23 +1,13 @@
 use std::{
-    collections::BTreeMap,
     io::Cursor,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
-#[allow(clippy::wildcard_imports)] // items may vary based on platform
-use ql_core::constants::*;
-
-use cfg_if::cfg_if;
 use owo_colors::OwoColorize;
 use ql_core::{
     DownloadProgress, IntoIoError, IoError, download, err, file_utils, info,
-    json::{
-        VersionDetails,
-        version::{
-            Library, LibraryClassifier, LibraryDownloadArtifact, LibraryDownloads, LibraryExtract,
-        },
-    },
+    json::version::{Arch, Library, LibraryDownloadArtifact},
     pt,
 };
 use tokio::fs;
@@ -108,11 +98,11 @@ impl GameDownloader {
     }
 
     async fn prepare_library_directories(&self) -> Result<(), IoError> {
-        let library_path = self.instance_dir.join("libraries");
+        let library_path = ql_core::libraries::get_libraries_dir();
         fs::create_dir_all(&library_path)
             .await
             .path(&library_path)?;
-        let natives_path = library_path.join("natives");
+        let natives_path = self.instance_dir.join("libraries/natives");
         fs::create_dir_all(&natives_path).await.path(natives_path)?;
         Ok(())
     }
@@ -122,30 +112,23 @@ impl GameDownloader {
         library: &Library,
         artifact_fallback: Option<&LibraryDownloadArtifact>,
     ) -> Result<(), DownloadError> {
-        let libraries_dir = self.instance_dir.join("libraries");
+        let libraries_dir = ql_core::libraries::get_libraries_dir();
 
-        if let Some(LibraryDownloads {
-            artifact,
-            classifiers,
-            ..
-        }) = library.downloads.as_ref()
-        {
-            if let Some(artifact) = artifact.as_ref().or(artifact_fallback) {
-                self.download_library_artifact(
-                    library,
-                    &libraries_dir,
-                    artifact,
-                    classifiers.as_ref(),
-                )
+        let artifact = library
+            .downloads
+            .as_ref()
+            .and_then(|d| d.artifact.as_ref())
+            .or(artifact_fallback);
+
+        // 1. Download the main artifact, extracting natives from it if needed.
+        if let Some(artifact) = artifact {
+            self.download_library_artifact(library, &libraries_dir, artifact)
                 .await?;
-            }
-            if let Some(classifiers) = classifiers {
-                self.download_library_native(classifiers, library.extract.as_ref())
-                    .await?;
-            }
-        } else if let Some(artifact) = artifact_fallback {
-            self.download_library_artifact(library, &libraries_dir, artifact, None)
-                .await?;
+        }
+
+        // 2. Download and extract the native classifier (lwjgl2 / theofficialgman).
+        if let Some(url) = library.get_native_url() {
+            self.download_native_classifier(url).await?;
         }
 
         Ok(())
@@ -156,7 +139,6 @@ impl GameDownloader {
         library: &Library,
         libraries_dir: &Path,
         artifact: &LibraryDownloadArtifact,
-        classifiers: Option<&BTreeMap<String, LibraryClassifier>>,
     ) -> Result<(), DownloadError> {
         pt!(
             "{} {}:\n  {}",
@@ -168,52 +150,8 @@ impl GameDownloader {
             .download_library_normal(artifact, libraries_dir)
             .await?;
 
-        let natives_path = self.instance_dir.join("libraries/natives");
-        self.extractlib_natives_field(library, classifiers, jar_file, &natives_path, artifact)
+        self.extract_natives_from_jar(library, jar_file, artifact)
             .await?;
-        self.extractlib_name_natives(library, artifact).await?;
-        Ok(())
-    }
-
-    /// Simplified function to extract native libraries.
-    ///
-    /// This is only used to migrate from QuantumLauncher
-    /// v0.1/0.2 to 0.3 or above.
-    ///
-    /// This function only supports Windows and Linux for x86_64
-    /// since it doesn't have special library handling logic for
-    /// other platforms, because the old versions being migrated from
-    /// didn't support other platforms in the first place.
-    ///
-    /// For "real" library downloading when creating an instance
-    /// see [`GameDownloader::download_library_fn`]
-    #[allow(clippy::doc_markdown)]
-    pub async fn migrate_extract_native_library(
-        instance_dir: &Path,
-        library: &Library,
-        jar_file: Vec<u8>,
-        artifact: &LibraryDownloadArtifact,
-    ) -> Result<(), DownloadError> {
-        let d = GameDownloader::with_existing_instance(
-            VersionDetails::load_from_path(instance_dir).await?,
-            instance_dir.to_owned(),
-            None,
-        );
-        let natives_path = instance_dir.join("libraries/natives");
-
-        // Why 2 functions? Because unfortunately there are multiple formats
-        // natives can come in, and we need to support all of them.
-        d.extractlib_natives_field(
-            library,
-            Some(&BTreeMap::new()),
-            jar_file,
-            &natives_path,
-            artifact,
-        )
-        .await?;
-
-        d.extractlib_name_natives(library, artifact).await?;
-
         Ok(())
     }
 
@@ -224,96 +162,31 @@ impl GameDownloader {
     ) -> Result<Vec<u8>, DownloadError> {
         let lib_file_path = libraries_dir.join(PathBuf::from(artifact.get_path()));
 
-        let lib_dir_path = lib_file_path
-            .parent()
-            .expect(
-                "Downloaded java library does not have parent module like the sun in com.sun.java",
-            )
-            .to_path_buf();
-
-        fs::create_dir_all(&lib_dir_path).await.path(lib_dir_path)?;
         let mut url = artifact.url.clone();
         patch_url(&mut url);
-        let library_downloaded = download(&url).bytes().await?;
 
-        fs::write(&lib_file_path, &library_downloaded)
-            .await
-            .path(lib_file_path)?;
-
-        Ok(library_downloaded)
-    }
-
-    async fn download_library_native(
-        &self,
-        classifiers: &BTreeMap<String, LibraryClassifier>,
-        extract: Option<&LibraryExtract>,
-    ) -> Result<(), DownloadError> {
-        let excludes = extract.map(|n| n.exclude.clone()).unwrap_or_default();
-
-        for (os, download) in classifiers {
-            if os == "sources" {
-                continue;
-            }
-            #[allow(unused)]
-            #[allow(clippy::let_and_return)]
-            if !(OS_NAMES.iter().any(|os_name| {
-                let os_name = format!("natives-{os_name}");
-                cfg_if!(if #[cfg(feature = "simulate_linux_arm64")] {
-                    // Simulating Linux ARM 64
-                    let matches = os == "natives-linux-arm64"
-                        || (*os == os_name && download.url.contains("arm64"));
-                } else if #[cfg(feature = "simulate_macos_arm64")] {
-                    // Simulating macOS ARM 64
-                    let matches = os == "natives-osx-arm64";
-                } else if #[cfg(feature = "simulate_linux_arm32")] {
-                    // Simulating Linux ARM 32
-                    let matches = os == "natives-linux-arm32"
-                        || (*os == os_name && download.url.contains("arm32"));
-                } else if #[cfg(all(target_os = "macos", target_arch = "aarch64"))] {
-                    // macOS ARM 64
-                    let matches = os == "natives-osx-arm64";
-                } else if #[cfg(all(target_os = "linux", target_arch = "aarch64"))] {
-                    // Linux ARM 64
-                    let matches = os == "natives-linux-arm64"
-                        || (*os == os_name && download.url.contains("arm64"));
-                } else if #[cfg(all(target_os = "windows", target_arch = "x86"))] {
-                    // Windows x86 32-bit
-                    let matches = os == "natives-windows-32";
-                } else if #[cfg(all(target_os = "windows", target_arch = "x86_64"))] {
-                    // Windows x86_64
-                    let matches = (os == "natives-windows-64") || (os == "natives-windows");
-                } else if #[cfg(all(target_os = "linux", target_arch = "arm"))] {
-                    // Linux ARM 32
-                    let matches = os == "natives-linux-arm32"
-                        || (*os == os_name && download.url.contains("arm32"));
-                } else {
-                    // Others
-                    let matches = *os == os_name;
-                });
-
-                matches
-            })) {
-                pt!("  {} {os}", "Skipping".bright_black());
-                continue;
-            }
-
-            pt!(
-                "  Natives ({}):\n    {}",
-                "4: classifiers".blue(),
-                download.url.bright_black()
-            );
-            self.extract_file(download.url.clone(), excludes.clone())
-                .await?;
+        if self.force_library_redownload {
+            ql_core::libraries::redownload_library_file(&url, &lib_file_path).await?;
+        } else {
+            ql_core::libraries::download_library_file(&url, &lib_file_path).await?;
         }
 
-        Ok(())
+        Ok(fs::read(&lib_file_path).await.path(lib_file_path)?)
     }
 
-    async fn extract_file(
+    pub(crate) async fn download_native_classifier(
         &self,
-        mut url: String,
-        excludes: Vec<String>,
+        url: String,
     ) -> Result<(), DownloadError> {
+        pt!(
+            "  Natives ({}):\n    {}",
+            "2: .natives".purple(),
+            url.bright_black()
+        );
+        self.extract_file(url).await
+    }
+
+    async fn extract_file(&self, mut url: String) -> Result<(), DownloadError> {
         patch_url(&mut url);
 
         if !self
@@ -324,7 +197,6 @@ impl GameDownloader {
         {
             return Ok(());
         }
-
         let file_bytes = match download(&url).bytes().await {
             Ok(n) => n,
             #[cfg(any(
@@ -344,132 +216,64 @@ impl GameDownloader {
             Cursor::new(file_bytes),
             &extract_path,
             true,
-            move |p| {
-                !p.starts_with("META-INF") && !excludes.iter().any(|exclude| p.starts_with(exclude))
-            },
+            move |p| !p.starts_with("META-INF"),
         )
         .await
         .map_err(|n| DownloadError::NativesExtractError(n, url.clone()))?;
         Ok(())
     }
 
-    async fn extractlib_natives_field(
+    /// Extracts native libraries from an already-downloaded library jar.
+    ///
+    /// There are two formats to handle:
+    /// - lwjgl2-style libraries, whose main jar contains the natives.
+    /// - lwjgl3-style native variants, where the artifact itself is the
+    ///   native jar.
+    pub(crate) async fn extract_natives_from_jar(
         &self,
         library: &Library,
-        classifiers: Option<&BTreeMap<String, LibraryClassifier>>,
         jar_file: Vec<u8>,
-        natives_path: &Path,
         artifact: &LibraryDownloadArtifact,
     ) -> Result<(), DownloadError> {
         let name = library.name.as_deref().unwrap_or_default();
+        let natives_path = self.instance_dir.join("libraries/natives");
 
-        let Some(natives) = &library.natives else {
-            return Ok(());
-        };
-
-        cfg_if!(
-            if #[cfg(any(
-                target_arch = "aarch64",
-                target_arch = "arm",
-                target_arch = "x86",
-                feature = "simulate_linux_arm64",
-                feature = "simulate_macos_arm64",
-                feature = "simulate_linux_arm32",
-            ))] {
-                let Some(natives_name) = natives.get(&format!("{OS_NAME}-{ARCH}")) else {
-                    return Ok(());
-                };
-            } else {
-                let Some(natives_name) = natives.get(OS_NAME) else {
-                    return Ok(());
-                };
-            }
-        );
-
-        if library
-            .name
-            .as_deref()
-            .is_none_or(|n| n != "ca.weblite:java-objc-bridge:1.0.0")
-        {
+        // lwjgl2-style: the main jar may contain the natives.
+        if library.has_native_for_platform() {
             // TODO: Somehow obtain aarch64 natives for ca.weblite:java-objc-bridge:1.0.0
             // Bridge 1.1 has them but 1.0 doesn't
-            pt!(
-                "  Natives ({}): {}",
-                "1: main jar".cyan(),
-                name.bright_black()
-            );
+            if name != "ca.weblite:java-objc-bridge:1.0.0" {
+                pt!(
+                    "  Natives ({}): {}",
+                    "1: main jar".cyan(),
+                    name.bright_black()
+                );
 
-            if let Err(err) =
-                file_utils::extract_zip_archive(Cursor::new(jar_file), natives_path, true).await
-            {
-                err!("Couldn't extract main jar: {err}");
+                if let Err(err) =
+                    file_utils::extract_zip_archive(Cursor::new(jar_file), &natives_path, true)
+                        .await
+                {
+                    err!("Couldn't extract main jar: {err}");
+                }
             }
-        }
-
-        let natives_url = if let Some(natives) = classifiers.and_then(|n| n.get(natives_name)) {
-            natives.url.clone()
-        } else {
-            let url = &artifact.url[..artifact.url.len() - 4];
-            format!("{url}-{natives_name}.jar")
-        };
-
-        pt!(
-            "  Natives ({}): {}\n    {}",
-            "2: .natives".purple(),
-            name.bright_black(),
-            natives_url.bright_black()
-        );
-        self.extract_file(natives_url, Vec::new()).await?;
-
-        Ok(())
-    }
-
-    async fn extractlib_name_natives(
-        &self,
-        library: &Library,
-        artifact: &LibraryDownloadArtifact,
-    ) -> Result<(), DownloadError> {
-        let Some(name) = &library.name else {
-            return Ok(());
-        };
-
-        if !name.contains("native") {
             return Ok(());
         }
 
-        cfg_if!(if #[cfg(any(
-            target_arch = "aarch64",
-            feature = "simulate_linux_arm64",
-            feature = "simulate_macos_arm64"
-        ))] {
-            let is_compatible = name.contains("aarch") || name.contains("arm64");
-        } else if #[cfg(feature = "simulate_linux_arm32")] {
-            let is_compatible = name.contains("arm32");
-        } else if #[cfg(target_arch = "aarch64")] {
-            let is_compatible = name.contains("aarch") || name.contains("arm64");
-        } else if #[cfg(target_arch = "arm")] {
-            let is_compatible = name.contains("arm32");
-        } else if #[cfg(target_arch = "x86")] {
-            let is_compatible = name.contains("x86") && !name.contains("x86_64");
-        } else {
-            let is_compatible = !(name.contains("aarch")
-                || name.contains("arm")
-                || (name.contains("x86") && !name.contains("x86_64")));
-        });
-
-        if is_compatible {
+        // lwjgl3-style: the artifact itself is a native jar.
+        if name.contains("native") && Arch::current().matches_name(name) {
             pt!(
                 "  Natives ({}): {}",
                 "3: based on name".yellow(),
                 name.bright_black()
             );
-            self.extract_file(artifact.url.clone(), Vec::new()).await?;
+            self.extract_file(artifact.url.clone()).await?;
         }
 
         Ok(())
     }
 }
 
+/// Rewrites known-broken or platform-specific library URLs to working mirrors.
 fn patch_url(url: &mut String) {
     if *url
         == "https://github.com/theofficialgman/lwjgl3-binaries-arm64/raw/lwjgl-3.1.6/lwjgl-jemalloc-natives-linux.jar"
@@ -477,8 +281,8 @@ fn patch_url(url: &mut String) {
         "https://github.com/theofficialgman/lwjgl3-binaries-arm64/raw/lwjgl-3.1.6/lwjgl-jemalloc-patched-natives-linux-arm64.jar".clone_into(url);
     }
 
+    // macOS lwjgl2: use the patched lwjgl2 fork natives (both x86_64 and aarch64).
     if *url == macos_lwjgl::OLD_BIN_1 || *url == macos_lwjgl::OLD_BIN_2 {
-        println!("PATCHING");
         macos_lwjgl::LWJGL_BIN.clone_into(url);
     }
     #[cfg(target_os = "macos")]
