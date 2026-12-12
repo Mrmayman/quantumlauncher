@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Instance, IntoIoError, IntoJsonError, JsonFileError, OS_NAME, err,
-    json::{V_1_5_2, V_LAST_TEXTUREPACK},
+    json::{V_1_5_2, V_1_12_2, V_LAST_TEXTUREPACK},
     pt,
 };
 
@@ -205,6 +205,11 @@ impl VersionDetails {
                 false
             }
             || id == self.get_id()
+    }
+
+    #[must_use]
+    pub fn is_lwjgl3(&self) -> bool {
+        self.id.ends_with("-lwjgl3") || !self.is_before_or_eq(V_1_12_2)
     }
 }
 
