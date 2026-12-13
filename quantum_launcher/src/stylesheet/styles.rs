@@ -107,7 +107,7 @@ pub struct LauncherTheme {
 }
 
 impl LauncherTheme {
-    pub fn is_light(&self) -> bool {
+    fn is_light(&self) -> bool {
         match self.lightness {
             LauncherThemeLightness::Light => true,
             LauncherThemeLightness::Dark => false,
@@ -637,6 +637,50 @@ impl LauncherTheme {
                     ..Default::default()
                 }
             }
+        }
+    }
+
+    /// The default [`widget::text_input::Style`] for a status.
+    ///
+    /// Exposed so views can build on top of it, e.g. to outline required but
+    /// empty fields in red.
+    pub fn style_text_input(
+        &self,
+        status: widget::text_input::Status,
+    ) -> widget::text_input::Style {
+        match status {
+            widget::text_input::Status::Active => widget::text_input::Style {
+                background: self.get_bg(Color::ExtraDark),
+                border: self.get_border(Color::SecondDark),
+                icon: self.get(Color::Light),
+                placeholder: self.get(Color::Mid),
+                value: self.get(Color::White),
+                selection: self.get(Color::Mid),
+            },
+            widget::text_input::Status::Hovered => widget::text_input::Style {
+                background: self.get_bg(Color::ExtraDark),
+                border: self.get_border(Color::Mid),
+                icon: self.get(Color::Light),
+                placeholder: self.get(Color::Mid),
+                value: self.get(Color::White),
+                selection: self.get(Color::Mid),
+            },
+            widget::text_input::Status::Focused => widget::text_input::Style {
+                background: self.get_bg(Color::Dark),
+                border: self.get_border(Color::Mid),
+                icon: self.get(Color::Light),
+                placeholder: self.get(Color::Mid),
+                value: self.get(Color::White),
+                selection: self.get(Color::Mid),
+            },
+            widget::text_input::Status::Disabled => widget::text_input::Style {
+                background: self.get_bg(Color::ExtraDark),
+                border: self.get_border(Color::Dark),
+                icon: self.get(Color::Light),
+                placeholder: self.get(Color::Mid),
+                value: self.get(Color::White),
+                selection: self.get(Color::Mid),
+            },
         }
     }
 

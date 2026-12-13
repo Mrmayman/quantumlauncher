@@ -11,7 +11,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::get_locally_installed_mods,
-    state::NotesMessage,
+    state::{ExportFields, ExportFormat, NotesMessage},
 };
 use ezshortcut::Shortcut;
 use frostmark::MarkState;
@@ -592,9 +592,11 @@ pub struct MenuLauncherSettings {
     pub arg_split_by_space: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum LauncherSettingsTab {
+    #[default]
     UserInterface,
+    Presence,
     Game,
     About,
 }
@@ -605,25 +607,50 @@ impl std::fmt::Display for LauncherSettingsTab {
             LauncherSettingsTab::UserInterface => "Appearance",
             LauncherSettingsTab::Game => "Game",
             LauncherSettingsTab::About => "About",
+            LauncherSettingsTab::Presence => "Discord Presence",
         })
     }
 }
 
 impl LauncherSettingsTab {
-    pub const ALL: &'static [Self] = &[Self::UserInterface, Self::Game, Self::About];
+    pub const ALL: &'static [Self] =
+        &[Self::UserInterface, Self::Presence, Self::Game, Self::About];
 
     pub const fn next(self) -> Self {
         match self {
-            Self::UserInterface => Self::Game,
+            Self::UserInterface => Self::Presence,
+            Self::Presence => Self::Game,
             Self::Game | Self::About => Self::About,
         }
     }
 
     pub const fn prev(self) -> Self {
         match self {
-            Self::UserInterface | Self::Game => Self::UserInterface,
+            Self::UserInterface | Self::Presence => Self::UserInterface,
+            Self::Game => Self::Presence,
             Self::About => Self::Game,
         }
+    }
+}
+
+/// A node in the `.minecraft` selection tree. `path` is relative to `.minecraft`
+/// (e.g. `resourcepacks`, `resourcepacks/foo.zip`, `config`).
+///
+/// `children` is only populated for folders whose contents are selectable
+/// individually (`resourcepacks`, `shaderpacks`, `saves`); the `.minecraft`
+/// side renders top-level nodes only, no expansion.
+#[derive(Debug, Clone)]
+pub struct DirEntryNode {
+    pub path: String,
+    pub name: String,
+    pub is_file: bool,
+    pub children: Vec<DirEntryNode>,
+}
+
+impl DirEntryNode {
+    #[must_use]
+    pub fn is_folder(&self) -> bool {
+        !self.is_file
     }
 }
 
@@ -635,12 +662,41 @@ pub enum MenuEditPresets {
         mods_selected: HashSet<SelectedMod>,
         mods_selected_state: SelectedState,
 
-        mc_dir_entries: Vec<DirItem>,
+        mc_dir_entries: Vec<DirEntryNode>,
         mc_dir_selected: HashSet<String>,
         mc_dir_selected_state: SelectedState,
 
+        format: ExportFormat,
+        fields: ExportFields,
+        left_tab: PresetsTab,
+
+        /// List vs grid layout for the Mods / Resource Packs / Shaders tabs.
+        view_style: PresetsViewStyle,
+
+        /// Set when Export was pressed while required fields were empty;
+        /// makes those fields show a red outline.
+        show_missing_required: bool,
+
         drag_and_drop_hovered: bool,
     },
+}
+
+/// How the Mods / Resource Packs / Shaders tabs lay out their entries.
+/// Worlds stays a plain list until it gets its own treatment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PresetsViewStyle {
+    #[default]
+    List,
+    Grid,
+}
+
+/// Which list the left column of the preset screen shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresetsTab {
+    Mods,
+    ResourcePacks,
+    Shaders,
+    Worlds,
 }
 
 pub enum MenuRecommendedMods {
