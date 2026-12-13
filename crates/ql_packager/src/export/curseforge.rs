@@ -54,7 +54,6 @@ pub async fn export_curseforge_modpack(
     author: String,
     modpack_name: String,
     modpack_version: String,
-    modpack_file_name: String,
     mod_ids: HashSet<ModId>,
     modpack_path: String,
     overrides: Vec<String>, // MUST BE FULL PATH!!
@@ -112,7 +111,7 @@ pub async fn export_curseforge_modpack(
         create_override_mods_full_path(override_filenames, &mods_folder_path);
 
     let zip_path = PathBuf::from(&modpack_path)
-        .join(format!("{}.zip", modpack_file_name))
+        .join(format!("{}.zip", modpack_name))
         .to_string_lossy()
         .to_string();
 

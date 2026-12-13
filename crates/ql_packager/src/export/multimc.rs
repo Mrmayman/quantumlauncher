@@ -31,7 +31,6 @@ pub async fn export_multimc_modpack(
     modpack_path: String,
     modpack_name: String,
     modpack_summary: String,
-    modpack_file_name: String,
     content: Vec<String>, // MUST BE FULL PATH!! | This is all files including mods and resources packs ect.!!
     instance: Instance,
     jvm_args: Option<String>,
@@ -55,10 +54,10 @@ pub async fn export_multimc_modpack(
     let loader_version = config.mod_type_info.unwrap().version.unwrap().to_string();
 
     let mmc_pack = create_mmc_pack(minecraft_version.to_string(), loader_id, loader_version, lwjgl, lwjgl_version)?;
-    let instance_cfg = create_instance_cfg("OneSix".to_string(), modpack_name, modpack_summary, jvm_args, max_mem_alloc);
+    let instance_cfg = create_instance_cfg("OneSix".to_string(), modpack_name.clone(), modpack_summary, jvm_args, max_mem_alloc);
 
     let zip_path = PathBuf::from(&modpack_path)
-        .join(format!("{}.zip", modpack_file_name))
+        .join(format!("{}.zip", modpack_name))
         .to_string_lossy()
         .to_string();
 

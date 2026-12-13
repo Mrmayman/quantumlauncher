@@ -39,7 +39,6 @@ pub async fn export_modrinth_modpack(
     modpack_name: String,
     modpack_version: String,
     modpack_summary: String,
-    modpack_file_name: String,
     mod_ids: HashSet<ModId>,
     overrides: Vec<String>, // MUST BE FULL PATH!!
     instance: Instance,
@@ -107,7 +106,7 @@ pub async fn export_modrinth_modpack(
 
     let json_data = create_modrinth_index_json(
         1,
-        modpack_name,
+        modpack_name.clone(),
         modpack_version,
         modpack_summary,
         loader_id.to_string(),
@@ -124,7 +123,7 @@ pub async fn export_modrinth_modpack(
     )?;
 
     let zip_path = PathBuf::from(&modpack_path)
-        .join(format!("{}.mrpack", modpack_file_name))
+        .join(format!("{}.mrpack", modpack_name))
         .to_string_lossy()
         .to_string();
 
