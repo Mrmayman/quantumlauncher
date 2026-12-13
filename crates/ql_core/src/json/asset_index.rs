@@ -47,7 +47,7 @@ impl AssetObject {
             .url
             .clone()
             .unwrap_or(format!("{OBJECTS_URL}/{obj_id}/{}", self.hash));
-        let err = download(&url).path(&obj_file_path).await;
+        let err = download(&url).uncached().path(&obj_file_path).await;
 
         match err {
             Ok(()) => {}

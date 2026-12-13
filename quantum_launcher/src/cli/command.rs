@@ -66,6 +66,10 @@ pub async fn clean_cache(kinds: Vec<CleanType>) -> Result<(), Box<dyn std::error
                     let bytes = clean::assets_dir().await?;
                     info!("Cleaned {}", format_memory_bytes(bytes));
                 }
+                CleanType::Libraries => {
+                    let bytes = clean::libraries_dir().await?;
+                    info!("Cleaned {}", format_memory_bytes(bytes));
+                }
                 CleanType::Logs => clean::dir(logs_dir.clone()).await?,
                 CleanType::Downloads => {
                     clean::clear_cache_dir().await?;
@@ -264,6 +268,7 @@ pub async fn launch_instance(
                 instance_name,
                 username,
                 None,
+                None,
                 account.clone(),
                 None, // No global defaults in CLI mode
                 Vec::new(),
@@ -402,7 +407,7 @@ async fn install_optifine(
         PathBuf::from(more),
         None,
         None,
-        OptifineUniqueVersion::from_version(details.get_id()),
+        OptifineUniqueVersion::from_version(&details.get_id()),
     )
     .await?;
     Ok(())

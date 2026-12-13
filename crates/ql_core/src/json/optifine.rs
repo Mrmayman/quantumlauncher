@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     IntoIoError, IntoJsonError, IoError, JsonFileError, LAUNCHER_DIR, file_utils::find_item_in_dir,
+    json::version::Arguments,
 };
 use serde::Deserialize;
 
@@ -11,7 +12,7 @@ pub struct JsonOptifine {
     // id: String,
     pub libraries: Vec<OptifineLibrary>,
     pub mainClass: String,
-    pub arguments: Option<OptifineArguments>,
+    pub arguments: Option<Arguments>,
     pub minecraftArguments: Option<String>,
 }
 
@@ -101,11 +102,6 @@ async fn find_subdirectory_with_name(
 #[derive(Deserialize)]
 pub struct OptifineLibrary {
     pub name: String,
-}
-
-#[derive(Deserialize)]
-pub struct OptifineArguments {
-    pub game: Vec<String>,
 }
 
 fn not_found(m: &str, path: PathBuf) -> IoError {

@@ -1,10 +1,8 @@
 use std::{
-    cmp::Ordering,
     collections::{HashMap, HashSet},
     sync::{Arc, mpsc::Sender},
 };
 
-use chrono::DateTime;
 use ql_core::{
     GenericProgress, Instance, InstanceConfigJson, download, err, file_utils, info,
     json::VersionDetails, pt,
@@ -44,7 +42,7 @@ impl ModDownloader {
             .not_vanilla()
             .map(ql_core::Loader::to_modrinth_str);
         Ok(ModDownloader {
-            version: version_json.get_id().to_owned(),
+            version: version_json.get_id().into_owned(),
             index,
             loader,
             currently_installing_mods: HashSet::new(),
@@ -66,7 +64,7 @@ impl ModDownloader {
             .map(ql_core::Loader::to_modrinth_str);
 
         Ok(ModDownloader {
-            version: version_json.get_id().to_owned(),
+            version: version_json.get_id().into_owned(),
             index: ModIndex::default(),
             loader,
             currently_installing_mods: HashSet::new(),
@@ -120,15 +118,15 @@ impl ModDownloader {
             ModError::UnknownProjectType(project_info.project_type.clone()),
         )?;
 
-        if let QueryType::Mods | QueryType::ModPacks = query_type {
-            if !self.has_compatible_loader(&project_info) {
-                if let Some(loader) = &self.loader {
-                    pt!("Mod {} doesn't support {loader}", project_info.title);
-                } else {
-                    err!("Mod {} doesn't support unknown loader!", project_info.title);
-                }
-                return Ok(());
+        if let QueryType::Mods | QueryType::ModPacks = query_type
+            && !self.has_compatible_loader(&project_info)
+        {
+            if let Some(loader) = &self.loader {
+                pt!("Mod {} doesn't support {loader}", project_info.title);
+            } else {
+                err!("Mod {} doesn't support unknown loader!", project_info.title);
             }
+            return Ok(());
         }
 
         print_downloading_message(&project_info, dependent);
@@ -243,8 +241,8 @@ impl ModDownloader {
             .iter()
             .filter(|v| v.game_versions.contains(&self.version))
             .filter(|v| {
-                if let (Some(loader), QueryType::Mods | QueryType::ModPacks) =
-                    (self.loader, project_type)
+                if let Some(loader) = self.loader
+                    && let QueryType::Mods | QueryType::ModPacks = project_type
                 {
                     v.loaders.iter().any(|n| n == loader)
                 } else {
@@ -255,7 +253,7 @@ impl ModDownloader {
             .collect();
 
         // Sort by date published
-        download_versions.sort_by(version_sort);
+        download_versions.sort_by_key(|a| a.date_published);
 
         let download_version =
             download_versions
@@ -330,7 +328,7 @@ impl ModDownloader {
             manually_installed,
             enabled: true,
             installed_version: download_version.version_number.clone(),
-            version_release_time: download_version.date_published.clone(),
+            version_release_time: download_version.date_published,
             project_source: StoreBackendType::Modrinth,
             project_type,
             project_type_extra: if let QueryType::ResourcePacks = project_type {
@@ -350,28 +348,6 @@ impl ModDownloader {
 
         self.index.mods.insert(mid(&project_info.id), config);
     }
-}
-
-pub fn version_sort(a: &ModVersion, b: &ModVersion) -> Ordering {
-    let a = &a.date_published;
-    let b = &b.date_published;
-    let a = match DateTime::parse_from_rfc3339(a) {
-        Ok(date) => date,
-        Err(err) => {
-            err!("Couldn't parse date {a}: {err}");
-            return Ordering::Equal;
-        }
-    };
-
-    let b = match DateTime::parse_from_rfc3339(b) {
-        Ok(date) => date,
-        Err(err) => {
-            err!("Couldn't parse date {b}: {err}");
-            return Ordering::Equal;
-        }
-    };
-
-    a.cmp(&b)
 }
 
 fn print_downloading_message(project_info: &ProjectInfo, dependent: Option<&str>) {

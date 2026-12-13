@@ -15,7 +15,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 use crate::{
-    json::manifest::Version,
+    json::manifest::ManifestVersion,
     read_log::{Diagnostic, LogLine, ReadError, read_logs},
 };
 use futures::StreamExt;
@@ -40,6 +40,8 @@ pub mod file_utils;
 pub mod jarmod;
 /// JSON structs for version, instance config, Fabric, Forge, Optifine, Quilt, Neoforge, etc.
 pub mod json;
+/// Launcher-wide storage for vanilla and Fabric libraries.
+pub mod libraries;
 /// Logging macros.
 pub mod print;
 mod progress;
@@ -205,10 +207,10 @@ pub async fn do_jobs_with_limit<T, E>(
 
     for result in results {
         tasks.push(result);
-        if tasks.len() >= limit {
-            if let Some(task) = tasks.next().await {
-                outputs.push(task?);
-            }
+        if tasks.len() >= limit
+            && let Some(task) = tasks.next().await
+        {
+            outputs.push(task?);
         }
     }
 
@@ -236,7 +238,8 @@ pub async fn do_jobs_with_limit<T, E>(
 ///     Ok("Hi".to_owned())
 /// }
 /// # async fn download_something_important() -> Result<String, String> {
-/// retry(|| download_file("example.com/my_file")).await
+/// let result = retry(|| download_file("example.com/my_file")).await;
+/// # result
 /// # }
 /// ```
 ///
@@ -376,7 +379,7 @@ impl ListEntry {
     pub fn new(name: String) -> Self {
         Self {
             kind: ListEntryKind::guess(&name),
-            supports_server: Version::guess_if_supports_server(&name),
+            supports_server: ManifestVersion::guess_if_supports_server(&name),
             name,
         }
     }
@@ -385,7 +388,7 @@ impl ListEntry {
     pub fn with_kind(name: String, ty: &str) -> Self {
         Self {
             kind: ListEntryKind::calculate(&name, ty),
-            supports_server: Version::guess_if_supports_server(&name),
+            supports_server: ManifestVersion::guess_if_supports_server(&name),
             name,
         }
     }
@@ -564,7 +567,7 @@ impl OptifineUniqueVersion {
         VersionDetails::load(instance)
             .await
             .ok()
-            .and_then(|n| Self::from_version(n.get_id()))
+            .and_then(|n| Self::from_version(&n.get_id()))
     }
 
     #[must_use]
@@ -617,18 +620,20 @@ pub fn get_jar_path(
             .join(format!("{id}.jar"))
     }
 
-    if let Some(custom_jar_path) = custom_jar {
-        if !custom_jar_path.trim().is_empty() {
-            return LAUNCHER_DIR.join("custom_jars").join(custom_jar_path);
-        }
+    if let Some(custom_jar_path) = custom_jar
+        && !custom_jar_path.trim().is_empty()
+    {
+        return LAUNCHER_DIR.join("custom_jars").join(custom_jar_path);
     }
 
     optifine_jar.map_or_else(
         || {
             let id = version_json.get_id();
-            let path1 = get_path_from_id(instance_dir, id);
+            let path1 = get_path_from_id(instance_dir, &id);
             if path1.exists() {
                 path1
+            } else if let Some(id) = version_json.id.strip_suffix("-lwjgl3") {
+                get_path_from_id(instance_dir, id)
             } else {
                 get_path_from_id(instance_dir, &version_json.id)
             }

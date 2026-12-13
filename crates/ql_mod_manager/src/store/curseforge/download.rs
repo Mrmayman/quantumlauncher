@@ -40,7 +40,7 @@ impl<'a> ModDownloader<'a> {
         let config = InstanceConfigJson::read(&instance).await?;
 
         Ok(Self {
-            version: version_json.get_id().to_owned(),
+            version: version_json.get_id().into_owned(),
             loader: config.mod_type.not_vanilla().map(|n| n.to_curseforge_num()),
             index: ModIndex::load(&instance).await?,
             dirs: DirStructure::new(instance, &version_json).await?,
@@ -56,7 +56,7 @@ impl<'a> ModDownloader<'a> {
         let config = InstanceConfigJson::read(&instance).await?;
 
         Ok(Self {
-            version: version_json.get_id().to_owned(),
+            version: version_json.get_id().into_owned(),
             loader: config.mod_type.not_vanilla().map(|n| n.to_curseforge_num()),
             index: ModIndex::default(),
             dirs: DirStructure::new(instance.clone(), &version_json).await?,
@@ -221,7 +221,7 @@ impl<'a> ModDownloader<'a> {
                 name: response.name.clone(),
                 manually_installed: dependent.is_none(),
                 installed_version: file_query.data.displayName.clone(),
-                version_release_time: file_query.data.fileDate.clone(),
+                version_release_time: file_query.data.fileDate,
                 enabled: true,
                 description: response.summary.clone(),
                 icon_url: response.logo.clone().map(|n| n.url),

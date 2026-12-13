@@ -119,6 +119,7 @@ enum QSubCommand {
 #[derive(ValueEnum, Clone, Debug)]
 enum CleanType {
     Assets,
+    Libraries,
     Logs,
     Downloads,
     Java,

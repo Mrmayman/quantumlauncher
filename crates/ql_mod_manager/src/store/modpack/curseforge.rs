@@ -142,7 +142,7 @@ async fn add_to_index(
                 name: mod_info.name.clone(),
                 manually_installed: true,
                 installed_version: query.data.displayName.clone(),
-                version_release_time: query.data.fileDate.clone(),
+                version_release_time: query.data.fileDate,
                 enabled: true,
                 description: mod_info.summary.clone(),
                 icon_url: mod_info.logo.clone().map(|n| n.url),
@@ -218,7 +218,7 @@ pub async fn install(
     if json.get_id() != index.minecraft.version {
         return Err(PackError::GameVersion {
             expect: index.minecraft.version.clone(),
-            got: json.get_id().to_owned(),
+            got: json.get_id().into_owned(),
         });
     }
 

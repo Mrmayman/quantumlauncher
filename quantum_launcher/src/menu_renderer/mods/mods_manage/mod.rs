@@ -148,7 +148,7 @@ impl MenuEditMods {
                 ]
                 .spacing(4);
 
-                offsetbox(menu_main, folder_menu, 30, 40, 200).into()
+                offsetbox(menu_main, folder_menu, 84, 40, 180).into()
             }
             Some(MenuEditModsModal::AddFile) => {
                 let addfile_msg = |q| Message::ManageMods(ManageModsMessage::AddFile(false, q));
@@ -256,8 +256,7 @@ impl MenuEditMods {
                             .mod_index
                             .mods
                             .get(id)
-                            .map(|n| &*n.name)
-                            .unwrap_or_default();
+                            .map_or_default(|n| &*n.name);
 
                         let toggle = move |b| ManageModsMessage::UpdateCheckToggle(i, b).into();
 
@@ -320,8 +319,8 @@ impl MenuEditMods {
                     ]
                     .spacing(5),
                     row![
-                        widget::button("Bukkit").width(97),
-                        widget::button("Spigot").width(97)
+                        install_ldr("Bukkit").width(97),
+                        install_ldr("Spigot").width(97)
                     ]
                     .spacing(5),
                     install_ldr("Paper")

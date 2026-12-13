@@ -50,12 +50,12 @@
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_sign_loss)]
 
-pub mod auth;
 mod download;
 mod instance;
-mod json_profiles;
 
-pub use download::{DownloadError, create_instance, repeat_stage};
+pub use download::{
+    DOWNLOAD_LOCK_FILE, DownloadError, create_instance, is_instance_downloaded, repeat_stage,
+};
 pub use instance::{launch::launch, list_versions::list_versions, notes};
 pub use ql_core::jarmod;
 pub use ql_java_handler::delete_java_installs;
