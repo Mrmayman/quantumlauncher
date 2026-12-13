@@ -14,7 +14,12 @@ mod export;
 mod import;
 mod multimc;
 
-pub use export::generate::generate;
+pub use export::{
+    curseforge::export_curseforge_modpack,
+    generate::generate,
+    modrinth::export_modrinth_modpack,
+    multimc::export_multimc_modpack,
+};
 pub use import::import_instance;
 
 const PKG_ERR_PREFIX: &str = "while importing/exporting instance:\n";

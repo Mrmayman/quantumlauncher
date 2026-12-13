@@ -40,7 +40,6 @@ const HARD_EXCEPTIONS: &[&str] = &[
     "libraries",
     "resources",
     // Mods
-    "mods",
     "mod_index.json",
 ];
 /// Cached/unnecessary files that can be skipped to save space

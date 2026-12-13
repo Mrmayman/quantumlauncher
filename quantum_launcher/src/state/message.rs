@@ -6,7 +6,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll},
+    state::{DirEntryNode, InfoMessage, LaunchModal, MenuEditModsModal, PresetsTab, SidebarScroll},
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
@@ -209,6 +209,60 @@ pub enum InstallOptifineMessage {
     End(Res),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    QuantumLauncher,
+    Modrinth,
+    Curseforge,
+    MultiMC,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportField {
+    Name,
+    Version,
+    Summary,
+    Author,
+    IconUrl,
+    JvmArgs,
+    MaxMemAlloc,
+    LwjglVersion,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportFields {
+    pub name: String,
+    pub version: String,
+    pub summary: String,
+    pub author: String,
+    pub icon_url: String,
+    pub jvm_args: String,
+    pub max_mem_alloc: String,
+    pub lwjgl_version: String,
+}
+
+impl ExportFields {
+    /// The fields that must be filled in before a preset can be built.
+    ///
+    /// The modpack name doubles as the export file name, so it is always
+    /// required. Modrinth and CurseForge also need a version, since it goes
+    /// into their pack manifests. Everything else is optional metadata.
+    pub fn missing_required(&self, format: ExportFormat) -> Vec<ExportField> {
+        let mut missing = Vec::new();
+
+        if self.name.trim().is_empty() {
+            missing.push(ExportField::Name);
+        }
+        if matches!(format, ExportFormat::Modrinth | ExportFormat::Curseforge)
+            && self.version.trim().is_empty()
+        {
+            missing.push(ExportField::Version);
+        }
+
+        missing
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum EditPresetsMessage {
     Open,
@@ -217,13 +271,22 @@ pub enum EditPresetsMessage {
     ModToggleLocal(String, bool),
     ModSelectAll,
 
-    DirToggle(String, bool),
+    EntryToggle(String, bool),
     DirSelectAll,
+    TabSelectAll(PresetsTab),
+    FormatSelected(ExportFormat),
+    FieldChanged(ExportField, String),
+    SetLeftTab(PresetsTab),
+    /// Switch the Mods / Resource Packs / Shaders tabs between list and grid.
+    ToggleViewStyle,
 
-    LoadedDir(Res<Vec<DirItem>>),
+    LoadedDir(Res<Vec<DirEntryNode>>),
 
     Generate,
-    GenerateEnd(Res<Vec<u8>>),
+    /// The generated preset bytes plus the modpack name, so the save dialog
+    /// can default to `<modpack name>.qmp`.
+    GenerateEnd(Res<(String, Vec<u8>)>),
+    ModpackGenerateEnd(Res<()>),
     ImportComplete(Res<CurseforgeNotAllowed>),
 }
 
