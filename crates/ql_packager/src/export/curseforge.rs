@@ -100,11 +100,13 @@ pub async fn export_curseforge_modpack(
         Loader::Fabric => "fabric",
         Loader::Quilt => "quilt",
         Loader::Neoforge => "neoforge",
-        // Loader::Liteloader => "liteloader",
-        _ => panic!("Unsupported Loader") // TODO: make it not panic
+        other => return Err(ModpackExportError::UnsupportedLoader(other.to_string())),
     };
-    let loader_version = config.mod_type_info.unwrap().version;
-    let loader = loader_id.to_string() + "-" + loader_version.unwrap().as_str();
+    let loader_version = config
+        .mod_type_info
+        .and_then(|info| info.version)
+        .ok_or(ModpackExportError::MissingLoaderVersionInfo)?;
+    let loader = loader_id.to_string() + "-" + loader_version.as_str();
 
     let mods_folder_path = instance.get_dot_minecraft_path().join("mods");
     let override_mods_full_path_string: Vec<String> =
@@ -146,18 +148,22 @@ fn write_curseforge_manifest_json(
     loader_id: String,
     version: String,
     image: String,
-) -> Result<String, serde_json::Error> {
+) -> Result<String, ModpackExportError> {
     let primary = true;
 
     let files: Vec<CurseForgeFileEntry> = mod_id
         .into_iter()
         .zip(file_id)
-        .map(|(proj_str, file_id)| CurseForgeFileEntry {
-            project_id: proj_str.parse::<u64>().unwrap(),
-            file_id,
-            required: true,
+        .map(|(proj_str, file_id)| {
+            Ok(CurseForgeFileEntry {
+                project_id: proj_str
+                    .parse::<u64>()
+                    .map_err(|_| ModpackExportError::InvalidProjectId(proj_str))?,
+                file_id,
+                required: true,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, ModpackExportError>>()?;
 
     let manifest = CurseForgeModpackManifest {
         minecraft: CurseForgeMinecraftConfig {

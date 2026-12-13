@@ -81,9 +81,12 @@ pub async fn export_modrinth_modpack(
         "quilt" => "quilt-loader",
         "forge" => "forge",
         "neoforge" => "neoforge",
-        _ => panic!("Unsupported Loader") // TODO: make it not panic
+        other => return Err(ModpackExportError::UnsupportedLoader(other.to_string())),
     };
-    let loader_version = config.mod_type_info.unwrap().version;
+    let loader_version = config
+        .mod_type_info
+        .and_then(|info| info.version)
+        .ok_or(ModpackExportError::MissingLoaderVersionInfo)?;
     let mods_folder_path = instance.get_dot_minecraft_path().join("mods");
     let override_mods_full_path_string: Vec<String> =
         create_override_mods_full_path(override_filenames, &mods_folder_path);
@@ -110,7 +113,7 @@ pub async fn export_modrinth_modpack(
         modpack_version,
         modpack_summary,
         loader_id.to_string(),
-        loader_version.unwrap(),
+        loader_version,
         minecraft_version.to_string(),
         filenames
             .iter()

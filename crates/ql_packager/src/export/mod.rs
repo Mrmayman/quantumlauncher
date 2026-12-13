@@ -10,10 +10,10 @@ use std::path::Path;
 use thiserror::Error;
 use tokio::fs::read;
 
-mod curseforge;
+pub mod curseforge;
 pub(crate) mod generate;
-mod modrinth;
-mod multimc;
+pub mod modrinth;
+pub mod multimc;
 
 #[derive(Serialize)]
 pub struct Hashes {
@@ -46,6 +46,15 @@ pub enum ModpackExportError {
 
     #[error("invalid CurseForge file URL: {0}")]
     InvalidCurseforgeFileUrl(String),
+
+    #[error("unsupported loader type: {0}")]
+    UnsupportedLoader(String),
+
+    #[error("instance config is missing loader version info")]
+    MissingLoaderVersionInfo,
+
+    #[error("invalid CurseForge project id: {0}")]
+    InvalidProjectId(String),
 }
 
 #[derive(Error, Debug)]
@@ -139,15 +148,15 @@ fn overrides_fn(
     overrides: Vec<String>,
     instance: Instance,
 ) -> Vec<(String, String)> {
+    
+    let dotmc = instance.get_dot_minecraft_path().to_string_lossy().into_owned();
     let overrides: Vec<(String, String)> = overrides
         .into_iter()
         .chain(override_mods_full_path_string)
         .map(|full| {
             let path = Path::new(&full);
             let relative = path
-                .strip_prefix(Path::new(
-                    &instance.get_dot_minecraft_path().to_str().unwrap(),
-                ))
+                .strip_prefix(Path::new(&dotmc))
                 .unwrap_or(path);
             (full.clone(), relative.to_string_lossy().into())
         })

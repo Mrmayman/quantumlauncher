@@ -35,9 +35,14 @@ pub async fn export_multimc_modpack(
     instance: Instance,
     jvm_args: Option<String>,
     max_mem_alloc: Option<String>,
-    lwjgl: Option<String>, // Must be [[ (for lwjgl 2)-> org.lwjgl || org.lwjgl3 ]] or None!!
-    lwjgl_version: Option<String> // If lwjgl is not None this must contain a version!!
+    lwjgl_version: Option<String>
 ) -> Result<(), ModpackExportError> {
+
+    let lwjgl: Option<String> = match lwjgl_version.as_deref().and_then(|v| v.chars().next()) {
+        Some('2') => Some("org.lwjgl".to_string()),
+        Some('3') => Some("org.lwjgl3".to_string()),
+        _ => None,
+    };
 
     let details = VersionDetails::load(&instance).await?;
     let minecraft_version = details.get_id();
@@ -49,9 +54,12 @@ pub async fn export_multimc_modpack(
         "forge" => "net.minecraftforge".to_string(),
         "neoforge" => "net.neoforged".to_string(),
         "liteloader" => "com.mumfrey.liteloader".to_string(),
-        _ => panic!("Unsupported loader type"),
+        other => return Err(ModpackExportError::UnsupportedLoader(other.to_string())),
     };
-    let loader_version = config.mod_type_info.unwrap().version.unwrap().to_string();
+    let loader_version = config
+        .mod_type_info
+        .and_then(|info| info.version)
+        .ok_or(ModpackExportError::MissingLoaderVersionInfo)?;
 
     let mmc_pack = create_mmc_pack(minecraft_version.to_string(), loader_id, loader_version, lwjgl, lwjgl_version)?;
     let instance_cfg = create_instance_cfg("OneSix".to_string(), modpack_name.clone(), modpack_summary, jvm_args, max_mem_alloc);
@@ -63,14 +71,15 @@ pub async fn export_multimc_modpack(
 
 
 
+    // Lossy on purpose: a non-UTF8 instance path simply fails the prefix
+    // strip below and keeps the full path, instead of panicking.
+    let dotmc = instance.get_dot_minecraft_path().to_string_lossy().into_owned();
     let content: Vec<(String, String)> = content
         .into_iter()
         .map(|full| {
             let path = Path::new(&full);
             let relative = path
-                .strip_prefix(Path::new(
-                    &instance.get_dot_minecraft_path().to_str().unwrap(),
-                ))
+                .strip_prefix(Path::new(&dotmc))
                 .unwrap_or(path);
             (full.clone(), relative.to_string_lossy().into())
         })
@@ -88,7 +97,7 @@ fn create_mmc_pack(
     minecraft_version: String,
     loader_id: String,
     loader_version: String,
-    lwjgl: Option<String>, // Must be [[ (for lwjgl 2)-> org.lwjgl || org.lwjgl3 ]] or None!!
+    lwjgl: Option<String>,
     lwjgl_version: Option<String> // If lwjgl is not None this must contain a version!!
 ) -> Result<String, serde_json::Error> {
 
@@ -103,13 +112,13 @@ fn create_mmc_pack(
         uid: loader_id,
         version: loader_version,
     });
-
     if let Some(lwjgl_id) = lwjgl {
         components.push(Components {
             uid: lwjgl_id,
             version: lwjgl_version.unwrap(),
         });
     }
+
 
     let mmc_pack = MmcPack {
         format_version: 1,
