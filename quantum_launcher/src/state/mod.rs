@@ -67,6 +67,7 @@ impl GraphicsBackend {
         let mut list = vec![Self::Default];
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         list.push(Self::Vulkan);
+        #[cfg(not(target_os = "macos"))]
         list.push(Self::OpenGL);
         #[cfg(target_os = "windows")]
         list.push(Self::DirectX);
