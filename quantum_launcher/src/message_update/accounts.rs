@@ -159,17 +159,22 @@ impl Launcher {
 
             AccountMessage::AltLogin => {
                 if let State::LoginAlternate(menu) = &mut self.state {
+                    if menu.username.trim().is_empty() || menu.password.is_empty() {
+                        return Task::none();
+                    }
                     menu.is_incorrect_password = false;
                     let mut password = menu.password.clone();
-                    if let Some(otp) = &menu.otp {
+                    if let Some(otp) = &menu.otp
+                        && !otp.trim().is_empty()
+                    {
                         password.push(':');
-                        password.push_str(otp);
+                        password.push_str(otp.trim());
                     }
                     menu.is_loading = true;
 
                     return Task::perform(
                         ql_auth::yggdrasil::login_new(
-                            menu.username.clone(),
+                            menu.username.trim().to_owned(),
                             password,
                             if menu.is_littleskin {
                                 AccountType::LittleSkin

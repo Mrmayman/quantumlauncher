@@ -85,15 +85,22 @@ impl MenuLoginAlternate {
                     .push_maybe(self.otp.as_deref().map(|otp| {
                         column![
                             widget::text("OTP:").size(12),
-                            widget::text_input("Enter Username/Email...", otp)
+                            widget::text_input("Enter OTP code...", otp)
                                 .padding(padding)
                                 .on_input(|n| AccountMessage::AltOtpInput(n).into()),
                         ]
                         .spacing(5)
                     }))
                     .push_maybe(
-                        self.is_incorrect_password
-                            .then_some(widget::text("Wrong Password!").style(tsubtitle).size(12))
+                        self.is_incorrect_password.then_some(
+                            widget::text(if self.otp.is_some() {
+                                "Wrong Password/OTP!"
+                            } else {
+                                "Wrong Password!"
+                            })
+                            .style(tsubtitle)
+                            .size(12)
+                        )
                     ),
                 status,
                 widget::Space::with_height(5),

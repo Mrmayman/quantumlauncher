@@ -35,6 +35,9 @@ pub enum Error {
     #[error("incorrect password entered (ely.by/littleskin account)")]
     IncorrectPassword,
 
+    #[error("{AUTH_ERR_PREFIX}username/email and password cannot be empty")]
+    EmptyCredentials,
+
     #[error("{AUTH_ERR_PREFIX}while logging in through oauth:\n{0}")]
     Oauth(#[from] OauthError),
 }

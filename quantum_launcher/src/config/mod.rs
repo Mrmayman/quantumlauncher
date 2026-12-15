@@ -445,12 +445,10 @@ impl ConfigAccount {
     pub fn get_keyring_identifier<'a>(&'a self, key_username: &'a str) -> &'a str {
         self.keyring_identifier.as_deref().unwrap_or_else(|| {
             // Fallback to old behavior for backwards compatibility
-            match self.account_type.unwrap_or_default() {
-                AccountType::ElyBy => key_username.strip_suffix(" (elyby)"),
-                AccountType::LittleSkin => key_username.strip_suffix(" (littleskin)"),
-                AccountType::Microsoft => Some(key_username),
-            }
-            .unwrap_or(key_username)
+            key_username
+                .strip_suffix(" (elyby)")
+                .or_else(|| key_username.strip_suffix(" (littleskin)"))
+                .unwrap_or(key_username)
         })
     }
 }
