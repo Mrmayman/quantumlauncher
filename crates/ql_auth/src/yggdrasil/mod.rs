@@ -1,11 +1,11 @@
-use crate::alt::{AccountResponse, AccountResponseError};
+use crate::alt::AccountResponse;
 
 use super::{AccountData, AccountType};
 use ql_core::{IntoJsonError, RequestError, info, pt, request::CLIENT_UNCACHED};
 use reqwest::StatusCode;
 use serde::Serialize;
 
-pub use super::alt::{Account, Error};
+pub use super::alt::{Account, AccountResponseError, Error};
 
 pub mod oauth;
 
