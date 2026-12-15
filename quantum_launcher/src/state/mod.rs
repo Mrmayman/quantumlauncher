@@ -27,11 +27,81 @@ use crate::{
     stylesheet::styles::LauncherTheme,
 };
 
+use serde::{Deserialize, Serialize};
+
 mod accounts;
 mod images;
 mod instance_store;
 mod menu;
 mod message;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphicsBackend {
+    Default,
+    Vulkan,
+    OpenGL,
+    #[cfg(target_os = "windows")]
+    DirectX,
+    #[cfg(target_os = "macos")]
+    Metal,
+    TinySkia,
+}
+
+impl GraphicsBackend {
+    pub fn from_flags(flags: &HashSet<String>) -> Self {
+        if flags.contains("i_vulkan") {
+            return Self::Vulkan;
+        } else if flags.contains("i_opengl") {
+            return Self::OpenGL;
+        } else if flags.contains("i_tiny_skia") {
+            return Self::TinySkia;
+        }
+
+        #[cfg(target_os = "windows")]
+        if flags.contains("i_directx") {
+            return Self::DirectX;
+        }
+        #[cfg(target_os = "macos")]
+        if flags.contains("i_metal") {
+            return Self::Metal;
+        }
+        Self::Default
+    }
+
+    pub fn available_backends() -> Vec<Self> {
+        let mut list = vec![Self::Default];
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        list.push(Self::Vulkan);
+        #[cfg(not(target_os = "macos"))]
+        list.push(Self::OpenGL);
+        #[cfg(target_os = "windows")]
+        list.push(Self::DirectX);
+        #[cfg(target_os = "macos")]
+        list.push(Self::Metal);
+        list.push(Self::TinySkia);
+        list
+    }
+}
+
+impl std::fmt::Display for GraphicsBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                Self::Default => "Default (Auto)",
+                Self::Vulkan => "Vulkan",
+                Self::OpenGL => "OpenGL",
+                #[cfg(target_os = "windows")]
+                Self::DirectX => "DirectX",
+                #[cfg(target_os = "macos")]
+                Self::Metal => "Metal",
+                Self::TinySkia => "Software (Tiny-Skia)",
+            }
+        )
+    }
+}
 pub use accounts::AccountState;
 pub use images::ImageState;
 pub use instance_store::InstanceStore;
@@ -82,6 +152,8 @@ pub struct Launcher {
     pub window_state: WindowState,
     pub keys_pressed: HashSet<iced::keyboard::Key>,
     pub modifiers_pressed: iced::keyboard::Modifiers,
+
+    pub is_safe_mode: bool,
 }
 
 /// Used to temporarily "block" auto-saving something,
@@ -179,6 +251,7 @@ impl Launcher {
     pub fn load_new(
         is_new_user: bool,
         config: Result<LauncherConfig, JsonFileError>,
+        is_safe_mode: bool,
     ) -> Result<Self, JsonFileError> {
         if let Err(err) = file_utils::get_launcher_dir() {
             err!("Could not get launcher dir (This is a bug):");
@@ -259,6 +332,7 @@ impl Launcher {
             autosave: HashSet::new(),
             images: ImageState::default(),
             modifiers_pressed: iced::keyboard::Modifiers::empty(),
+            is_safe_mode,
         })
     }
 
@@ -321,6 +395,7 @@ impl Launcher {
             },
             autosave: HashSet::new(),
             modifiers_pressed: iced::keyboard::Modifiers::empty(),
+            is_safe_mode: false,
         }
     }
 

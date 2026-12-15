@@ -1,5 +1,6 @@
 use crate::config::discord_rpc::RpcConfig;
 use crate::config::sidebar::{SidebarConfig, SidebarNode, SidebarNodeKind};
+use crate::state::GraphicsBackend;
 use crate::stylesheet::styles::{LauncherTheme, LauncherThemeColor, LauncherThemeLightness};
 use crate::{WINDOW_HEIGHT, WINDOW_WIDTH};
 use ql_auth::{AccountData, AccountType};
@@ -16,6 +17,8 @@ use std::{
 
 pub mod discord_rpc;
 pub mod sidebar;
+#[cfg(target_os = "windows")]
+pub mod windows_graphics;
 
 pub const SIDEBAR_WIDTH: f32 = 0.33;
 const OPACITY: f32 = 0.9;
@@ -109,7 +112,14 @@ pub struct LauncherConfig {
     pub persistent: Option<PersistentSettings>,
     // Since: v0.5.1
     pub sidebar: Option<SidebarConfig>,
-    // Since: v0.5.2
+    // Since: TBD
+    pub launcher_render: Option<GraphicsBackend>,
+    // Since: TBD
+    pub ignore_backend_qldir: Option<bool>,
+    /// Whether to enable automatic Safe Mode on crash.
+    // Since: TBD
+    pub enable_safe_mode: Option<bool>,
+    // Since: TBD
     pub discord_rpc: Option<RpcConfig>,
     /// Time of the last automatic cleanup, in seconds since the Unix epoch.
     // Since: v0.5.2
@@ -148,6 +158,9 @@ impl Default for LauncherConfig {
             ui: None,
             persistent: None,
             sidebar: None,
+            launcher_render: None,
+            ignore_backend_qldir: None,
+            enable_safe_mode: Some(true),
             discord_rpc: None,
             last_cleanup: None,
             _extra: HashMap::new(),
@@ -242,6 +255,12 @@ impl LauncherConfig {
     }
 
     fn fix(&mut self) {
+        if self.ui_antialiasing.is_none() {
+            self.ui_antialiasing = Some(true);
+        }
+        if self.enable_safe_mode.is_none() {
+            self.enable_safe_mode = Some(true);
+        }
         if let (Some(accounts), Some(selected)) = (&self.accounts, &self.account_selected)
             && !accounts.contains_key(selected)
         {
@@ -336,6 +355,61 @@ impl LauncherConfig {
             debug_assert!(false, "idle FPS shouldn't be zero");
             IDLE_FPS
         }
+    }
+
+    pub fn set_backend_env_vars(&self, safe_mode: bool, override_backend: Option<GraphicsBackend>) {
+        let backend = if let Some(b) = override_backend {
+            b
+        } else if safe_mode {
+            GraphicsBackend::TinySkia
+        } else {
+            self.launcher_render.unwrap_or(GraphicsBackend::Default)
+        };
+
+        match backend {
+            GraphicsBackend::Default => {
+                #[cfg(target_os = "windows")]
+                windows_graphics::configure_default_backend();
+            }
+            GraphicsBackend::Vulkan => unsafe {
+                std::env::set_var("WGPU_BACKEND", "vulkan");
+            },
+            GraphicsBackend::OpenGL => unsafe {
+                std::env::set_var("WGPU_BACKEND", "opengl");
+            },
+            #[cfg(target_os = "windows")]
+            GraphicsBackend::DirectX => unsafe {
+                std::env::set_var("WGPU_BACKEND", "dx12");
+            },
+            #[cfg(target_os = "macos")]
+            GraphicsBackend::Metal => unsafe {
+                std::env::set_var("WGPU_BACKEND", "metal");
+            },
+            GraphicsBackend::TinySkia => unsafe {
+                std::env::set_var("ICED_BACKEND", "tiny-skia");
+            },
+        }
+    }
+
+    pub fn migrate_from_qldir(&mut self, status: &ql_core::file_utils::FullPortableStatus) -> bool {
+        if self.ignore_backend_qldir.unwrap_or(false) {
+            return false;
+        }
+
+        let mut flags = HashSet::new();
+        if let Some(p) = &status.portable {
+            flags.extend(p.flags.clone());
+        }
+        if let Some(s) = &status.system_redirect {
+            flags.extend(s.flags.clone());
+        }
+
+        let backend = GraphicsBackend::from_flags(&flags);
+        if backend != GraphicsBackend::Default {
+            self.launcher_render = Some(backend);
+        }
+        self.ignore_backend_qldir = Some(true);
+        true
     }
 
     pub fn c_rpc_enabled(&self) -> bool {

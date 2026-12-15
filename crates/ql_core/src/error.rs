@@ -91,15 +91,14 @@ pub enum IoError {
 ///
 /// ```no_run
 /// # use std::path::PathBuf;
-/// use ql_core::{IntoIoError, IoError};
-///
-/// fn foo() -> Result<(), IoError> {
-///     let p = PathBuf::from("some_file.txt");
-///     std::fs::write(&p, "hi").path(p)?;
-///     // Here, if this fails, the error message
-///     // will tell you what path it tried writing to.
-///     Ok(())
-/// }
+/// # use ql_core::{IntoIoError, IoError};
+/// # fn try_write() -> Result<(), IoError> {
+/// let p = PathBuf::from("some_file.txt");
+/// std::fs::write(&p, "hi").path(p)?;
+/// // Here, if this fails, the error message
+/// // will tell you what path it tried writing to.
+/// # Ok(())
+/// # }
 /// ```
 pub trait IntoIoError<T = ()> {
     type Output;

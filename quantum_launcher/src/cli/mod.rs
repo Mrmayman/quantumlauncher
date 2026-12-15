@@ -46,6 +46,24 @@ struct Cli {
     #[arg(help = "Log more information, useful for debugging")]
     verbose: bool,
     #[arg(long)]
+    #[arg(help = "Open the UI in safe mode (software rendering)")]
+    safe_mode: bool,
+    #[arg(long)]
+    #[arg(help = "Ignore safe mode even if a crash was detected")]
+    ignore_safe_mode: bool,
+    #[arg(long, help = "Force Vulkan backend")]
+    iced_vulkan: bool,
+    #[arg(long, help = "Force OpenGL backend")]
+    iced_opengl: bool,
+    #[cfg(target_os = "windows")]
+    #[arg(long, help = "Force DirectX backend")]
+    iced_directx: bool,
+    #[cfg(target_os = "macos")]
+    #[arg(long, help = "Force Metal backend")]
+    iced_metal: bool,
+    #[arg(long, help = "Force Software rendering (Tiny-Skia)")]
+    iced_tiny_skia: bool,
+    #[arg(long)]
     dir: Option<PathBuf>,
 }
 
@@ -220,7 +238,12 @@ fn get_right_text() -> String {
     message
 }
 
-pub fn start_cli(is_dir_err: bool, launcher_dir: &mut Option<PathBuf>) {
+use crate::state::GraphicsBackend;
+
+pub fn start_cli(
+    is_dir_err: bool,
+    launcher_dir: &mut Option<PathBuf>,
+) -> (bool, bool, bool, Option<GraphicsBackend>) {
     let cli = Cli::parse();
     flags::redact_sensitive_info_set(|| !cli.no_redact_info);
     flags::log_verbose_set(|| cli.verbose);
@@ -310,7 +333,37 @@ pub fn start_cli(is_dir_err: bool, launcher_dir: &mut Option<PathBuf>) {
         }
     } else {
         print_intro();
+
+        let backend_override = if cli.iced_vulkan {
+            Some(GraphicsBackend::Vulkan)
+        } else if cli.iced_opengl {
+            Some(GraphicsBackend::OpenGL)
+        } else if cli.iced_tiny_skia {
+            Some(GraphicsBackend::TinySkia)
+        } else {
+            #[cfg(target_os = "macos")]
+            let e = if cli.iced_metal {
+                Some(GraphicsBackend::Metal)
+            } else {
+                None
+            };
+
+            #[cfg(target_os = "windows")]
+            let e = if cli.iced_directx {
+                Some(GraphicsBackend::DirectX)
+            } else {
+                None
+            };
+
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let e = None;
+
+            e
+        };
+
+        return (true, cli.safe_mode, cli.ignore_safe_mode, backend_override);
     }
+    (false, cli.safe_mode, cli.ignore_safe_mode, None)
 }
 
 fn show_notification(title: &str, body: &str) {

@@ -55,7 +55,11 @@ pub use error::{
     DownloadFileError, IntoIoError, IntoJsonError, IntoStringError, IoError, JsonDownloadError,
     JsonError, JsonFileError,
 };
-pub use file_utils::{LAUNCHER_CACHE_DIR, LAUNCHER_DIR, RequestError};
+pub use file_utils::{
+    FullPortableStatus, LAUNCHER_CACHE_DIR, LAUNCHER_DIR, RequestError, create_portable_file,
+    create_system_redirect_file, delete_portable_file, delete_system_redirect_file,
+    get_portable_status, get_system_redirect_status, portable_mode_status,
+};
 pub use print::{LOGGER, LogType, LoggingState, logger_finish};
 pub use progress::{DownloadProgress, GenericProgress, Progress};
 pub use request::download;
@@ -243,16 +247,18 @@ pub async fn do_jobs_with_limit<T, E>(
 ///
 /// ```no_run
 /// # use ql_core::retry;
-/// # async fn download_file(_: &str) -> Result<(), ()> { Ok(()) }
+/// # async fn download_file(url: &str) -> Result<(), String> {
+/// #     let _ = url;
+/// #     Ok(())
+/// # }
+/// # async fn try_again() -> Result<(), String> {
 /// // Use this pattern for inline async blocks
-/// # async fn foo() {
-/// # type SomeError = ();
-/// let result: Result<(), SomeError> = retry(|| async move {
+/// retry(|| async move {
 ///     download_file("example.com/my_file").await?;
 ///     download_file("example.com/another_file").await?;
-///     Ok::<(), SomeError>(())
-/// }).await;
-/// # ; }
+///     Ok(())
+/// }).await
+/// # }
 /// ```
 ///
 /// # Errors
