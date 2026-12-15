@@ -94,4 +94,7 @@ notify-rust = { version = "4", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62.*", features = ["Win32_System_Console"] }
+windows = { version = "0.62.*", features = [
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+] }

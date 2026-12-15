@@ -50,13 +50,15 @@ struct Cli {
     safe_mode: bool,
     #[arg(long)]
     #[arg(help = "Ignore safe mode even if a crash was detected")]
-    override_safety_mode: bool,
+    ignore_safe_mode: bool,
     #[arg(long, help = "Force Vulkan backend")]
     iced_vulkan: bool,
     #[arg(long, help = "Force OpenGL backend")]
     iced_opengl: bool,
+    #[cfg(target_os = "windows")]
     #[arg(long, help = "Force DirectX backend")]
     iced_directx: bool,
+    #[cfg(target_os = "macos")]
     #[arg(long, help = "Force Metal backend")]
     iced_metal: bool,
     #[arg(long, help = "Force Software rendering (Tiny-Skia)")]
@@ -336,24 +338,32 @@ pub fn start_cli(
             Some(GraphicsBackend::Vulkan)
         } else if cli.iced_opengl {
             Some(GraphicsBackend::OpenGL)
-        } else if cli.iced_directx {
-            Some(GraphicsBackend::DirectX)
-        } else if cli.iced_metal {
-            Some(GraphicsBackend::Metal)
         } else if cli.iced_tiny_skia {
             Some(GraphicsBackend::TinySkia)
         } else {
-            None
+            #[cfg(target_os = "macos")]
+            let e = if cli.iced_metal {
+                Some(GraphicsBackend::Metal)
+            } else {
+                None
+            };
+
+            #[cfg(target_os = "windows")]
+            let e = if cli.iced_directx {
+                Some(GraphicsBackend::DirectX)
+            } else {
+                None
+            };
+
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let e = None;
+
+            e
         };
 
-        return (
-            true,
-            cli.safe_mode,
-            cli.override_safety_mode,
-            backend_override,
-        );
+        return (true, cli.safe_mode, cli.ignore_safe_mode, backend_override);
     }
-    (false, cli.safe_mode, cli.override_safety_mode, None)
+    (false, cli.safe_mode, cli.ignore_safe_mode, None)
 }
 
 fn show_notification(title: &str, body: &str) {

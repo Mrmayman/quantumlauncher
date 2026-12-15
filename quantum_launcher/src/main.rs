@@ -226,7 +226,7 @@ fn main() {
     // let is_new_user = true; // Uncomment to test the intro screen.
 
     let (mut launcher_dir, is_dir_err) = load_launcher_dir();
-    let (is_ui, cli_safe_mode, override_safety, backend_override) =
+    let (is_ui, safe_mode, ignore_safe_mode, backend_override) =
         cli::start_cli(is_dir_err, &mut launcher_dir);
 
     if !is_ui {
@@ -234,22 +234,14 @@ fn main() {
     }
 
     let icon = load_icon();
-    let mut config = load_config(launcher_dir.is_some());
-
+    let config = load_config(launcher_dir.is_some());
     let c = config.as_ref().cloned().unwrap_or_default();
 
     let running_file = launcher_dir.as_ref().map(|d| d.join("running"));
-    let mut crash_detected = false;
+    let crash_detected = running_file.as_ref().is_some_and(|f| f.exists());
 
-    if let Some(f) = &running_file {
-        if f.exists() {
-            crash_detected = true;
-        }
-    }
-
-    let is_safe_mode = ((crash_detected && c.enable_safe_mode.unwrap_or(true)) || cli_safe_mode)
-        && !override_safety;
-
+    let is_safe_mode =
+        ((crash_detected && c.enable_safe_mode.unwrap_or(true)) || safe_mode) && !ignore_safe_mode;
     if is_safe_mode && crash_detected {
         info!(
             no_log,
@@ -257,7 +249,6 @@ fn main() {
             "Last launch crashed; entering Safe Mode".red()
         );
     }
-
     if let Some(f) = &running_file {
         _ = std::fs::File::create(f);
     }
@@ -276,10 +267,7 @@ fn main() {
         );
     }
 
-    if let Ok(config) = config.as_mut() {
-        config.set_backend_env_vars(is_safe_mode, backend_override);
-    }
-
+    c.set_backend_env_vars(is_safe_mode, backend_override);
     let decorations = c.uses_system_decorations();
     let (width, height) = c.c_window_size();
 

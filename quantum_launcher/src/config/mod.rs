@@ -17,6 +17,8 @@ use std::{
 
 pub mod discord_rpc;
 pub mod sidebar;
+#[cfg(target_os = "windows")]
+pub mod windows_graphics;
 
 pub const SIDEBAR_WIDTH: f32 = 0.33;
 const OPACITY: f32 = 0.9;
@@ -366,7 +368,8 @@ impl LauncherConfig {
 
         match backend {
             GraphicsBackend::Default => {
-                // Do nothing, let WGPU/Iced decide
+                #[cfg(target_os = "windows")]
+                windows_graphics::configure_default_backend();
             }
             GraphicsBackend::Vulkan => unsafe {
                 std::env::set_var("WGPU_BACKEND", "vulkan");
@@ -374,9 +377,11 @@ impl LauncherConfig {
             GraphicsBackend::OpenGL => unsafe {
                 std::env::set_var("WGPU_BACKEND", "opengl");
             },
+            #[cfg(target_os = "windows")]
             GraphicsBackend::DirectX => unsafe {
                 std::env::set_var("WGPU_BACKEND", "dx12");
             },
+            #[cfg(target_os = "macos")]
             GraphicsBackend::Metal => unsafe {
                 std::env::set_var("WGPU_BACKEND", "metal");
             },

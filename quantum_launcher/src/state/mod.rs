@@ -41,7 +41,9 @@ pub enum GraphicsBackend {
     Default,
     Vulkan,
     OpenGL,
+    #[cfg(target_os = "windows")]
     DirectX,
+    #[cfg(target_os = "macos")]
     Metal,
     TinySkia,
 }
@@ -49,18 +51,22 @@ pub enum GraphicsBackend {
 impl GraphicsBackend {
     pub fn from_flags(flags: &HashSet<String>) -> Self {
         if flags.contains("i_vulkan") {
-            Self::Vulkan
+            return Self::Vulkan;
         } else if flags.contains("i_opengl") {
-            Self::OpenGL
-        } else if flags.contains("i_directx") {
-            Self::DirectX
-        } else if flags.contains("i_metal") {
-            Self::Metal
+            return Self::OpenGL;
         } else if flags.contains("i_tiny_skia") {
-            Self::TinySkia
-        } else {
-            Self::Default
+            return Self::TinySkia;
         }
+
+        #[cfg(target_os = "windows")]
+        if flags.contains("i_directx") {
+            return Self::DirectX;
+        }
+        #[cfg(target_os = "macos")]
+        if flags.contains("i_metal") {
+            return Self::Metal;
+        }
+        Self::Default
     }
 
     pub fn available_backends() -> Vec<Self> {
@@ -87,7 +93,9 @@ impl std::fmt::Display for GraphicsBackend {
                 Self::Default => "Default (Auto)",
                 Self::Vulkan => "Vulkan",
                 Self::OpenGL => "OpenGL",
+                #[cfg(target_os = "windows")]
                 Self::DirectX => "DirectX",
+                #[cfg(target_os = "macos")]
                 Self::Metal => "Metal",
                 Self::TinySkia => "Software (Tiny-Skia)",
             }
