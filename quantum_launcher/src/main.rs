@@ -262,6 +262,11 @@ fn main() {
         _ = std::fs::File::create(f);
     }
 
+    _ = ctrlc::set_handler(|| {
+        file_utils::cleanup_running_file();
+        std::process::exit(0);
+    });
+
     info!(no_log, "Starting up the launcher... (OS: {OS_NAME})");
     if let Some(dir) = &launcher_dir {
         pt!(

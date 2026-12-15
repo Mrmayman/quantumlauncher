@@ -86,6 +86,7 @@ notify = "8"
 open = "5"
 dirs.workspace = true
 dark-light = "3"
+ctrlc = { version = "3", features = ["termination"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = { version = "4", default-features = false, features = [
