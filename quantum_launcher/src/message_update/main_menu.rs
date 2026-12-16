@@ -159,7 +159,14 @@ impl Launcher {
             self.selected_instance.as_ref(),
         );
 
-        self.rpc_game_update(instance.clone(), true)
+        let rpc_task = self.rpc_game_update(instance.clone(), true);
+        if self.config.c_after_launch_behavior() == AfterLaunchBehavior::MinimizeLauncher {
+            let restore_task = iced::window::get_latest()
+                .and_then(|window_id| iced::window::minimize(window_id, false));
+            Task::batch([rpc_task, restore_task])
+        } else {
+            rpc_task
+        }
     }
 
     fn finish_launching(&mut self, result: Result<LaunchedProcess, String>) -> Task<Message> {
