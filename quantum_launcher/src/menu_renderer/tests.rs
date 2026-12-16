@@ -2,7 +2,7 @@ use iced::{
     Alignment, Length,
     widget::{self, column, row, text::Wrapping, tooltip::Position},
 };
-use ql_core::{LAUNCHER_DIR, LAUNCHER_VERSION_NAME, ListEntryKind};
+use ql_core::{LAUNCHER_DIR, LAUNCHER_VERSION_NAME, ListEntryKind, sanitize_instance_name};
 
 use crate::{
     icons,
@@ -12,7 +12,7 @@ use crate::{
     },
     state::{
         Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, TestLoaders,
-        TestResult, TestState, TestSuiteMessage,
+        TestResult, TestState, TestSuiteMessage, TestSuiteTab,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -24,12 +24,12 @@ fn fail_color() -> iced::Color {
 }
 
 impl MenuTestSuite {
-    pub fn view(&self) -> Element<'_> {
+    pub fn view(&self, installed: Option<&[String]>) -> Element<'_> {
         let main = column![
             self.view_top_bar(),
             widget::horizontal_rule(1).style(barthin),
-            self.view_select_bar(),
-            self.view_grid(),
+            self.view_select_bar(installed),
+            self.view_grid(installed),
         ]
         .width(Length::Fill);
 
@@ -47,15 +47,39 @@ impl MenuTestSuite {
             widget::Row::new()
                 .push_maybe(back)
                 .push(widget::text("Test Suite").size(16))
+                .push(self.view_tabs())
                 .push(widget::horizontal_space())
                 .push(self.view_info_button())
                 .push(self.view_filters_button())
                 .align_y(Alignment::Center)
+                .padding([0, 15])
                 .spacing(10),
         )
         .style(|n: &LauncherTheme| n.style_container_sharp_box(0.0, Color::ExtraDark))
-        .padding([5, 10])
         .into()
+    }
+
+    fn view_tabs(&self) -> Element<'_> {
+        widget::Row::new()
+            .extend(TestSuiteTab::ALL.into_iter().map(|tab| {
+                let txt = widget::text(tab.to_string())
+                    .size(13)
+                    .height(Length::Fill)
+                    .align_y(Alignment::End);
+
+                widget::button(txt)
+                    .style(move |t: &LauncherTheme, status| {
+                        t.style_button(status, StyleButton::SemiExtraDark([false; 4]))
+                    })
+                    .on_press_maybe(
+                        (self.tab != tab).then_some(TestSuiteMessage::ChangeTab(tab).into()),
+                    )
+                    .height(36.0)
+                    .padding([8, 8])
+                    .into()
+            }))
+            .align_y(Alignment::End)
+            .into()
     }
 
     fn view_info_button(&self) -> Element<'_> {
@@ -146,7 +170,7 @@ impl MenuTestSuite {
         .into()
     }
 
-    fn view_select_bar(&self) -> Element<'_> {
+    fn view_select_bar(&self, installed: Option<&[String]>) -> Element<'_> {
         let fails_label = if self.fail_count == 0 {
             widget::text!("Fails: {}", self.fail_count)
                 .size(12)
@@ -165,13 +189,6 @@ impl MenuTestSuite {
                 .style(tsubtitle)
         };
 
-        let show_only_selected = widget::checkbox("Show only selected", self.show_only_selected)
-            .size(12)
-            .text_size(12)
-            .spacing(4)
-            .style(|t: &LauncherTheme, s| t.style_checkbox(s, Some(Color::SecondLight)))
-            .on_toggle(|n| TestSuiteMessage::ToggleShowOnlySelected(n).into());
-
         let select_all = widget::button(
             widget::text(if self.all_selected {
                 "Unselect All"
@@ -187,15 +204,32 @@ impl MenuTestSuite {
             .padding([4, 8])
             .on_press(TestSuiteMessage::SelectEssential.into());
 
+        let any_selected_to_download = self
+            .versions
+            .iter()
+            .any(|(name, state)| state.selected && !is_downloaded(installed, name));
+
+        let download_selected = any_selected_to_download.then(|| {
+            widget::button(
+                row![
+                    icons::download_s(12),
+                    widget::text("Download Selected").size(12)
+                ]
+                .align_y(Alignment::Center)
+                .spacing(6),
+            )
+            .padding([4, 8])
+        });
+
         widget::container(
             row![
                 fails_label,
                 selected_label,
-                show_only_selected,
                 widget::horizontal_space(),
                 select_all,
                 select_essential,
             ]
+            .push_maybe(download_selected)
             .align_y(Alignment::Center)
             .spacing(10),
         )
@@ -204,7 +238,7 @@ impl MenuTestSuite {
         .into()
     }
 
-    fn view_grid(&self) -> Element<'_> {
+    fn view_grid(&self, installed: Option<&[String]>) -> Element<'_> {
         if self.visible_versions.is_empty() {
             return widget::container(
                 widget::text("No versions match the filters")
@@ -216,9 +250,13 @@ impl MenuTestSuite {
         }
 
         let entries = self.visible_versions.iter().filter_map(|name| {
-            self.versions
-                .get(name)
-                .map(|state| self.view_entry(name, state))
+            let state = self.versions.get(name)?;
+            if self.tab == TestSuiteTab::ToDownload
+                && (!state.selected || is_downloaded(installed, name))
+            {
+                return None;
+            }
+            Some(self.view_entry(name, state, installed))
         });
 
         widget::scrollable(widget::column(entries))
@@ -230,7 +268,12 @@ impl MenuTestSuite {
             .into()
     }
 
-    fn view_entry<'a>(&'a self, name: &'a str, state: &'a TestState) -> Element<'a> {
+    fn view_entry<'a>(
+        &'a self,
+        name: &'a str,
+        state: &'a TestState,
+        installed: Option<&[String]>,
+    ) -> Element<'a> {
         let mut expected = self.expected_loaders(name).peekable();
         let all_success = expected.peek().is_some()
             && expected.all(|loader| state.result(loader) == TestResult::Success);
@@ -264,6 +307,12 @@ impl MenuTestSuite {
                 view_status_box(loader, active, state.result(loader))
             });
 
+        let download_button = (!is_downloaded(installed, name)).then(|| {
+            widget::button(icons::download_s(12))
+                .padding([2, 4])
+                .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+        });
+
         widget::container(
             row![
                 widget::checkbox("", state.selected)
@@ -276,8 +325,9 @@ impl MenuTestSuite {
                     .width(Length::Fill)
                     .wrapping(Wrapping::None)
                     .style(move |t: &LauncherTheme| t.style_text(name_color)),
-                row(status_boxes).spacing(2),
             ]
+            .push_maybe(download_button)
+            .push(row(status_boxes).spacing(2))
             .align_y(Alignment::Center)
             .spacing(6),
         )
@@ -357,6 +407,11 @@ impl Launcher {
             .center_y(Length::Fill)
             .into()
     }
+}
+
+fn is_downloaded(installed: Option<&[String]>, version: &str) -> bool {
+    let name = sanitize_instance_name(version.to_owned());
+    installed.is_some_and(|list| list.contains(&name))
 }
 
 fn view_status_box(loader: TestLoaders, active: bool, result: TestResult) -> Element<'static> {

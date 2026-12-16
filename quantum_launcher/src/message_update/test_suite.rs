@@ -5,7 +5,7 @@ use ql_core::{IntoStringError, LAUNCHER_DIR, ListEntryKind, json::forge::ForgeVe
 
 use crate::state::{
     Launcher, LauncherSettingsTab, MenuTestSuite, Message, State, TestLoaders, TestState,
-    TestSuiteMessage,
+    TestSuiteMessage, TestSuiteTab,
 };
 
 /// Versions that cover the most important code paths.
@@ -98,7 +98,7 @@ impl Launcher {
                     versions_neoforge: None,
                     loaders: TestLoaders::all(),
                     shown_categories: ListEntryKind::ALL.iter().copied().collect(),
-                    show_only_selected: false,
+                    tab: TestSuiteTab::default(),
                     filters_open: false,
                     visible_versions: Vec::new(),
                     fail_count: 0,
@@ -147,9 +147,9 @@ impl Launcher {
                     n.refresh();
                 }
             }
-            TestSuiteMessage::ToggleShowOnlySelected(enabled) => {
+            TestSuiteMessage::ChangeTab(tab) => {
                 if let State::TestSuite(n) = &mut self.state {
-                    n.show_only_selected = enabled;
+                    n.tab = tab;
                     n.refresh();
                 }
             }

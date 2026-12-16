@@ -6,7 +6,10 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestLoaders, TestResult},
+    state::{
+        InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestLoaders, TestResult,
+        TestSuiteTab,
+    },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
@@ -491,7 +494,7 @@ pub enum TestSuiteMessage {
     ToggleLoader(TestLoaders, bool),
     ToggleVersion(String),
     ToggleCategory(ListEntryKind),
-    ToggleShowOnlySelected(bool),
+    ChangeTab(TestSuiteTab),
     ToggleFilters,
     ToggleSelectAll,
     SelectEssential,

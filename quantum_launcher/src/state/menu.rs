@@ -1091,7 +1091,7 @@ pub struct MenuTestSuite {
     /// Which loaders to test.
     pub loaders: TestLoaders,
     pub shown_categories: HashSet<ListEntryKind>,
-    pub show_only_selected: bool,
+    pub tab: TestSuiteTab,
     pub filters_open: bool,
 
     // Cached:
@@ -1146,7 +1146,8 @@ impl MenuTestSuite {
 
     /// Whether `state` passes the current filters.
     pub fn is_visible(&self, state: &TestState) -> bool {
-        self.shown_categories.contains(&state.kind) && (!self.show_only_selected || state.selected)
+        self.shown_categories.contains(&state.kind)
+            && (self.tab != TestSuiteTab::Selected || state.selected)
     }
 
     /// The loaders that should be tested on `version`.
@@ -1157,6 +1158,28 @@ impl MenuTestSuite {
         TestLoaders::ALL_LOADERS
             .into_iter()
             .filter(move |&loader| self.loaders.contains(loader) && self.supports(version, loader))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TestSuiteTab {
+    #[default]
+    All,
+    Selected,
+    ToDownload,
+}
+
+impl TestSuiteTab {
+    pub const ALL: [Self; 3] = [Self::All, Self::Selected, Self::ToDownload];
+}
+
+impl std::fmt::Display for TestSuiteTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            TestSuiteTab::All => "All",
+            TestSuiteTab::Selected => "Selected",
+            TestSuiteTab::ToDownload => "To Download",
+        })
     }
 }
 
