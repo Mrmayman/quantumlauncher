@@ -12,7 +12,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::get_locally_installed_mods,
-    state::{FsWatcher, NotesMessage},
+    state::{FsWatcher, MenuTestSuite, NotesMessage},
 };
 use ezshortcut::Shortcut;
 use frostmark::MarkState;
@@ -20,10 +20,9 @@ use iced::{
     Rectangle, Task,
     widget::{self, scrollable::AbsoluteOffset},
 };
-use indexmap::IndexMap;
 use ql_core::{
     DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry,
-    ListEntryKind, OptifineUniqueVersion,
+    OptifineUniqueVersion,
     file_utils::DirItem,
     flags::log_verbose,
     jarmod::JarMods,
@@ -1082,168 +1081,4 @@ impl MenuInstallOptifine {
             OPTIFINE_DOWNLOADS
         }
     }
-}
-
-pub struct MenuTestSuite {
-    pub versions: IndexMap<String, TestState>,
-    pub versions_forge: Option<HashSet<String>>,
-    pub versions_neoforge: Option<HashSet<String>>,
-    /// Which loaders to test.
-    pub loaders: TestLoaders,
-    pub shown_categories: HashSet<ListEntryKind>,
-    pub tab: TestSuiteTab,
-    pub filters_open: bool,
-
-    // Cached:
-    pub visible_versions: Vec<String>,
-    pub fail_count: usize,
-    pub selected_count: usize,
-    pub all_selected: bool,
-}
-
-impl MenuTestSuite {
-    /// Recomputes all cached data. Call after any state change.
-    pub fn refresh(&mut self) {
-        let visible: Vec<String> = self
-            .versions
-            .iter()
-            .filter(|(_, state)| self.is_visible(state))
-            .map(|(name, _)| name.clone())
-            .collect();
-        self.visible_versions = visible;
-
-        self.fail_count = self
-            .versions
-            .values()
-            .flat_map(|n| n.results.values())
-            .filter(|n| **n == TestResult::Failed)
-            .count();
-
-        self.selected_count = self.versions.values().filter(|n| n.selected).count();
-
-        self.all_selected = !self.visible_versions.is_empty()
-            && self
-                .visible_versions
-                .iter()
-                .all(|name| self.versions.get(name).is_some_and(|state| state.selected));
-    }
-
-    /// Whether `loader` can be tested on `version`.
-    pub fn supports(&self, version: &str, loader: TestLoaders) -> bool {
-        match loader {
-            TestLoaders::VANILLA | TestLoaders::FABRIC | TestLoaders::QUILT => true,
-            TestLoaders::FORGE => self
-                .versions_forge
-                .as_ref()
-                .is_some_and(|n| n.contains(version)),
-            TestLoaders::NEOFORGE => self
-                .versions_neoforge
-                .as_ref()
-                .is_some_and(|n| n.contains(version)),
-            _ => false,
-        }
-    }
-
-    /// Whether `state` passes the current filters.
-    pub fn is_visible(&self, state: &TestState) -> bool {
-        self.shown_categories.contains(&state.kind)
-            && (self.tab != TestSuiteTab::Selected || state.selected)
-    }
-
-    /// The loaders that should be tested on `version`.
-    pub fn expected_loaders<'a>(
-        &'a self,
-        version: &'a str,
-    ) -> impl Iterator<Item = TestLoaders> + 'a {
-        TestLoaders::ALL_LOADERS
-            .into_iter()
-            .filter(move |&loader| self.loaders.contains(loader) && self.supports(version, loader))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TestSuiteTab {
-    #[default]
-    All,
-    Selected,
-    ToDownload,
-}
-
-impl TestSuiteTab {
-    pub const ALL: [Self; 3] = [Self::All, Self::Selected, Self::ToDownload];
-}
-
-impl std::fmt::Display for TestSuiteTab {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            TestSuiteTab::All => "All",
-            TestSuiteTab::Selected => "Selected",
-            TestSuiteTab::ToDownload => "To Download",
-        })
-    }
-}
-
-bitflags::bitflags! {
-    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-    pub struct TestLoaders: u8 {
-        const VANILLA = 1;
-        const FORGE = 1 << 1;
-        const NEOFORGE = 1 << 2;
-        const FABRIC = 1 << 3;
-        const QUILT = 1 << 4;
-    }
-}
-
-impl TestLoaders {
-    /// Display order of the loaders.
-    pub const ALL_LOADERS: [TestLoaders; 5] = [
-        Self::VANILLA,
-        Self::FABRIC,
-        Self::FORGE,
-        Self::NEOFORGE,
-        Self::QUILT,
-    ];
-
-    pub fn short_name(self) -> &'static str {
-        match self {
-            Self::VANILLA => "Va",
-            Self::FABRIC => "Fa",
-            Self::FORGE => "Fo",
-            Self::NEOFORGE => "Ne",
-            Self::QUILT => "Qu",
-            _ => "??",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::VANILLA => "Vanilla",
-            Self::FABRIC => "Fabric",
-            Self::FORGE => "Forge",
-            Self::NEOFORGE => "NeoForge",
-            Self::QUILT => "Quilt",
-            _ => "Unknown",
-        }
-    }
-}
-
-pub struct TestState {
-    pub selected: bool,
-    pub kind: ListEntryKind,
-    /// Per-loader results. Missing entries are [`TestResult::NotLaunched`].
-    pub results: HashMap<TestLoaders, TestResult>,
-}
-
-impl TestState {
-    pub fn result(&self, loader: TestLoaders) -> TestResult {
-        self.results.get(&loader).copied().unwrap_or_default()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TestResult {
-    #[default]
-    NotLaunched,
-    Success,
-    Failed,
 }

@@ -425,6 +425,11 @@ impl Launcher {
             self.unselect_instance();
         }
 
+        if kind == InstanceKind::Client
+            && let State::TestSuite(menu) = &mut self.state
+        {
+            menu.installed = list.iter().cloned().collect();
+        }
         self.instances.list_loaded(list, kind);
     }
 

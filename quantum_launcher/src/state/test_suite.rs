@@ -1,0 +1,419 @@
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet, VecDeque},
+    time::Instant,
+};
+
+use indexmap::IndexMap;
+use ql_core::{
+    DownloadProgress, GenericProgress, ListEntryKind, is_instance_name_sanitized,
+    sanitize_instance_name,
+};
+
+use crate::state::ProgressBar;
+
+pub struct MenuTestSuite {
+    pub versions: IndexMap<String, TestState>,
+    pub versions_forge: Option<HashSet<String>>,
+    pub versions_neoforge: Option<HashSet<String>>,
+    /// Which loaders to test.
+    pub loaders: TestLoaders,
+    pub shown_categories: HashSet<ListEntryKind>,
+    pub tab: TestSuiteTab,
+    pub filters_open: bool,
+    pub jobs: TestJobs,
+    pub installed: HashSet<String>,
+
+    // Cached:
+    pub visible_versions: Vec<String>,
+    pub fail_count: usize,
+    pub selected_count: usize,
+    pub all_selected: bool,
+}
+
+impl MenuTestSuite {
+    /// Recomputes all cached data. Call after any state change.
+    pub fn refresh(&mut self) {
+        let visible: Vec<String> = self
+            .versions
+            .iter()
+            .filter(|(_, state)| self.is_visible(state))
+            .map(|(name, _)| name.clone())
+            .collect();
+        self.visible_versions = visible;
+
+        self.fail_count = self
+            .versions
+            .values()
+            .map(|n| {
+                let failed = n
+                    .results
+                    .values()
+                    .filter(|n| **n == TestResult::Failed)
+                    .count();
+                failed + usize::from(n.error.is_some() && failed == 0)
+            })
+            .sum();
+
+        self.selected_count = self.versions.values().filter(|n| n.selected).count();
+
+        self.all_selected = !self.visible_versions.is_empty()
+            && self
+                .visible_versions
+                .iter()
+                .all(|name| self.versions.get(name).is_some_and(|state| state.selected));
+    }
+
+    /// Whether `loader` can be tested on `version`.
+    pub fn supports(&self, version: &str, loader: TestLoaders) -> bool {
+        match loader {
+            TestLoaders::VANILLA | TestLoaders::FABRIC | TestLoaders::QUILT => true,
+            TestLoaders::FORGE => self
+                .versions_forge
+                .as_ref()
+                .is_some_and(|n| n.contains(version)),
+            TestLoaders::NEOFORGE => self
+                .versions_neoforge
+                .as_ref()
+                .is_some_and(|n| n.contains(version)),
+            _ => false,
+        }
+    }
+
+    /// Whether `state` passes the current filters.
+    pub fn is_visible(&self, state: &TestState) -> bool {
+        self.shown_categories.contains(&state.kind)
+            && (self.tab != TestSuiteTab::Selected || state.selected)
+    }
+
+    /// The loaders that should be tested on `version`.
+    pub fn expected_loaders<'a>(
+        &'a self,
+        version: &'a str,
+    ) -> impl Iterator<Item = TestLoaders> + 'a {
+        TestLoaders::ALL_LOADERS
+            .into_iter()
+            .filter(move |&loader| self.loaders.contains(loader) && self.supports(version, loader))
+    }
+
+    pub fn enqueue_job(&mut self, job: TestJob) {
+        let is_create = matches!(job, TestJob::CreateInstance { .. });
+        let version = job.version();
+        self.set_status(version, TestStatus::Queued);
+        if is_create && let Some(state) = self.versions.get_mut(version) {
+            state.error = None;
+        }
+        self.jobs.enqueue(job);
+    }
+
+    pub fn set_status(&mut self, version: &str, status: TestStatus) {
+        if let Some(state) = self.versions.get_mut(version) {
+            state.status = status;
+        }
+    }
+
+    pub fn running_job(&self, version: &str) -> Option<&RunningJob> {
+        self.jobs
+            .running
+            .iter()
+            .chain(self.jobs.running_launch.iter())
+            .find(|n| n.job.version() == version)
+    }
+
+    pub fn is_downloaded(&self, version: &str) -> bool {
+        if self.installed.contains(version) {
+            return true;
+        }
+        if is_instance_name_sanitized(version) {
+            return false;
+        }
+        let name = sanitize_instance_name(version.to_owned());
+        self.installed.contains(&name)
+    }
+
+    /// The next job for `version`, based on what has already been tested.
+    fn next_job(&self, version: &str) -> Option<TestJob> {
+        let state = self.versions.get(version)?;
+        let loader = self
+            .expected_loaders(version)
+            .find(|&loader| state.result(loader) == TestResult::NotLaunched)?;
+        Some(Self::job_for_loader(version.to_owned(), loader))
+    }
+
+    fn job_for_loader(version: String, loader: TestLoaders) -> TestJob {
+        if loader == TestLoaders::VANILLA {
+            TestJob::Launch { version, loader }
+        } else {
+            TestJob::InstallLoader { version, loader }
+        }
+    }
+
+    /// Reacts to a finished job and returns the next job for that instance.
+    pub fn on_job_done(&mut self, job: TestJob, result: Result<(), String>) -> Option<TestJob> {
+        let version = job.version().to_owned();
+        let state = self.versions.get_mut(&version)?;
+        state.status = TestStatus::Idle;
+
+        match job {
+            TestJob::CreateInstance { .. } => {
+                if let Err(err) = result {
+                    state.error = Some(err);
+                    return None;
+                }
+                self.installed
+                    .insert(sanitize_instance_name(version.clone()));
+                self.next_job(&version)
+            }
+            TestJob::Launch { loader, .. } => {
+                match result {
+                    Ok(()) => {
+                        state.results.insert(loader, TestResult::Success);
+                    }
+                    Err(err) => {
+                        state.results.insert(loader, TestResult::Failed);
+                        state.error = Some(err);
+                    }
+                }
+                self.next_job(&version)
+            }
+            TestJob::InstallLoader { loader, .. } => match result {
+                Ok(()) => Some(TestJob::Launch { version, loader }),
+                Err(err) => {
+                    state.results.insert(loader, TestResult::Failed);
+                    state.error = Some(err);
+                    self.next_job(&version)
+                }
+            },
+        }
+    }
+}
+
+/// A unit of work in the test suite.
+#[derive(Debug, Clone)]
+pub enum TestJob {
+    CreateInstance {
+        version: String,
+    },
+    Launch {
+        version: String,
+        loader: TestLoaders,
+    },
+    InstallLoader {
+        version: String,
+        loader: TestLoaders,
+    },
+}
+
+impl TestJob {
+    pub fn version(&self) -> &str {
+        match self {
+            Self::CreateInstance { version }
+            | Self::Launch { version, .. }
+            | Self::InstallLoader { version, .. } => version,
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        match self {
+            Self::CreateInstance { version } => format!("Downloading {version}"),
+            Self::InstallLoader { version, loader } => {
+                format!("Installing {} for {version}", loader.name())
+            }
+            Self::Launch { version, loader } => {
+                format!("Launching {version} ({})", loader.name())
+            }
+        }
+    }
+}
+
+/// A job that is currently running.
+pub struct RunningJob {
+    pub job: TestJob,
+    pub progress: Option<TestJobProgress>,
+    pub started: Instant,
+}
+
+/// Queues for the test suite job system.
+///
+/// Installs (creating instances and installing loaders) run in parallel,
+/// while launches are serialized.
+#[derive(Default)]
+pub struct TestJobs {
+    pub install_queue: VecDeque<TestJob>,
+    pub launch_queue: VecDeque<TestJob>,
+    pub running: Vec<RunningJob>,
+    pub running_launch: Option<RunningJob>,
+    /// Bumped whenever `install_queue` changes, for view caching.
+    pub revision: u64,
+}
+
+impl TestJobs {
+    pub fn enqueue(&mut self, job: TestJob) {
+        match job {
+            TestJob::Launch { .. } => self.launch_queue.push_back(job),
+            TestJob::CreateInstance { .. } | TestJob::InstallLoader { .. } => {
+                self.install_queue.push_back(job);
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
+    }
+
+    pub fn pop_install(&mut self) -> Option<TestJob> {
+        let job = self.install_queue.pop_front()?;
+        self.revision = self.revision.wrapping_add(1);
+        Some(job)
+    }
+
+    pub fn tick(&mut self) {
+        for job in self
+            .running
+            .iter_mut()
+            .chain(self.running_launch.iter_mut())
+        {
+            if let Some(progress) = &mut job.progress {
+                progress.tick();
+            }
+        }
+    }
+
+    pub fn remove_running(&mut self, job: &TestJob) {
+        match job {
+            TestJob::Launch { .. } => self.running_launch = None,
+            TestJob::CreateInstance { .. } | TestJob::InstallLoader { .. } => {
+                self.running.retain(|n| n.job.version() != job.version());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TestStatus {
+    #[default]
+    Idle,
+    Queued,
+    Downloading,
+    Launching(TestLoaders),
+    Installing(TestLoaders),
+}
+
+impl TestStatus {
+    pub fn label(self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Idle => None,
+            Self::Queued => Some(Cow::Borrowed("Queued")),
+            Self::Downloading => Some(Cow::Borrowed("Downloading")),
+            Self::Launching(loader) => Some(Cow::Owned(format!("Launching {}", loader.name()))),
+            Self::Installing(loader) => Some(Cow::Owned(format!("Installing {}", loader.name()))),
+        }
+    }
+}
+
+/// Progress reported by a running test job.
+pub enum TestJobProgress {
+    Download(ProgressBar<DownloadProgress>),
+    Generic(ProgressBar<GenericProgress>),
+}
+
+impl TestJobProgress {
+    pub fn tick(&mut self) {
+        match self {
+            Self::Download(bar) => {
+                bar.tick();
+            }
+            Self::Generic(bar) => {
+                bar.tick();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TestSuiteTab {
+    #[default]
+    All,
+    Selected,
+    ToDownload,
+    Jobs,
+}
+
+impl TestSuiteTab {
+    pub const ALL: [Self; 4] = [Self::All, Self::Selected, Self::ToDownload, Self::Jobs];
+}
+
+impl std::fmt::Display for TestSuiteTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            TestSuiteTab::All => "All",
+            TestSuiteTab::Selected => "Selected",
+            TestSuiteTab::ToDownload => "To Download",
+            TestSuiteTab::Jobs => "Jobs",
+        })
+    }
+}
+
+bitflags::bitflags! {
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    pub struct TestLoaders: u8 {
+        const VANILLA = 1;
+        const FORGE = 1 << 1;
+        const NEOFORGE = 1 << 2;
+        const FABRIC = 1 << 3;
+        const QUILT = 1 << 4;
+    }
+}
+
+impl TestLoaders {
+    /// Display order of the loaders.
+    pub const ALL_LOADERS: [TestLoaders; 5] = [
+        Self::VANILLA,
+        Self::FABRIC,
+        Self::FORGE,
+        Self::NEOFORGE,
+        Self::QUILT,
+    ];
+
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::VANILLA => "Va",
+            Self::FABRIC => "Fa",
+            Self::FORGE => "Fo",
+            Self::NEOFORGE => "Ne",
+            Self::QUILT => "Qu",
+            _ => "??",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::VANILLA => "Vanilla",
+            Self::FABRIC => "Fabric",
+            Self::FORGE => "Forge",
+            Self::NEOFORGE => "NeoForge",
+            Self::QUILT => "Quilt",
+            _ => "Unknown",
+        }
+    }
+}
+
+pub struct TestState {
+    pub selected: bool,
+    pub kind: ListEntryKind,
+    /// Per-loader results. Missing entries are [`TestResult::NotLaunched`].
+    pub results: HashMap<TestLoaders, TestResult>,
+    pub status: TestStatus,
+    pub error: Option<String>,
+}
+
+impl TestState {
+    pub fn result(&self, loader: TestLoaders) -> TestResult {
+        self.results.get(&loader).copied().unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TestResult {
+    #[default]
+    NotLaunched,
+    Success,
+    Failed,
+}

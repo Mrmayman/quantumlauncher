@@ -1,12 +1,23 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    time::Instant,
+};
 
 use iced::Task;
-use ql_core::{IntoStringError, LAUNCHER_DIR, ListEntryKind, json::forge::ForgeVersionsJson};
+use ql_core::{
+    DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, LAUNCHER_DIR,
+    ListEntry, ListEntryKind, json::forge::ForgeVersionsJson, sanitize_instance_name,
+};
 
 use crate::state::{
-    Launcher, LauncherSettingsTab, MenuTestSuite, Message, State, TestLoaders, TestState,
-    TestSuiteMessage, TestSuiteTab,
+    Launcher, LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State, TestJob,
+    TestJobProgress, TestJobs, TestLoaders, TestState, TestStatus, TestSuiteMessage, TestSuiteTab,
 };
+
+const MAX_CONCURRENT_INSTALLS: usize = 4;
 
 /// Versions that cover the most important code paths.
 const ESSENTIAL: &[&str] = &[
@@ -82,6 +93,11 @@ impl Launcher {
                     |n| TestSuiteMessage::LoadedNeoforge(n).into(),
                 );
 
+                let installed = self
+                    .instances
+                    .list_get(InstanceKind::Client)
+                    .map(|n| n.iter().cloned().collect())
+                    .unwrap_or_default();
                 let mut menu = MenuTestSuite {
                     versions: versions
                         .into_iter()
@@ -90,6 +106,8 @@ impl Launcher {
                                 selected: true,
                                 kind: n.kind,
                                 results: HashMap::new(),
+                                status: TestStatus::default(),
+                                error: None,
                             };
                             (n.name, test_state)
                         })
@@ -100,6 +118,8 @@ impl Launcher {
                     shown_categories: ListEntryKind::ALL.iter().copied().collect(),
                     tab: TestSuiteTab::default(),
                     filters_open: false,
+                    jobs: TestJobs::default(),
+                    installed,
                     visible_versions: Vec::new(),
                     fail_count: 0,
                     selected_count: 0,
@@ -181,6 +201,49 @@ impl Launcher {
                     n.refresh();
                 }
             }
+            TestSuiteMessage::DownloadSelected => {
+                let State::TestSuite(menu) = &mut self.state else {
+                    return Task::none();
+                };
+                let versions: Vec<String> = menu
+                    .versions
+                    .iter()
+                    .filter(|(name, state)| {
+                        state.selected
+                            && state.status == TestStatus::Idle
+                            && !menu.is_downloaded(name)
+                    })
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                for version in versions {
+                    menu.enqueue_job(TestJob::CreateInstance { version });
+                }
+                return self.pump_test_jobs();
+            }
+            TestSuiteMessage::DownloadVersion(version) => {
+                let State::TestSuite(menu) = &mut self.state else {
+                    return Task::none();
+                };
+                let Some(state) = menu.versions.get(&version) else {
+                    return Task::none();
+                };
+                if state.status != TestStatus::Idle || menu.is_downloaded(&version) {
+                    return Task::none();
+                }
+                menu.enqueue_job(TestJob::CreateInstance { version });
+                return self.pump_test_jobs();
+            }
+            TestSuiteMessage::JobDone { job, result } => {
+                let State::TestSuite(menu) = &mut self.state else {
+                    return Task::none();
+                };
+                menu.jobs.remove_running(&job);
+                if let Some(next) = menu.on_job_done(job, result) {
+                    menu.enqueue_job(next);
+                }
+                menu.refresh();
+                return self.pump_test_jobs();
+            }
             TestSuiteMessage::SetResult {
                 version,
                 loader,
@@ -197,12 +260,125 @@ impl Launcher {
         Task::none()
     }
 
+    fn pump_test_jobs(&mut self) -> Task<Message> {
+        let State::TestSuite(menu) = &mut self.state else {
+            return Task::none();
+        };
+
+        let mut tasks = Vec::new();
+
+        while menu.jobs.running.len() < MAX_CONCURRENT_INSTALLS {
+            let Some(job) = menu.jobs.pop_install() else {
+                break;
+            };
+            match &job {
+                TestJob::CreateInstance { version } => {
+                    menu.set_status(version, TestStatus::Downloading);
+                }
+                TestJob::InstallLoader { version, loader } => {
+                    menu.set_status(version, TestStatus::Installing(*loader));
+                }
+                TestJob::Launch { .. } => {}
+            }
+            let (running, task) = start_job(job);
+            menu.jobs.running.push(running);
+            tasks.push(task);
+        }
+
+        if menu.jobs.running_launch.is_none()
+            && let Some(job) = menu.jobs.launch_queue.pop_front()
+        {
+            if let TestJob::Launch { version, loader } = &job {
+                menu.set_status(version, TestStatus::Launching(*loader));
+            }
+            let (running, task) = start_job(job);
+            menu.jobs.running_launch = Some(running);
+            tasks.push(task);
+        }
+
+        Task::batch(tasks)
+    }
+
     fn start_test_suite(&mut self) -> Task<Message> {
         self.state = State::GenericMessage("Loading Manifest...".to_owned());
         Task::perform(ql_instances::list_versions(), |n| {
             TestSuiteMessage::LoadedManifest(n.map(|(n, _)| n).strerr()).into()
         })
     }
+}
+
+type JobFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
+fn start_job(job: TestJob) -> (RunningJob, Task<Message>) {
+    let started = Instant::now();
+    let msg_job = job.clone();
+    let (progress, future): (Option<TestJobProgress>, JobFuture) = match &job {
+        TestJob::CreateInstance { version } => {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let progress = TestJobProgress::Download(ProgressBar::with_recv(receiver));
+            let future = Box::pin(create_test_instance(version.clone(), Some(sender)));
+            (Some(progress), future)
+        }
+        TestJob::InstallLoader { version, loader } => {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let progress = TestJobProgress::Generic(ProgressBar::with_recv(receiver));
+            let future = Box::pin(install_test_loader(
+                version.clone(),
+                *loader,
+                Some(Arc::new(sender)),
+            ));
+            (Some(progress), future)
+        }
+        TestJob::Launch { version, loader } => {
+            let future = Box::pin(launch_test_instance(version.clone(), *loader));
+            (None, future)
+        }
+    };
+    let task = Task::perform(future, move |result| {
+        TestSuiteMessage::JobDone {
+            job: msg_job.clone(),
+            result,
+        }
+        .into()
+    });
+    (
+        RunningJob {
+            job,
+            progress,
+            started,
+        },
+        task,
+    )
+}
+
+async fn create_test_instance(
+    version: String,
+    progress: Option<std::sync::mpsc::Sender<DownloadProgress>>,
+) -> Result<(), String> {
+    let instance_name = sanitize_instance_name(version.clone());
+    let path = Instance::client(&instance_name).get_instance_path();
+    _ = tokio::fs::remove_dir_all(&path).await;
+
+    ql_instances::create_instance(instance_name, ListEntry::new(version), progress, false)
+        .await
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+async fn launch_test_instance(version: String, loader: TestLoaders) -> Result<(), String> {
+    // TODO: launch the instance and wait for a window / exit.
+    let _ = (version, loader);
+    Err("launching test instances is not implemented yet".to_owned())
+}
+
+async fn install_test_loader(
+    version: String,
+    loader: TestLoaders,
+    progress: Option<Arc<std::sync::mpsc::Sender<GenericProgress>>>,
+) -> Result<(), String> {
+    // TODO: install the loader into the instance.
+    let _ = (version, loader, progress);
+    Err("installing test loaders is not implemented yet".to_owned())
 }
 
 async fn forge_supported_versions() -> Result<HashSet<String>, String> {

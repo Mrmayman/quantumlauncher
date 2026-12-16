@@ -2,7 +2,9 @@ use iced::{
     Alignment, Length,
     widget::{self, column, row, text::Wrapping, tooltip::Position},
 };
-use ql_core::{LAUNCHER_DIR, LAUNCHER_VERSION_NAME, ListEntryKind, sanitize_instance_name};
+use ql_core::{
+    DownloadProgress, GenericProgress, LAUNCHER_DIR, LAUNCHER_VERSION_NAME, ListEntryKind, Progress,
+};
 
 use crate::{
     icons,
@@ -11,8 +13,9 @@ use crate::{
         tsubtitle,
     },
     state::{
-        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, TestLoaders,
-        TestResult, TestState, TestSuiteMessage, TestSuiteTab,
+        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, RunningJob, TestJob,
+        TestJobProgress, TestLoaders, TestResult, TestState, TestStatus, TestSuiteMessage,
+        TestSuiteTab,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -24,12 +27,19 @@ fn fail_color() -> iced::Color {
 }
 
 impl MenuTestSuite {
-    pub fn view(&self, installed: Option<&[String]>) -> Element<'_> {
+    pub fn view(&self) -> Element<'_> {
+        let content: Element<'_> = if self.tab == TestSuiteTab::Jobs {
+            self.view_jobs()
+        } else {
+            column![self.view_select_bar(), self.view_grid()]
+                .width(Length::Fill)
+                .into()
+        };
+
         let main = column![
             self.view_top_bar(),
             widget::horizontal_rule(1).style(barthin),
-            self.view_select_bar(installed),
-            self.view_grid(installed),
+            content,
         ]
         .width(Length::Fill);
 
@@ -50,7 +60,7 @@ impl MenuTestSuite {
                 .push(self.view_tabs())
                 .push(widget::horizontal_space())
                 .push(self.view_info_button())
-                .push(self.view_filters_button())
+                .push_maybe((self.tab != TestSuiteTab::Jobs).then(|| self.view_filters_button()))
                 .align_y(Alignment::Center)
                 .padding([0, 15])
                 .spacing(10),
@@ -124,7 +134,7 @@ impl MenuTestSuite {
     }
 
     fn render_filters_overlay<'a>(&'a self, base: Column<'a>) -> Element<'a> {
-        if !self.filters_open {
+        if !self.filters_open || self.tab == TestSuiteTab::Jobs {
             return base.into();
         }
 
@@ -170,7 +180,7 @@ impl MenuTestSuite {
         .into()
     }
 
-    fn view_select_bar(&self, installed: Option<&[String]>) -> Element<'_> {
+    fn view_select_bar(&self) -> Element<'_> {
         let fails_label = if self.fail_count == 0 {
             widget::text!("Fails: {}", self.fail_count)
                 .size(12)
@@ -204,10 +214,9 @@ impl MenuTestSuite {
             .padding([4, 8])
             .on_press(TestSuiteMessage::SelectEssential.into());
 
-        let any_selected_to_download = self
-            .versions
-            .iter()
-            .any(|(name, state)| state.selected && !is_downloaded(installed, name));
+        let any_selected_to_download = self.versions.iter().any(|(name, state)| {
+            state.selected && state.status == TestStatus::Idle && !self.is_downloaded(name)
+        });
 
         let download_selected = any_selected_to_download.then(|| {
             widget::button(
@@ -219,26 +228,106 @@ impl MenuTestSuite {
                 .spacing(6),
             )
             .padding([4, 8])
+            .on_press(TestSuiteMessage::DownloadSelected.into())
+        });
+
+        let active_jobs = self.jobs.running.len() + usize::from(self.jobs.running_launch.is_some());
+        let queued_jobs = self.jobs.install_queue.len() + self.jobs.launch_queue.len();
+        let jobs_label = (active_jobs > 0 || queued_jobs > 0).then(|| {
+            widget::text!("Jobs: {active_jobs} running, {queued_jobs} queued")
+                .size(12)
+                .style(tsubtitle)
         });
 
         widget::container(
-            row![
-                fails_label,
-                selected_label,
-                widget::horizontal_space(),
-                select_all,
-                select_essential,
-            ]
-            .push_maybe(download_selected)
-            .align_y(Alignment::Center)
-            .spacing(10),
+            widget::Row::new()
+                .push(fails_label)
+                .push(selected_label)
+                .push_maybe(jobs_label)
+                .push(widget::horizontal_space())
+                .push(select_all)
+                .push(select_essential)
+                .push_maybe(download_selected)
+                .align_y(Alignment::Center)
+                .spacing(10),
         )
         .padding([6, 10])
         .style(|t: &LauncherTheme| t.style_container_sharp_box(0.0, Color::Dark))
         .into()
     }
 
-    fn view_grid(&self, installed: Option<&[String]>) -> Element<'_> {
+    fn view_jobs(&self) -> Element<'_> {
+        let launching = if let Some(RunningJob {
+            job: TestJob::Launch { version, loader },
+            started,
+            ..
+        }) = &self.jobs.running_launch
+        {
+            let elapsed = started.elapsed().as_secs();
+            widget::text!(
+                "Currently launching: {version} ({}) ({elapsed}s)",
+                loader.name()
+            )
+            .size(13)
+        } else {
+            widget::text("Currently launching: —").size(13)
+        };
+
+        let running: Element<'_> = if self.jobs.running.is_empty() {
+            column![widget::text("No running jobs").size(12).style(tsubtitle)].into()
+        } else {
+            column(self.jobs.running.iter().map(view_running_job))
+                .spacing(6)
+                .into()
+        };
+
+        let queued: Element<'_> = if self.jobs.install_queue.is_empty() {
+            column![widget::text("No queued jobs").size(12).style(tsubtitle)].into()
+        } else {
+            widget::lazy(self.jobs.revision, |_| -> Element<'static> {
+                let items: Vec<Element<'static>> = self
+                    .jobs
+                    .install_queue
+                    .iter()
+                    .map(|job| widget::text(job.summary()).size(12).into())
+                    .collect();
+                column(items).spacing(2).into()
+            })
+            .into()
+        };
+
+        widget::scrollable(
+            column![
+                widget::container(launching).padding([8, 10]),
+                widget::horizontal_rule(1).style(barthin),
+                column![
+                    widget::text!("Running Jobs ({})", self.jobs.running.len())
+                        .size(13)
+                        .style(tsubtitle),
+                    running,
+                ]
+                .spacing(6)
+                .padding([8, 10]),
+                widget::horizontal_rule(1).style(barthin),
+                column![
+                    widget::text!("Queued Jobs ({})", self.jobs.install_queue.len())
+                        .size(13)
+                        .style(tsubtitle),
+                    queued,
+                ]
+                .spacing(6)
+                .padding([8, 10]),
+            ]
+            .width(Length::Fill),
+        )
+        .style(LauncherTheme::style_scrollable_flat_extra_dark)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .id(widget::scrollable::Id::new("MenuTestSuite:jobs"))
+        .into()
+    }
+
+    fn view_grid(&self) -> Element<'_> {
         if self.visible_versions.is_empty() {
             return widget::container(
                 widget::text("No versions match the filters")
@@ -251,12 +340,11 @@ impl MenuTestSuite {
 
         let entries = self.visible_versions.iter().filter_map(|name| {
             let state = self.versions.get(name)?;
-            if self.tab == TestSuiteTab::ToDownload
-                && (!state.selected || is_downloaded(installed, name))
+            if self.tab == TestSuiteTab::ToDownload && (!state.selected || self.is_downloaded(name))
             {
                 return None;
             }
-            Some(self.view_entry(name, state, installed))
+            Some(self.view_entry(name, state))
         });
 
         widget::scrollable(widget::column(entries))
@@ -268,19 +356,15 @@ impl MenuTestSuite {
             .into()
     }
 
-    fn view_entry<'a>(
-        &'a self,
-        name: &'a str,
-        state: &'a TestState,
-        installed: Option<&[String]>,
-    ) -> Element<'a> {
+    fn view_entry<'a>(&'a self, name: &'a str, state: &'a TestState) -> Element<'a> {
         let mut expected = self.expected_loaders(name).peekable();
         let all_success = expected.peek().is_some()
             && expected.all(|loader| state.result(loader) == TestResult::Success);
-        let any_fail = state
-            .results
-            .values()
-            .any(|&result| result == TestResult::Failed);
+        let any_fail = state.error.is_some()
+            || state
+                .results
+                .values()
+                .any(|&result| result == TestResult::Failed);
 
         let border = if any_fail {
             iced::Border {
@@ -304,14 +388,49 @@ impl MenuTestSuite {
             .filter(|&&loader| self.loaders.contains(loader))
             .map(|&loader| {
                 let active = self.supports(name, loader);
-                view_status_box(loader, active, state.result(loader))
+                let running = match state.status {
+                    TestStatus::Launching(l) | TestStatus::Installing(l) => l == loader,
+                    _ => false,
+                };
+                view_status_box(loader, active, state.result(loader), running)
             });
 
-        let download_button = (!is_downloaded(installed, name)).then(|| {
+        let download_button = (!self.is_downloaded(name)).then(|| {
             widget::button(icons::download_s(12))
                 .padding([2, 4])
                 .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+                .on_press_maybe(
+                    (state.status == TestStatus::Idle)
+                        .then_some(TestSuiteMessage::DownloadVersion(name.to_owned()).into()),
+                )
         });
+
+        let status_label = state
+            .status
+            .label()
+            .map(|label| widget::text(label).size(11).style(tsubtitle));
+
+        let tiny_progress = (state.status != TestStatus::Idle)
+            .then(|| self.running_job(name))
+            .flatten()
+            .and_then(|job| job.progress.as_ref())
+            .map(TestJobProgress::view_tiny);
+
+        let name_text = widget::text(name)
+            .size(12)
+            .width(Length::Fill)
+            .wrapping(Wrapping::None)
+            .style(move |t: &LauncherTheme| t.style_text(name_color));
+        let name_widget: Element = if let Some(err) = &state.error {
+            tooltip(
+                name_text,
+                widget::text(err).size(12),
+                Position::FollowCursor,
+            )
+            .into()
+        } else {
+            name_text.into()
+        };
 
         widget::container(
             row![
@@ -320,12 +439,10 @@ impl MenuTestSuite {
                     .on_toggle(
                         move |_| TestSuiteMessage::ToggleVersion(toggle_name.clone()).into()
                     ),
-                widget::text(name)
-                    .size(12)
-                    .width(Length::Fill)
-                    .wrapping(Wrapping::None)
-                    .style(move |t: &LauncherTheme| t.style_text(name_color)),
+                name_widget,
             ]
+            .push_maybe(status_label)
+            .push_maybe(tiny_progress)
             .push_maybe(download_button)
             .push(row(status_boxes).spacing(2))
             .align_y(Alignment::Center)
@@ -409,32 +526,91 @@ impl Launcher {
     }
 }
 
-fn is_downloaded(installed: Option<&[String]>, version: &str) -> bool {
-    let name = sanitize_instance_name(version.to_owned());
-    installed.is_some_and(|list| list.contains(&name))
+fn view_running_job(job: &RunningJob) -> Element<'_> {
+    let content = column![widget::text(job.job.summary()).size(12)]
+        .push_maybe(job.progress.as_ref().map(TestJobProgress::view))
+        .spacing(4);
+
+    let content = widget::container(content)
+        .padding([4, 6])
+        .width(Length::Fill)
+        .style(|t: &LauncherTheme| t.style_container_sharp_box(0.0, Color::Dark));
+
+    if let Some(message) = job.progress.as_ref().and_then(TestJobProgress::message) {
+        tooltip(
+            content,
+            widget::text(message).size(12),
+            Position::FollowCursor,
+        )
+        .into()
+    } else {
+        content.into()
+    }
 }
 
-fn view_status_box(loader: TestLoaders, active: bool, result: TestResult) -> Element<'static> {
-    let (background, text_color, border) = match result {
-        // Dim loaders that aren't part of the current run.
-        TestResult::NotLaunched if !active => {
-            (Color::ExtraDark, Color::SecondDark, iced::Border::default())
+impl TestJobProgress {
+    fn view(&self) -> Element<'static> {
+        let (num, total) = self.num_and_total();
+        view_progress_bar(num, total, Length::Fill, 8.0)
+    }
+
+    fn view_tiny(&self) -> Element<'static> {
+        let (num, total) = self.num_and_total();
+        view_progress_bar(num, total, Length::Fixed(48.0), 4.0)
+    }
+
+    fn num_and_total(&self) -> (f32, f32) {
+        match self {
+            Self::Download(bar) => (bar.num, DownloadProgress::total()),
+            Self::Generic(bar) => (bar.num, GenericProgress::total()),
         }
-        TestResult::NotLaunched => (Color::ExtraDark, Color::Light, iced::Border::default()),
-        TestResult::Success => (
-            Color::SecondLight,
-            Color::ExtraDark,
-            iced::Border::default(),
-        ),
-        TestResult::Failed => (
-            Color::ExtraDark,
-            Color::White,
-            iced::Border {
-                color: fail_color(),
-                width: 2.0,
-                radius: 2.0.into(),
-            },
-        ),
+    }
+
+    fn message(&self) -> Option<&str> {
+        match self {
+            Self::Download(bar) => bar.message.as_deref(),
+            Self::Generic(bar) => bar.message.as_deref(),
+        }
+    }
+}
+
+fn view_progress_bar(num: f32, total: f32, width: Length, height: f32) -> Element<'static> {
+    widget::progress_bar(0.0..=total, num)
+        .width(width)
+        .height(height)
+        .into()
+}
+
+fn view_status_box(
+    loader: TestLoaders,
+    active: bool,
+    result: TestResult,
+    running: bool,
+) -> Element<'static> {
+    let (background, text_color, border) = if running {
+        (Color::Mid, Color::ExtraDark, iced::Border::default())
+    } else {
+        match result {
+            // Dim loaders that aren't part of the current run.
+            TestResult::NotLaunched if !active => {
+                (Color::ExtraDark, Color::SecondDark, iced::Border::default())
+            }
+            TestResult::NotLaunched => (Color::ExtraDark, Color::Light, iced::Border::default()),
+            TestResult::Success => (
+                Color::SecondLight,
+                Color::ExtraDark,
+                iced::Border::default(),
+            ),
+            TestResult::Failed => (
+                Color::ExtraDark,
+                Color::White,
+                iced::Border {
+                    color: fail_color(),
+                    width: 2.0,
+                    radius: 2.0.into(),
+                },
+            ),
+        }
     };
 
     tooltip(

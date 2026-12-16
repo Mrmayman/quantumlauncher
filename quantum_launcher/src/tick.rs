@@ -136,6 +136,9 @@ impl Launcher {
                     progress.tick();
                 }
             }
+            State::TestSuite(menu) => {
+                menu.jobs.tick();
+            }
             State::AccountLoginProgress(progress)
             | State::ImportModpack(progress)
             | State::ExportInstance(MenuExportInstance {
@@ -161,7 +164,6 @@ impl Launcher {
             | State::InstallPaper(_)
             | State::CreateShortcut(_)
             | State::ModDescription(_)
-            | State::TestSuite(_)
             | State::TestSuiteWarning
             | State::ExportModsText(_) => {}
         }

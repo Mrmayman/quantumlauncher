@@ -32,11 +32,13 @@ mod images;
 mod instance_store;
 mod menu;
 mod message;
+mod test_suite;
 pub use accounts::AccountState;
 pub use images::ImageState;
 pub use instance_store::InstanceStore;
 pub use menu::*;
 pub use message::*;
+pub use test_suite::*;
 
 pub const ADD_JAR_NAME: &str = "+ Add JAR";
 pub const REMOVE_JAR_NAME: &str = "- Remove Selected";
