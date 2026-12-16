@@ -334,8 +334,14 @@ impl Launcher {
                 ret_to_main_screen = true;
             }
 
-            State::License(_) | State::TestSuite(_) => {
+            State::License(_) | State::TestSuiteWarning => {
                 if affect {
+                    self.go_to_launcher_settings(LauncherSettingsTab::About);
+                }
+                return (true, Task::none());
+            }
+            State::TestSuite(_) => {
+                if affect && !crate::cli::is_test_mode() {
                     self.go_to_launcher_settings(LauncherSettingsTab::About);
                 }
                 return (true, Task::none());

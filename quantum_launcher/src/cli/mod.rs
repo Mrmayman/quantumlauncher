@@ -47,6 +47,8 @@ struct Cli {
     verbose: bool,
     #[arg(long)]
     dir: Option<PathBuf>,
+    #[arg(long, hide = true)]
+    test_mode: bool,
 }
 
 #[derive(Subcommand)]
@@ -141,6 +143,11 @@ Supported loaders: Fabric, Forge, Quilt, NeoForge, Paper, OptiFine
 
 pub static EXPERIMENTAL_SERVERS: LazyLock<RwLock<bool>> = LazyLock::new(|| RwLock::new(false));
 pub static EXPERIMENTAL_MMC_IMPORT: LazyLock<RwLock<bool>> = LazyLock::new(|| RwLock::new(false));
+pub static TEST_MODE: LazyLock<RwLock<bool>> = LazyLock::new(|| RwLock::new(false));
+
+pub fn is_test_mode() -> bool {
+    *TEST_MODE.read().unwrap()
+}
 
 fn long_about() -> String {
     format!(
@@ -227,6 +234,7 @@ pub fn start_cli(is_dir_err: bool, launcher_dir: &mut Option<PathBuf>) {
 
     *EXPERIMENTAL_SERVERS.write().unwrap() = cli.enable_server_manager;
     *EXPERIMENTAL_MMC_IMPORT.write().unwrap() = cli.enable_mmc_import;
+    *TEST_MODE.write().unwrap() = cli.test_mode;
 
     if let Some(p) = &cli.dir {
         *launcher_dir = Some(p.clone());

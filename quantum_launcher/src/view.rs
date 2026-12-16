@@ -168,6 +168,7 @@ impl Launcher {
             State::ManagePresets(menu) => menu.view(),
             State::RecommendedMods(menu) => menu.view(),
             State::TestSuite(menu) => menu.view(),
+            State::TestSuiteWarning => self.view_test_suite_warning(),
         };
 
         widget::mouse_area(if let State::Launch(_) = &self.state {

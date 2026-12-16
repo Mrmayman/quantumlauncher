@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use iced::Task;
-use ql_core::{IntoStringError, ListEntryKind, json::forge::ForgeVersionsJson};
+use ql_core::{IntoStringError, LAUNCHER_DIR, ListEntryKind, json::forge::ForgeVersionsJson};
 
 use crate::state::{
-    Launcher, MenuTestSuite, Message, State, TestLoaders, TestState, TestSuiteMessage,
+    Launcher, LauncherSettingsTab, MenuTestSuite, Message, State, TestLoaders, TestState,
+    TestSuiteMessage,
 };
 
 /// Versions that cover the most important code paths.
@@ -29,10 +30,40 @@ impl Launcher {
     pub fn update_test_suite(&mut self, msg: TestSuiteMessage) -> Task<Message> {
         match msg {
             TestSuiteMessage::Open => {
-                self.state = State::GenericMessage("Loading Manifest...".to_owned());
-                return Task::perform(ql_instances::list_versions(), |n| {
-                    TestSuiteMessage::LoadedManifest(n.map(|(n, _)| n).strerr()).into()
-                });
+                if !LAUNCHER_DIR.ends_with("tests") && !crate::cli::is_test_mode() {
+                    self.state = State::TestSuiteWarning;
+                    return Task::none();
+                }
+                return self.start_test_suite();
+            }
+            TestSuiteMessage::WarningProceedAnyway => return self.start_test_suite(),
+            TestSuiteMessage::WarningUseTestsDir => {
+                let dir = LAUNCHER_DIR.join("tests");
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    self.set_error(format!("Could not create tests directory: {err}"));
+                    return Task::none();
+                }
+                let exe = match std::env::current_exe() {
+                    Ok(n) => n,
+                    Err(err) => {
+                        self.set_error(format!("Could not get launcher path: {err}"));
+                        return Task::none();
+                    }
+                };
+                let mut cmd = std::process::Command::new(exe);
+                cmd.arg("--dir").arg(&dir).arg("--test-mode");
+                ql_core::no_window!(cmd);
+                if let Err(err) = cmd.spawn() {
+                    self.set_error(format!(
+                        "Could not start launcher in tests directory: {err}"
+                    ));
+                    return Task::none();
+                }
+                return self.close_launcher();
+            }
+            TestSuiteMessage::WarningCancel => {
+                self.go_to_launcher_settings(LauncherSettingsTab::About);
+                return Task::none();
             }
             TestSuiteMessage::LoadedManifest(versions) => {
                 let versions = match versions {
@@ -164,6 +195,13 @@ impl Launcher {
             }
         }
         Task::none()
+    }
+
+    fn start_test_suite(&mut self) -> Task<Message> {
+        self.state = State::GenericMessage("Loading Manifest...".to_owned());
+        Task::perform(ql_instances::list_versions(), |n| {
+            TestSuiteMessage::LoadedManifest(n.map(|(n, _)| n).strerr()).into()
+        })
     }
 }
 

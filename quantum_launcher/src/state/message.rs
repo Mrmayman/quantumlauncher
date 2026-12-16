@@ -482,6 +482,9 @@ pub enum LaunchMessage {
 #[derive(Debug, Clone)]
 pub enum TestSuiteMessage {
     Open,
+    WarningProceedAnyway,
+    WarningUseTestsDir,
+    WarningCancel,
     LoadedManifest(Res<Vec<ListEntry>>),
     LoadedForge(Res<HashSet<String>>),
     LoadedNeoforge(Res<HashSet<String>>),

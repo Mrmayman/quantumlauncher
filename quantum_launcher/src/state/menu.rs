@@ -957,6 +957,7 @@ pub enum State {
     },
     CreateShortcut(MenuShortcut),
     TestSuite(MenuTestSuite),
+    TestSuiteWarning,
     License(MenuLicense),
 }
 

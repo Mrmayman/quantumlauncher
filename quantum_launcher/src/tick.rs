@@ -162,6 +162,7 @@ impl Launcher {
             | State::CreateShortcut(_)
             | State::ModDescription(_)
             | State::TestSuite(_)
+            | State::TestSuiteWarning
             | State::ExportModsText(_) => {}
         }
 

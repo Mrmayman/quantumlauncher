@@ -26,6 +26,9 @@ impl Launcher {
             }
 
             Message::CoreTryQuit => {
+                if crate::cli::is_test_mode() {
+                    return Task::none();
+                }
                 let safe_to_exit = self.instances.safe_to_quit()
                     && (self.key_escape_back(false).0 || matches!(self.state, State::Launch(_)));
 

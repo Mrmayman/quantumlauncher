@@ -2,14 +2,17 @@ use iced::{
     Alignment, Length,
     widget::{self, column, row, text::Wrapping, tooltip::Position},
 };
-use ql_core::ListEntryKind;
+use ql_core::{LAUNCHER_DIR, LAUNCHER_VERSION_NAME, ListEntryKind};
 
 use crate::{
     icons,
-    menu_renderer::{Column, Element, barthin, button_with_icon, ctxbox, tooltip, tsubtitle},
+    menu_renderer::{
+        Column, Element, FONT_MONO, barthin, button_with_icon, ctxbox, style_button_color, tooltip,
+        tsubtitle,
+    },
     state::{
-        LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, TestLoaders, TestResult,
-        TestState, TestSuiteMessage,
+        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, TestLoaders,
+        TestResult, TestState, TestSuiteMessage,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -34,21 +37,44 @@ impl MenuTestSuite {
     }
 
     fn view_top_bar(&self) -> Element<'_> {
+        let back = (!crate::cli::is_test_mode()).then_some(
+            button_with_icon(icons::back_s(12), "Back", 13)
+                .padding([5, 8])
+                .on_press(LauncherSettingsMessage::Open(LauncherSettingsTab::About).into()),
+        );
+
         widget::container(
-            row![
-                button_with_icon(icons::back_s(12), "Back", 13)
-                    .padding([5, 8])
-                    .on_press(LauncherSettingsMessage::Open(LauncherSettingsTab::About).into()),
-                widget::text("Test Suite").size(16),
-                widget::horizontal_space(),
-                self.view_filters_button(),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(10),
+            widget::Row::new()
+                .push_maybe(back)
+                .push(widget::text("Test Suite").size(16))
+                .push(widget::horizontal_space())
+                .push(self.view_info_button())
+                .push(self.view_filters_button())
+                .align_y(Alignment::Center)
+                .spacing(10),
         )
         .style(|n: &LauncherTheme| n.style_container_sharp_box(0.0, Color::ExtraDark))
         .padding([5, 10])
         .into()
+    }
+
+    fn view_info_button(&self) -> Element<'_> {
+        let info = column![
+            widget::text!("OS: {} ({})", std::env::consts::OS, std::env::consts::ARCH).size(12),
+            widget::text!("Launcher Version: {LAUNCHER_VERSION_NAME}").size(12),
+            widget::text!(
+                "Test Mode: {}",
+                if crate::cli::is_test_mode() {
+                    "Yes"
+                } else {
+                    "No"
+                }
+            )
+            .size(12),
+        ]
+        .spacing(2);
+
+        tooltip(icons::file_info_s(12), info, Position::Bottom).into()
     }
 
     fn view_filters_button(&self) -> Element<'_> {
@@ -262,6 +288,74 @@ impl MenuTestSuite {
             ..Default::default()
         })
         .into()
+    }
+}
+
+impl Launcher {
+    pub fn view_test_suite_warning(&self) -> Element<'_> {
+        fn bigbutton<'a>(
+            icon: iced::widget::Text<'a, LauncherTheme>,
+            txt: &'a str,
+        ) -> widget::Button<'a, crate::state::Message, LauncherTheme> {
+            widget::button(
+                row![
+                    icon.style(|_| widget::text::Style {
+                        color: Some(iced::Color::WHITE),
+                    }),
+                    widget::text(txt).size(14).style(|_| widget::text::Style {
+                        color: Some(iced::Color::WHITE),
+                    })
+                ]
+                .align_y(Alignment::Center)
+                .spacing(8)
+                .padding(2),
+            )
+        }
+
+        let warning = column![
+            icons::warn_s(48).style(|_| widget::text::Style {
+                color: Some(fail_color()),
+            }),
+            widget::text("Warning: Test Suite").size(24),
+            widget::text("You are about to run the test suite in your current launcher directory:")
+                .size(14),
+            widget::text(LAUNCHER_DIR.display().to_string())
+                .size(13)
+                .font(FONT_MONO),
+            widget::text(
+                "This will download, create, and delete instances and other files.\nDo not run this in a launcher installation you actually daily drive and use."
+            )
+            .size(14),
+            row![
+                bigbutton(icons::cross(), "Cancel")
+                    .on_press(TestSuiteMessage::WarningCancel.into())
+                    .style(|_, status| {
+                        style_button_color(status, (0x72, 0x22, 0x24), (0x9f, 0x2c, 0x2f))
+                    }),
+                bigbutton(icons::warn(), "Proceed Anyway")
+                    .on_press(TestSuiteMessage::WarningProceedAnyway.into())
+                    .style(|_, status| {
+                        style_button_color(status, (0x72, 0x22, 0x24), (0x9f, 0x2c, 0x2f))
+                    }),
+                bigbutton(icons::folder(), "Use Tests Directory (safe)")
+                    .on_press(TestSuiteMessage::WarningUseTestsDir.into())
+                    .style(|_, status| {
+                        style_button_color(status, (0x3f, 0x6a, 0x31), (0x46, 0x7e, 0x35))
+                    }),
+            ]
+            .spacing(8)
+            .wrap(),
+        ]
+        .align_x(Alignment::Center)
+        .spacing(12)
+        .padding(20);
+
+        widget::container(warning)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
     }
 }
 
