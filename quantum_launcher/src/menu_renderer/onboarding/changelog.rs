@@ -114,14 +114,6 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Launcher libraries are now shared across instances, with unused libraries cleaned up automatically"),
                 (1, "May potentially save gigabytes in space if you're a heavy QL user"),
                 (0, "Added a weekly automatic cleanup task"),
-            ],
-            None,
-        ),
-        section(
-            "UI/UX",
-            &[
-                (0, "Restyled many UI elements with a skeumorphic look; gradients, glow and all"),
-                (1, "Please do give feedback! We want to know your thoughts"),
                 (0, "Improved design of Launcher Settings, moved many things to new \"Launcher\" page"),
             ],
             None,
