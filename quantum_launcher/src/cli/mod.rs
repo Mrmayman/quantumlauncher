@@ -47,7 +47,8 @@ struct Cli {
     verbose: bool,
     #[arg(long)]
     dir: Option<PathBuf>,
-    #[arg(long, hide = true)]
+    #[arg(long)]
+    #[arg(help = "Opens a tests screen for automated testing of Minecraft versions")]
     test_mode: bool,
 }
 
@@ -240,6 +241,16 @@ pub fn start_cli(is_dir_err: bool, launcher_dir: &mut Option<PathBuf>) {
         *launcher_dir = Some(p.clone());
         // Safety: Other threads will not write to this right now
         unsafe { std::env::set_var("QLDIR", p) };
+    }
+
+    if cli.test_mode
+        && let Some(dir) = launcher_dir.as_ref()
+        && !dir.ends_with("tests")
+    {
+        let dir = dir.join("tests");
+        *launcher_dir = Some(dir.clone());
+        // Safety: Other threads will not write to this right now
+        unsafe { std::env::set_var("QLDIR", dir) };
     }
 
     let kind = if cli.server {
