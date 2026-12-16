@@ -5,6 +5,7 @@ use iced::{Alignment, Length, Padding, widget};
 use ql_core::{Instance, InstanceKind, LAUNCHER_VERSION_NAME};
 
 use crate::cli::EXPERIMENTAL_MMC_IMPORT;
+use crate::config::sidebar::node_included;
 use crate::menu_renderer::onboarding::x86_warning;
 use crate::menu_renderer::{
     CTXI_SIZE, Column, FONT_MONO, barthin, ctx_button_icon, ctxbox, sidebar, tsubtitle,
@@ -353,13 +354,26 @@ impl Launcher {
     fn get_sidebar<'a>(&'a self, menu: &'a MenuLaunch) -> Element<'a> {
         let decor = self.config.uses_system_decorations();
 
+        let search_query = match &menu.modal {
+            Some(LaunchModal::SSearch(q)) => Some(q.trim()),
+            _ => None,
+        };
+
         let list = if let Some(sidebar) = &self.config.sidebar {
-            widget::column(
-                sidebar
-                    .list
-                    .iter()
-                    .map(|node| self.get_node_rendered(menu, node, sidebar::NodeMode::InTree(0))),
-            )
+            let search = search_query
+                .filter(|q| !q.is_empty())
+                .map(|query| sidebar::NodeSearch {
+                    query,
+                    expanded: &menu.sidebar_search_expanded,
+                });
+            widget::column(sidebar.list.iter().filter_map(|node| {
+                if let Some(search) = search
+                    && !node_included(node, search.query)
+                {
+                    return None;
+                }
+                Some(self.get_node_rendered(menu, node, sidebar::NodeMode::InTree(0), search))
+            }))
             .push(widget::Space::with_height(10))
         } else {
             let dots = ".".repeat((self.tick_timer % 3) + 1);
@@ -397,10 +411,15 @@ impl Launcher {
         .width(Length::Fill);
 
         let search = if let Some(LaunchModal::SSearch(search)) = &menu.modal {
+            let count = self
+                .config
+                .sidebar
+                .as_ref()
+                .map_or(0, |s| s.search_count(search));
             Some(
                 column![
                     search_input(search),
-                    widget::text!(" {} results found", 8) // TODO
+                    widget::text!(" {} results found", count)
                         .size(10)
                         .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
                 ]
@@ -562,6 +581,7 @@ fn search_input(search: &str) -> widget::Stack<'_, Message, LauncherTheme> {
     widget::stack!(
         widget::text_input("Type to search...", search)
             .on_input(|s| MainMenuMessage::Modal(Some(LaunchModal::SSearch(s))).into())
+            .on_submit(MainMenuMessage::SearchSubmit.into())
             .size(14)
             .padding([4, 8]),
         column![

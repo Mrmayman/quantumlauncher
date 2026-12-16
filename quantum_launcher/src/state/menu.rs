@@ -103,6 +103,8 @@ pub struct MenuLaunch {
     pub sidebar_scroll: SidebarScroll,
     pub sidebar_grid_state: widget::pane_grid::State<bool>,
     sidebar_split: Option<widget::pane_grid::Split>,
+    pub sidebar_search_expanded: HashMap<FolderId, bool>,
+    pub sidebar_search_highlight: Option<Instance>,
 
     pub is_uploading_mclogs: bool,
 }
@@ -147,6 +149,8 @@ impl MenuLaunch {
             edit_instance: None,
             sidebar_scroll: SidebarScroll::default(),
             sidebar_grid_state,
+            sidebar_search_expanded: HashMap::new(),
+            sidebar_search_highlight: None,
             log_state: None,
             is_uploading_mclogs: false,
             sidebar_split,

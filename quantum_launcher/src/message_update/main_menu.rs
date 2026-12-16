@@ -242,7 +242,12 @@ impl Launcher {
                 }
             }
             MainMenuMessage::Modal(modal) => {
+                let sidebar = self.config.sidebar.as_ref();
                 if let State::Launch(menu) = &mut self.state {
+                    let old_query = match &menu.modal {
+                        Some(LaunchModal::SSearch(q)) => Some(q.clone()),
+                        _ => None,
+                    };
                     let t = if let Some(LaunchModal::SRenamingFolder(_, _, _)) = &modal {
                         iced::widget::text_input::focus("MenuLaunch:rename_folder")
                     } else {
@@ -256,12 +261,36 @@ impl Launcher {
                         ) => None,
                         _ => modal.clone(),
                     };
+                    let new_query = match &menu.modal {
+                        Some(LaunchModal::SSearch(q)) => Some(q.clone()),
+                        _ => None,
+                    };
+                    if old_query != new_query {
+                        menu.sidebar_search_expanded.clear();
+                        menu.sidebar_search_highlight = new_query
+                            .as_deref()
+                            .filter(|q| !q.trim().is_empty())
+                            .and_then(|q| sidebar.and_then(|s| s.search_closest_instance(q)));
+                    }
                     return t;
                 }
             }
             MainMenuMessage::InstanceSelected(inst) => {
                 self.selected_instance = Some(inst);
                 return self.on_selecting_instance();
+            }
+            MainMenuMessage::SearchSubmit => {
+                let instance = if let State::Launch(menu) = &self.state
+                    && matches!(&menu.modal, Some(LaunchModal::SSearch(_)))
+                {
+                    menu.sidebar_search_highlight.clone()
+                } else {
+                    None
+                };
+                if let Some(instance) = instance {
+                    self.selected_instance = Some(instance);
+                    return self.on_selecting_instance();
+                }
             }
             MainMenuMessage::UsernameSet(username) => {
                 self.config.username = username;
@@ -321,6 +350,28 @@ impl Launcher {
                 self.sidebar_update_state();
             }
             SidebarMessage::ToggleFolderVisibility(id) => {
+                if let State::Launch(menu) = &self.state
+                    && let Some(LaunchModal::SSearch(query)) = &menu.modal
+                {
+                    let query = query.trim().to_owned();
+                    if query.is_empty() {
+                        self.config.c_sidebar().toggle_visibility(id);
+                        self.autosave.remove(&AutoSaveKind::LauncherConfig);
+                    } else if let State::Launch(menu) = &mut self.state {
+                        let default_expanded = self
+                            .config
+                            .sidebar
+                            .as_ref()
+                            .is_some_and(|s| s.search_folder_default_expanded(id, &query));
+                        let current = menu
+                            .sidebar_search_expanded
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(default_expanded);
+                        menu.sidebar_search_expanded.insert(id, !current);
+                    }
+                    return Task::none();
+                }
                 let sidebar = self.config.c_sidebar();
                 sidebar.toggle_visibility(id);
                 self.sidebar_update_state();

@@ -162,6 +162,11 @@ impl Launcher {
                 ("n", true, _, _, State::Launch(_)) => {
                     CreateInstanceMessage::ScreenOpen(ql_core::InstanceKind::Client).into()
                 }
+                ("f", true, _, _, State::Launch(_)) => Message::Multiple(vec![
+                    MainMenuMessage::Modal(Some(crate::state::LaunchModal::SSearch(String::new())))
+                        .into(),
+                    Message::CoreFocusNext,
+                ]),
                 ("1", ctrl, alt, _, State::Launch(_)) if ctrl | alt => {
                     MainMenuMessage::ChangeTab(LaunchTab::Buttons).into()
                 }
@@ -189,6 +194,16 @@ impl Launcher {
                 return Task::done(Message::LicenseChangeTab(menu.selected_tab.prev()));
             } else if let Key::Named(Named::ArrowDown) = key {
                 return Task::done(Message::LicenseChangeTab(menu.selected_tab.next()));
+            }
+        } else if let State::Launch(menu) = &self.state
+            && let Some(crate::state::LaunchModal::SSearch(query)) = &menu.modal
+            && !query.trim().is_empty()
+            && matches!(key, Key::Named(Named::ArrowUp | Named::ArrowDown))
+        {
+            if let Key::Named(Named::ArrowUp) = key {
+                return self.select_search_instance(true);
+            } else if let Key::Named(Named::ArrowDown) = key {
+                return self.select_search_instance(false);
             }
         } else if let State::Launch(_) = &self.state
             && ignored

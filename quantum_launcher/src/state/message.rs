@@ -442,6 +442,7 @@ pub enum MainMenuMessage {
     ChangeTab(LaunchTab),
     Modal(Option<LaunchModal>),
     InstanceSelected(Instance),
+    SearchSubmit,
     UsernameSet(String),
     SetInfoMessage(Option<InfoMessage>),
 }

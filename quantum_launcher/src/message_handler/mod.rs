@@ -41,6 +41,10 @@ impl Launcher {
             return Task::none();
         };
 
+        if let Some(sidebar) = &mut self.config.sidebar {
+            sidebar.expand_to_instance(&instance);
+        }
+
         let persistent = self.config.c_persistent();
         persistent.selected_instance = Some(instance.name.clone());
         self.autosave.remove(&AutoSaveKind::LauncherConfig);

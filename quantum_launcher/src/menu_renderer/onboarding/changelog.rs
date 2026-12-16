@@ -102,6 +102,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
             &[
                 (0, "Changed UI styling to be more skeuomorphic (gradients, gloss, depth)."),
                 (1, "Be sure to share your feedback in our discord!"),
+                (0, "Added a search button for instances with fuzzy matching and keyboard-driven actions (Ctrl F, arrow keys, enter)"),
                 (0, "Environment variables can now be set in instance settings (thanks @SreehariAnil)"),
                 (0, "Automatic changelog generation after updating mods, showing version changes (thanks @Void98)"),
                 (0, "Added success notification messages for common tasks (eg: installing/uninstalling mod loaders, importing/exporting presets)"),

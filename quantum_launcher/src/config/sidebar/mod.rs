@@ -3,12 +3,14 @@ use std::{
     sync::Arc,
 };
 
-use ql_core::InstanceKind;
+use ql_core::{Instance, InstanceKind};
 use serde::{Deserialize, Serialize};
 
 mod drag_drop;
+mod search;
 mod types;
 
+pub use search::*;
 pub use types::*;
 
 // Since: v0.5.1
@@ -145,6 +147,32 @@ impl SidebarConfig {
 
         for child in &mut self.list {
             walk(child, id);
+        }
+    }
+
+    pub fn expand_to_instance(&mut self, instance: &Instance) {
+        fn walk(node: &mut SidebarNode, instance: &Instance) -> bool {
+            match &mut node.kind {
+                SidebarNodeKind::Instance(kind) => {
+                    *kind == instance.kind && node.name == instance.name
+                }
+                SidebarNodeKind::Folder(folder) => {
+                    let found = folder
+                        .children
+                        .iter_mut()
+                        .any(|child| walk(child, instance));
+                    if found {
+                        folder.is_expanded = true;
+                    }
+                    found
+                }
+            }
+        }
+
+        for node in &mut self.list {
+            if walk(node, instance) {
+                break;
+            }
         }
     }
 
