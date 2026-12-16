@@ -71,7 +71,6 @@ impl MenuEditInstance {
             self.item_custom_jar(jar_choices),
             item_footer(selected_instance.kind),
         ]))
-        .style(LauncherTheme::style_scrollable_flat_extra_dark)
         .spacing(1)
         .into()
     }
@@ -88,7 +87,14 @@ impl MenuEditInstance {
                     widget::button(
                         icons::edit_s(12).style(|t: &LauncherTheme| t.style_text(Color::Mid))
                     )
-                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatDark))
+                    .style(|t: &LauncherTheme, s| widget::button::Style {
+                        text_color: t.get(if let widget::button::Status::Hovered = s {
+                            Color::White
+                        } else {
+                            Color::Mid
+                        }),
+                        ..Default::default()
+                    })
                     .on_press(EditInstanceMessage::RenameToggle.into())
                 )
             )

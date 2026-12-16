@@ -603,7 +603,7 @@ impl LauncherTheme {
                     } else {
                         self.get_border_style(&style, color)
                     },
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
             widget::button::Status::Hovered => {
@@ -658,14 +658,14 @@ impl LauncherTheme {
                         _ => Color::White,
                     }),
                     border: self.get_border_style(&style, color),
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
             widget::button::Status::Pressed => widget::button::Style {
                 background: Some(self.get_bg(Color::Mid)),
                 text_color: self.get(Color::Dark),
                 border: self.get_border_style(&style, Color::White),
-                ..Default::default()
+                shadow: iced::Shadow::default(),
             },
             widget::button::Status::Disabled => {
                 let color = match style {
@@ -713,7 +713,7 @@ impl LauncherTheme {
                     } else {
                         self.get_border_style(&style, color)
                     },
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
         }
