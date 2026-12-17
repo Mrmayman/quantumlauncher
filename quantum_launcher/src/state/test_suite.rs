@@ -6,7 +6,7 @@ use std::{
 
 use indexmap::IndexMap;
 use ql_core::{
-    DownloadProgress, GenericProgress, ListEntryKind, is_instance_name_sanitized,
+    DownloadProgress, GenericProgress, ListEntryKind, Loader, is_instance_name_sanitized,
     sanitize_instance_name,
 };
 
@@ -116,7 +116,7 @@ impl MenuTestSuite {
         self.jobs
             .running
             .iter()
-            .chain(self.jobs.running_launch.iter())
+            .chain(self.jobs.running_launches.iter())
             .find(|n| n.job.version() == version)
     }
 
@@ -129,6 +129,29 @@ impl MenuTestSuite {
         }
         let name = sanitize_instance_name(version.to_owned());
         self.installed.contains(&name)
+    }
+
+    /// Starts testing `version`, downloading it first if needed.
+    pub fn start_version(&mut self, version: &str) {
+        let Some(state) = self.versions.get_mut(version) else {
+            return;
+        };
+        if state.status != TestStatus::Idle {
+            return;
+        }
+        state.results.clear();
+        state.error = None;
+
+        let job = if self.is_downloaded(version) {
+            self.next_job(version)
+        } else {
+            Some(TestJob::CreateInstance {
+                version: version.to_owned(),
+            })
+        };
+        if let Some(job) = job {
+            self.enqueue_job(job);
+        }
     }
 
     /// The next job for `version`, based on what has already been tested.
@@ -171,7 +194,7 @@ impl MenuTestSuite {
                     }
                     Err(err) => {
                         state.results.insert(loader, TestResult::Failed);
-                        state.error = Some(err);
+                        state.error = Some(format!("{}: {err}", loader.name()));
                     }
                 }
                 self.next_job(&version)
@@ -180,7 +203,7 @@ impl MenuTestSuite {
                 Ok(()) => Some(TestJob::Launch { version, loader }),
                 Err(err) => {
                     state.results.insert(loader, TestResult::Failed);
-                    state.error = Some(err);
+                    state.error = Some(format!("{}: {err}", loader.name()));
                     self.next_job(&version)
                 }
             },
@@ -189,7 +212,7 @@ impl MenuTestSuite {
 }
 
 /// A unit of work in the test suite.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TestJob {
     CreateInstance {
         version: String,
@@ -236,14 +259,14 @@ pub struct RunningJob {
 /// Queues for the test suite job system.
 ///
 /// Installs (creating instances and installing loaders) run in parallel,
-/// while launches are serialized.
+/// and launches run in parallel up to a CPU-based limit.
 #[derive(Default)]
 pub struct TestJobs {
     pub install_queue: VecDeque<TestJob>,
     pub launch_queue: VecDeque<TestJob>,
     pub running: Vec<RunningJob>,
-    pub running_launch: Option<RunningJob>,
-    /// Bumped whenever `install_queue` changes, for view caching.
+    pub running_launches: Vec<RunningJob>,
+    /// Bumped whenever a queue changes, for view caching.
     pub revision: u64,
 }
 
@@ -253,9 +276,9 @@ impl TestJobs {
             TestJob::Launch { .. } => self.launch_queue.push_back(job),
             TestJob::CreateInstance { .. } | TestJob::InstallLoader { .. } => {
                 self.install_queue.push_back(job);
-                self.revision = self.revision.wrapping_add(1);
             }
         }
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn pop_install(&mut self) -> Option<TestJob> {
@@ -264,11 +287,24 @@ impl TestJobs {
         Some(job)
     }
 
+    pub fn pop_launch(&mut self) -> Option<TestJob> {
+        let job = self.launch_queue.pop_front()?;
+        self.revision = self.revision.wrapping_add(1);
+        Some(job)
+    }
+
+    pub fn is_running(&self, job: &TestJob) -> bool {
+        self.running
+            .iter()
+            .chain(self.running_launches.iter())
+            .any(|n| n.job == *job)
+    }
+
     pub fn tick(&mut self) {
         for job in self
             .running
             .iter_mut()
-            .chain(self.running_launch.iter_mut())
+            .chain(self.running_launches.iter_mut())
         {
             if let Some(progress) = &mut job.progress {
                 progress.tick();
@@ -278,9 +314,9 @@ impl TestJobs {
 
     pub fn remove_running(&mut self, job: &TestJob) {
         match job {
-            TestJob::Launch { .. } => self.running_launch = None,
+            TestJob::Launch { .. } => self.running_launches.retain(|n| n.job != *job),
             TestJob::CreateInstance { .. } | TestJob::InstallLoader { .. } => {
-                self.running.retain(|n| n.job.version() != job.version());
+                self.running.retain(|n| n.job != *job);
             }
         }
     }
@@ -391,6 +427,17 @@ impl TestLoaders {
             Self::NEOFORGE => "NeoForge",
             Self::QUILT => "Quilt",
             _ => "Unknown",
+        }
+    }
+
+    pub fn to_loader(self) -> Loader {
+        match self {
+            Self::VANILLA => Loader::Vanilla,
+            Self::FABRIC => Loader::Fabric,
+            Self::FORGE => Loader::Forge,
+            Self::NEOFORGE => Loader::NeoForge,
+            Self::QUILT => Loader::Quilt,
+            _ => Loader::Vanilla,
         }
     }
 }

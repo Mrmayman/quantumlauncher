@@ -167,7 +167,10 @@ impl Launcher {
             State::InstallOptifine(menu) => menu.view(),
             State::ManagePresets(menu) => menu.view(),
             State::RecommendedMods(menu) => menu.view(),
-            State::TestSuite(menu) => menu.view(),
+            State::TestSuite => match &self.test_suite {
+                Some(menu) => menu.view(),
+                None => widget::text("").into(),
+            },
             State::TestSuiteWarning => self.view_test_suite_warning(),
         };
 

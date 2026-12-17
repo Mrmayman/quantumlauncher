@@ -5,7 +5,7 @@ use iced::{
     widget::{self, column, row},
 };
 
-use super::{Element, back_button, back_to_launch_screen, sidebar, sidebar_button};
+use super::{Element, back_button, sidebar, sidebar_button};
 use crate::{
     config::LauncherConfig,
     icons,
@@ -41,7 +41,7 @@ impl MenuLauncherSettings {
                 "MenuLauncherSettings:sidebar",
                 Some(
                     column![
-                        back_button().on_press(back_to_launch_screen(None)),
+                        back_button().on_press(LauncherSettingsMessage::Back.into()),
                         Self::get_heading()
                     ]
                     .spacing(10)

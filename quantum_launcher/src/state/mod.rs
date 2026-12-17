@@ -80,6 +80,7 @@ pub struct Launcher {
     pub accounts: AccountState,
 
     pub instances: InstanceStore,
+    pub test_suite: Option<MenuTestSuite>,
 
     pub window_state: WindowState,
     pub keys_pressed: HashSet<iced::keyboard::Key>,
@@ -243,6 +244,7 @@ impl Launcher {
             },
 
             instances: InstanceStore::default(),
+            test_suite: None,
             java_recv: None,
             library_recv: None,
             custom_jar: None,
@@ -300,6 +302,7 @@ impl Launcher {
             java_recv: None,
             library_recv: None,
             instances: InstanceStore::default(),
+            test_suite: None,
             selected_instance: None,
             custom_jar: None,
 

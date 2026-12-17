@@ -61,6 +61,7 @@ impl MenuTestSuite {
                 .push(widget::horizontal_space())
                 .push(self.view_info_button())
                 .push_maybe((self.tab != TestSuiteTab::Jobs).then(|| self.view_filters_button()))
+                .push(self.view_settings_button())
                 .align_y(Alignment::Center)
                 .padding([0, 15])
                 .spacing(10),
@@ -109,6 +110,14 @@ impl MenuTestSuite {
         .spacing(2);
 
         tooltip(icons::file_info_s(12), info, Position::Bottom).into()
+    }
+
+    fn view_settings_button(&self) -> Element<'_> {
+        widget::button(icons::gear_s(14))
+            .padding([4, 8])
+            .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+            .on_press(LauncherSettingsMessage::Open(LauncherSettingsTab::default()).into())
+            .into()
     }
 
     fn view_filters_button(&self) -> Element<'_> {
@@ -214,24 +223,42 @@ impl MenuTestSuite {
             .padding([4, 8])
             .on_press(TestSuiteMessage::SelectEssential.into());
 
-        let any_selected_to_download = self.versions.iter().any(|(name, state)| {
-            state.selected && state.status == TestStatus::Idle && !self.is_downloaded(name)
-        });
-
-        let download_selected = any_selected_to_download.then(|| {
-            widget::button(
-                row![
-                    icons::download_s(12),
-                    widget::text("Download Selected").size(12)
-                ]
-                .align_y(Alignment::Center)
-                .spacing(6),
+        let start_selected = if self.tab == TestSuiteTab::ToDownload {
+            let any_to_download = self.versions.iter().any(|(name, state)| {
+                state.selected && state.status == TestStatus::Idle && !self.is_downloaded(name)
+            });
+            Some(
+                widget::button(
+                    row![
+                        icons::download_s(12),
+                        widget::text("Download Selected").size(12)
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(6),
+                )
+                .padding([4, 8])
+                .on_press_maybe(
+                    any_to_download.then_some(TestSuiteMessage::DownloadSelected.into()),
+                ),
             )
-            .padding([4, 8])
-            .on_press(TestSuiteMessage::DownloadSelected.into())
-        });
+        } else {
+            let any_selected_idle = self
+                .versions
+                .iter()
+                .any(|(_, state)| state.selected && state.status == TestStatus::Idle);
 
-        let active_jobs = self.jobs.running.len() + usize::from(self.jobs.running_launch.is_some());
+            any_selected_idle.then(|| {
+                widget::button(
+                    row![icons::play_s(12), widget::text("Start Selected").size(12)]
+                        .align_y(Alignment::Center)
+                        .spacing(6),
+                )
+                .padding([4, 8])
+                .on_press(TestSuiteMessage::StartSelected.into())
+            })
+        };
+
+        let active_jobs = self.jobs.running.len() + self.jobs.running_launches.len();
         let queued_jobs = self.jobs.install_queue.len() + self.jobs.launch_queue.len();
         let jobs_label = (active_jobs > 0 || queued_jobs > 0).then(|| {
             widget::text!("Jobs: {active_jobs} running, {queued_jobs} queued")
@@ -244,10 +271,10 @@ impl MenuTestSuite {
                 .push(fails_label)
                 .push(selected_label)
                 .push_maybe(jobs_label)
-                .push(widget::horizontal_space())
                 .push(select_all)
                 .push(select_essential)
-                .push_maybe(download_selected)
+                .push(widget::horizontal_space())
+                .push_maybe(start_selected)
                 .align_y(Alignment::Center)
                 .spacing(10),
         )
@@ -257,20 +284,30 @@ impl MenuTestSuite {
     }
 
     fn view_jobs(&self) -> Element<'_> {
-        let launching = if let Some(RunningJob {
-            job: TestJob::Launch { version, loader },
-            started,
-            ..
-        }) = &self.jobs.running_launch
-        {
-            let elapsed = started.elapsed().as_secs();
-            widget::text!(
-                "Currently launching: {version} ({}) ({elapsed}s)",
-                loader.name()
-            )
-            .size(13)
+        let launching: Element<'_> = if self.jobs.running_launches.is_empty() {
+            column![
+                widget::text("No launches running")
+                    .size(12)
+                    .style(tsubtitle)
+            ]
+            .into()
         } else {
-            widget::text("Currently launching: —").size(13)
+            column(self.jobs.running_launches.iter().map(|job| {
+                let RunningJob {
+                    job: TestJob::Launch { version, loader },
+                    started,
+                    ..
+                } = job
+                else {
+                    return widget::text("").into();
+                };
+                let elapsed = started.elapsed().as_secs();
+                widget::text!("{version} ({}) — {elapsed}s", loader.name())
+                    .size(13)
+                    .into()
+            }))
+            .spacing(4)
+            .into()
         };
 
         let running: Element<'_> = if self.jobs.running.is_empty() {
@@ -281,7 +318,8 @@ impl MenuTestSuite {
                 .into()
         };
 
-        let queued: Element<'_> = if self.jobs.install_queue.is_empty() {
+        let queued_count = self.jobs.install_queue.len() + self.jobs.launch_queue.len();
+        let queued: Element<'_> = if queued_count == 0 {
             column![widget::text("No queued jobs").size(12).style(tsubtitle)].into()
         } else {
             widget::lazy(self.jobs.revision, |_| -> Element<'static> {
@@ -289,6 +327,7 @@ impl MenuTestSuite {
                     .jobs
                     .install_queue
                     .iter()
+                    .chain(self.jobs.launch_queue.iter())
                     .map(|job| widget::text(job.summary()).size(12).into())
                     .collect();
                 column(items).spacing(2).into()
@@ -298,7 +337,14 @@ impl MenuTestSuite {
 
         widget::scrollable(
             column![
-                widget::container(launching).padding([8, 10]),
+                column![
+                    widget::text!("Running Launches ({})", self.jobs.running_launches.len())
+                        .size(13)
+                        .style(tsubtitle),
+                    launching,
+                ]
+                .spacing(6)
+                .padding([8, 10]),
                 widget::horizontal_rule(1).style(barthin),
                 column![
                     widget::text!("Running Jobs ({})", self.jobs.running.len())
@@ -310,7 +356,7 @@ impl MenuTestSuite {
                 .padding([8, 10]),
                 widget::horizontal_rule(1).style(barthin),
                 column![
-                    widget::text!("Queued Jobs ({})", self.jobs.install_queue.len())
+                    widget::text!("Queued Jobs ({queued_count})")
                         .size(13)
                         .style(tsubtitle),
                     queued,
@@ -395,15 +441,24 @@ impl MenuTestSuite {
                 view_status_box(loader, active, state.result(loader), running)
             });
 
-        let download_button = (!self.is_downloaded(name)).then(|| {
-            widget::button(icons::download_s(12))
-                .padding([2, 4])
-                .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
-                .on_press_maybe(
-                    (state.status == TestStatus::Idle)
-                        .then_some(TestSuiteMessage::DownloadVersion(name.to_owned()).into()),
-                )
-        });
+        let action_button = if !self.is_downloaded(name) {
+            Some(
+                widget::button(icons::download_s(12))
+                    .padding([2, 4])
+                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+                    .on_press_maybe(
+                        (state.status == TestStatus::Idle)
+                            .then_some(TestSuiteMessage::StartVersion(name.to_owned()).into()),
+                    ),
+            )
+        } else {
+            (state.status == TestStatus::Idle).then(|| {
+                widget::button(icons::play_s(12))
+                    .padding([2, 4])
+                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+                    .on_press(TestSuiteMessage::StartVersion(name.to_owned()).into())
+            })
+        };
 
         let status_label = state
             .status
@@ -443,7 +498,7 @@ impl MenuTestSuite {
             ]
             .push_maybe(status_label)
             .push_maybe(tiny_progress)
-            .push_maybe(download_button)
+            .push_maybe(action_button)
             .push(row(status_boxes).spacing(2))
             .align_y(Alignment::Center)
             .spacing(6),

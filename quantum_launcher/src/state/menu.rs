@@ -12,7 +12,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::get_locally_installed_mods,
-    state::{FsWatcher, MenuTestSuite, NotesMessage},
+    state::{FsWatcher, NotesMessage},
 };
 use ezshortcut::Shortcut;
 use frostmark::MarkState;
@@ -761,6 +761,7 @@ pub struct MenuLauncherSettings {
 
     pub outmsg: Option<String>,
     pub outmsg_at: SettingsOutmsg,
+    pub return_to_test_suite: bool,
 }
 
 pub enum SettingsOutmsg {
@@ -955,7 +956,7 @@ pub enum State {
         url: String,
     },
     CreateShortcut(MenuShortcut),
-    TestSuite(MenuTestSuite),
+    TestSuite,
     TestSuiteWarning,
     License(MenuLicense),
 }

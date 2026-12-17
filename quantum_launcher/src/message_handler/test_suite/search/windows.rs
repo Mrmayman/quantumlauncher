@@ -6,31 +6,22 @@ use windows::{
     core::BOOL,
 };
 
-use crate::search::kill_proc;
-
-/// Nothing to clean up on this platform.
 pub fn cleanup() {}
 
-pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
-    if get_all_windows_with_pids()
+pub fn search_for_window(pid: u32) -> bool {
+    get_all_windows_with_pids()
         .into_iter()
         .any(|&(_, window_pid)| window_pid == pid)
-    {
-        kill_proc(pid, sys);
-        return true;
-    }
-    false
 }
 
 fn get_all_windows_with_pids() -> Vec<(HWND, u32)> {
     let mut windows_info = Vec::new();
     let ptr = &mut windows_info as *mut _;
-    let l_param = ptr as isize;
+    let l_param = LPARAM(ptr as isize);
 
     // Safety: The pointer passed as l_param is valid for the lifetime of the call.
     unsafe {
-        EnumWindows(Some(enum_windows_callback), LPARAM(l_param))
-            .expect("Failed to enumerate windows");
+        EnumWindows(Some(enum_windows_callback), l_param).expect("Failed to enumerate windows");
     }
     windows_info
 }

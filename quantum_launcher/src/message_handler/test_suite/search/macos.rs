@@ -1,13 +1,11 @@
 use core_foundation::{array::CFArray, base::TCFType, dictionary::CFDictionary, number::CFNumber};
 use core_graphics::window::{CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWindowListOptionAll};
-
-use crate::search::kill_proc;
 use std::ffi::c_void;
 
 /// Nothing to clean up on this platform.
 pub fn cleanup() {}
 
-pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
+pub fn search_for_window(pid: u32) -> bool {
     // SAFETY: Quartz returns a retained CFArray
     let window_list =
         unsafe { CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID) };
@@ -29,11 +27,10 @@ pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
             let pid_number: CFNumber =
                 unsafe { CFNumber::wrap_under_get_rule((*pid_value) as *const _) };
 
-            if let Some(pid_current) = pid_number.to_i32() {
-                if pid_current as u32 == pid {
-                    kill_proc(pid, sys);
-                    return true;
-                }
+            if let Some(pid_current) = pid_number.to_i32()
+                && pid_current as u32 == pid
+            {
+                return true;
             }
         }
     }

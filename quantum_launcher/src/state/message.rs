@@ -8,7 +8,7 @@ use crate::{
     message_handler::ForgeKind,
     state::{
         InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestJob, TestLoaders,
-        TestResult, TestSuiteTab,
+        TestSuiteTab,
     },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
@@ -284,6 +284,7 @@ pub enum AccountMessage {
 #[derive(Debug, Clone)]
 pub enum LauncherSettingsMessage {
     Open(LauncherSettingsTab),
+    Back,
     LoadedSystemTheme(dark_light::Mode),
     ThemePicked(LauncherThemeLightness),
     ColorSchemePicked(LauncherThemeColor),
@@ -498,18 +499,12 @@ pub enum TestSuiteMessage {
     ToggleFilters,
     ToggleSelectAll,
     SelectEssential,
+    StartSelected,
     DownloadSelected,
-    DownloadVersion(String),
+    StartVersion(String),
     JobDone {
         job: TestJob,
         result: Result<(), String>,
-    },
-    /// Plug point for the future download/launch worker.
-    #[allow(dead_code)]
-    SetResult {
-        version: String,
-        loader: TestLoaders,
-        result: TestResult,
     },
 }
 

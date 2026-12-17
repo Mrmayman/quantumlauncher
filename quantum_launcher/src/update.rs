@@ -426,7 +426,7 @@ impl Launcher {
         }
 
         if kind == InstanceKind::Client
-            && let State::TestSuite(menu) = &mut self.state
+            && let Some(menu) = &mut self.test_suite
         {
             menu.installed = list.iter().cloned().collect();
         }

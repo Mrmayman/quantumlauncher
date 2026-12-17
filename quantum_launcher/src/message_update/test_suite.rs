@@ -8,13 +8,18 @@ use std::{
 
 use iced::Task;
 use ql_core::{
-    DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, LAUNCHER_DIR,
-    ListEntry, ListEntryKind, json::forge::ForgeVersionsJson, sanitize_instance_name,
+    InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntryKind, json::forge::ForgeVersionsJson,
 };
 
-use crate::state::{
-    Launcher, LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State, TestJob,
-    TestJobProgress, TestJobs, TestLoaders, TestState, TestStatus, TestSuiteMessage, TestSuiteTab,
+use crate::{
+    message_handler::test_suite::{
+        create_test_instance, install_test_loader, launch_test_instance,
+    },
+    state::{
+        Launcher, LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State,
+        TestJob, TestJobProgress, TestJobs, TestLoaders, TestState, TestStatus, TestSuiteMessage,
+        TestSuiteTab,
+    },
 };
 
 const MAX_CONCURRENT_INSTALLS: usize = 4;
@@ -41,6 +46,10 @@ impl Launcher {
     pub fn update_test_suite(&mut self, msg: TestSuiteMessage) -> Task<Message> {
         match msg {
             TestSuiteMessage::Open => {
+                if self.test_suite.is_some() {
+                    self.state = State::TestSuite;
+                    return Task::none();
+                }
                 if !LAUNCHER_DIR.ends_with("tests") && !crate::cli::is_test_mode() {
                     self.state = State::TestSuiteWarning;
                     return Task::none();
@@ -126,13 +135,14 @@ impl Launcher {
                     all_selected: false,
                 };
                 menu.refresh();
-                self.state = State::TestSuite(menu);
+                self.test_suite = Some(menu);
+                self.state = State::TestSuite;
 
                 return Task::batch([load_forge, load_neoforge]);
             }
             TestSuiteMessage::LoadedForge(items) => match items {
                 Ok(items) => {
-                    if let State::TestSuite(n) = &mut self.state {
+                    if let Some(n) = &mut self.test_suite {
                         n.versions_forge = Some(items);
                     }
                 }
@@ -140,19 +150,19 @@ impl Launcher {
             },
             TestSuiteMessage::LoadedNeoforge(items) => match items {
                 Ok(items) => {
-                    if let State::TestSuite(n) = &mut self.state {
+                    if let Some(n) = &mut self.test_suite {
                         n.versions_neoforge = Some(items);
                     }
                 }
                 Err(err) => self.set_error(err),
             },
             TestSuiteMessage::ToggleLoader(loader, enabled) => {
-                if let State::TestSuite(n) = &mut self.state {
+                if let Some(n) = &mut self.test_suite {
                     n.loaders.set(loader, enabled);
                 }
             }
             TestSuiteMessage::ToggleVersion(name) => {
-                if let State::TestSuite(n) = &mut self.state {
+                if let Some(n) = &mut self.test_suite {
                     if let Some(version) = n.versions.get_mut(&name) {
                         version.selected = !version.selected;
                     }
@@ -160,7 +170,7 @@ impl Launcher {
                 }
             }
             TestSuiteMessage::ToggleCategory(kind) => {
-                if let State::TestSuite(n) = &mut self.state {
+                if let Some(n) = &mut self.test_suite {
                     if !n.shown_categories.remove(&kind) {
                         n.shown_categories.insert(kind);
                     }
@@ -168,18 +178,18 @@ impl Launcher {
                 }
             }
             TestSuiteMessage::ChangeTab(tab) => {
-                if let State::TestSuite(n) = &mut self.state {
+                if let Some(n) = &mut self.test_suite {
                     n.tab = tab;
                     n.refresh();
                 }
             }
             TestSuiteMessage::ToggleFilters => {
-                if let State::TestSuite(n) = &mut self.state {
+                if let Some(n) = &mut self.test_suite {
                     n.filters_open = !n.filters_open;
                 }
             }
             TestSuiteMessage::ToggleSelectAll => {
-                if let State::TestSuite(n) = &mut self.state {
+                if let Some(n) = &mut self.test_suite {
                     let all_selected = n.all_selected;
                     let categories = &n.shown_categories;
                     for version in n.versions.values_mut() {
@@ -191,7 +201,7 @@ impl Launcher {
                 }
             }
             TestSuiteMessage::SelectEssential => {
-                if let State::TestSuite(n) = &mut self.state {
+                if let Some(n) = &mut self.test_suite {
                     let categories = &n.shown_categories;
                     for (name, version) in &mut n.versions {
                         if categories.contains(&version.kind) {
@@ -201,8 +211,23 @@ impl Launcher {
                     n.refresh();
                 }
             }
+            TestSuiteMessage::StartSelected => {
+                let Some(menu) = &mut self.test_suite else {
+                    return Task::none();
+                };
+                let versions: Vec<String> = menu
+                    .versions
+                    .iter()
+                    .filter(|(_, state)| state.selected && state.status == TestStatus::Idle)
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                for version in versions {
+                    menu.start_version(&version);
+                }
+                return self.pump_test_jobs();
+            }
             TestSuiteMessage::DownloadSelected => {
-                let State::TestSuite(menu) = &mut self.state else {
+                let Some(menu) = &mut self.test_suite else {
                     return Task::none();
                 };
                 let versions: Vec<String> = menu
@@ -220,23 +245,20 @@ impl Launcher {
                 }
                 return self.pump_test_jobs();
             }
-            TestSuiteMessage::DownloadVersion(version) => {
-                let State::TestSuite(menu) = &mut self.state else {
+            TestSuiteMessage::StartVersion(version) => {
+                let Some(menu) = &mut self.test_suite else {
                     return Task::none();
                 };
-                let Some(state) = menu.versions.get(&version) else {
-                    return Task::none();
-                };
-                if state.status != TestStatus::Idle || menu.is_downloaded(&version) {
-                    return Task::none();
-                }
-                menu.enqueue_job(TestJob::CreateInstance { version });
+                menu.start_version(&version);
                 return self.pump_test_jobs();
             }
             TestSuiteMessage::JobDone { job, result } => {
-                let State::TestSuite(menu) = &mut self.state else {
+                let Some(menu) = &mut self.test_suite else {
                     return Task::none();
                 };
+                if !menu.jobs.is_running(&job) {
+                    return Task::none();
+                }
                 menu.jobs.remove_running(&job);
                 if let Some(next) = menu.on_job_done(job, result) {
                     menu.enqueue_job(next);
@@ -244,24 +266,12 @@ impl Launcher {
                 menu.refresh();
                 return self.pump_test_jobs();
             }
-            TestSuiteMessage::SetResult {
-                version,
-                loader,
-                result,
-            } => {
-                if let State::TestSuite(n) = &mut self.state {
-                    if let Some(version) = n.versions.get_mut(&version) {
-                        version.results.insert(loader, result);
-                    }
-                    n.refresh();
-                }
-            }
         }
         Task::none()
     }
 
     fn pump_test_jobs(&mut self) -> Task<Message> {
-        let State::TestSuite(menu) = &mut self.state else {
+        let Some(menu) = &mut self.test_suite else {
             return Task::none();
         };
 
@@ -285,15 +295,21 @@ impl Launcher {
             tasks.push(task);
         }
 
-        if menu.jobs.running_launch.is_none()
-            && let Some(job) = menu.jobs.launch_queue.pop_front()
-        {
+        let max_launches = max_concurrent_launches();
+        while menu.jobs.running_launches.len() < max_launches {
+            let Some(job) = menu.jobs.pop_launch() else {
+                break;
+            };
             if let TestJob::Launch { version, loader } = &job {
                 menu.set_status(version, TestStatus::Launching(*loader));
             }
             let (running, task) = start_job(job);
-            menu.jobs.running_launch = Some(running);
+            menu.jobs.running_launches.push(running);
             tasks.push(task);
+        }
+
+        if menu.jobs.running_launches.is_empty() && menu.jobs.launch_queue.is_empty() {
+            crate::message_handler::test_suite::cleanup();
         }
 
         Task::batch(tasks)
@@ -305,6 +321,11 @@ impl Launcher {
             TestSuiteMessage::LoadedManifest(n.map(|(n, _)| n).strerr()).into()
         })
     }
+}
+
+fn max_concurrent_launches() -> usize {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    (threads / 4).clamp(1, 4)
 }
 
 type JobFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
@@ -349,36 +370,6 @@ fn start_job(job: TestJob) -> (RunningJob, Task<Message>) {
         },
         task,
     )
-}
-
-async fn create_test_instance(
-    version: String,
-    progress: Option<std::sync::mpsc::Sender<DownloadProgress>>,
-) -> Result<(), String> {
-    let instance_name = sanitize_instance_name(version.clone());
-    let path = Instance::client(&instance_name).get_instance_path();
-    _ = tokio::fs::remove_dir_all(&path).await;
-
-    ql_instances::create_instance(instance_name, ListEntry::new(version), progress, false)
-        .await
-        .map(|_| ())
-        .map_err(|err| err.to_string())
-}
-
-async fn launch_test_instance(version: String, loader: TestLoaders) -> Result<(), String> {
-    // TODO: launch the instance and wait for a window / exit.
-    let _ = (version, loader);
-    Err("launching test instances is not implemented yet".to_owned())
-}
-
-async fn install_test_loader(
-    version: String,
-    loader: TestLoaders,
-    progress: Option<Arc<std::sync::mpsc::Sender<GenericProgress>>>,
-) -> Result<(), String> {
-    // TODO: install the loader into the instance.
-    let _ = (version, loader, progress);
-    Err("installing test loaders is not implemented yet".to_owned())
 }
 
 async fn forge_supported_versions() -> Result<HashSet<String>, String> {
