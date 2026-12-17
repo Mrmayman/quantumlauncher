@@ -80,14 +80,14 @@ impl MenuTestSuite {
         widget::Row::new()
             .extend(TestSuiteTab::ALL.into_iter().map(|tab| {
                 let mut txt = row![widget::text(tab.to_string()).size(13)]
-                    .align_y(Alignment::Center)
+                    .align_y(Alignment::End)
                     .height(Length::Fill);
 
                 if tab == TestSuiteTab::Selected && self.selected_count > 0 {
                     txt = txt
                         .push(
                             widget::text!("({})", self.selected_count)
-                                .size(12)
+                                .size(13)
                                 .style(tsubtitle),
                         )
                         .spacing(4);
@@ -97,7 +97,7 @@ impl MenuTestSuite {
                     txt = txt
                         .push(
                             widget::text!("({})", self.fail_count)
-                                .size(12)
+                                .size(13)
                                 .color(fail_color()),
                         )
                         .spacing(4);
@@ -245,6 +245,21 @@ impl MenuTestSuite {
             .on_press(TestSuiteMessage::StartSelected.into())
         });
 
+        let has_results = self
+            .versions
+            .values()
+            .any(|state| !state.results.is_empty() || state.error.is_some());
+
+        let clear_results = has_results.then(|| {
+            widget::button(
+                row![icons::bin_s(12), widget::text("Clear Results").size(12)]
+                    .align_y(Alignment::Center)
+                    .spacing(6),
+            )
+            .padding([4, 8])
+            .on_press(TestSuiteMessage::ClearRecords.into())
+        });
+
         let restart_failed = (self.fail_count > 0).then(|| {
             widget::button(
                 row![
@@ -273,6 +288,7 @@ impl MenuTestSuite {
                 .push(widget::horizontal_space())
                 .push(
                     widget::Row::new()
+                        .push_maybe(clear_results)
                         .push_maybe(restart_failed)
                         .push_maybe(start_selected)
                         .spacing(5),
@@ -477,7 +493,7 @@ impl MenuTestSuite {
         let name_widget: Element = if let Some(err) = &state.error {
             tooltip(
                 name_text,
-                widget::text(err).size(12),
+                widget::text(format!("{}: {}", err.part, err.message)).size(12),
                 Position::FollowCursor,
             )
             .into()

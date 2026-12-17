@@ -6,9 +6,10 @@ use std::{
 
 use indexmap::IndexMap;
 use ql_core::{
-    DownloadProgress, GenericProgress, ListEntryKind, Loader, is_instance_name_sanitized,
-    sanitize_instance_name,
+    DownloadProgress, GenericProgress, LAUNCHER_DIR, ListEntryKind, Loader,
+    is_instance_name_sanitized, sanitize_instance_name,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::state::ProgressBar;
 
@@ -62,6 +63,72 @@ impl MenuTestSuite {
                 .visible_versions
                 .iter()
                 .all(|name| self.versions.get(name).is_some_and(|state| state.selected));
+    }
+
+    /// Loads previous test results from disk, if present and valid.
+    pub fn load_records(&mut self) {
+        let path = LAUNCHER_DIR.join("test_results.json");
+        let Ok(json) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(records) = serde_json::from_str::<HashMap<String, TestRecord>>(&json) else {
+            return;
+        };
+        for (version, record) in records {
+            let Some(state) = self.versions.get_mut(&version) else {
+                continue;
+            };
+            for name in record.success {
+                if let Some(loader) = TestLoaders::from_display_name(&name) {
+                    state.results.insert(loader, TestResult::Success);
+                }
+            }
+            let mut fails = record.fails;
+            for loader in TestLoaders::ALL_LOADERS {
+                if let Some(fail) = fails.remove(loader.name()) {
+                    state.results.insert(loader, TestResult::Failed);
+                    state.error = Some(fail.clone());
+                    state.fails.insert(loader, fail);
+                }
+            }
+            if let Some(error) = record.error {
+                state.error = Some(error);
+            }
+        }
+    }
+
+    /// Collects the current results into a compact map for saving.
+    pub fn records(&self) -> HashMap<String, TestRecord> {
+        let mut records = HashMap::new();
+        for (name, state) in &self.versions {
+            let success: Vec<String> = TestLoaders::ALL_LOADERS
+                .into_iter()
+                .filter(|&loader| state.result(loader) == TestResult::Success)
+                .map(|loader| loader.name().to_owned())
+                .collect();
+            let fails: HashMap<String, TestFail> = state
+                .fails
+                .iter()
+                .map(|(loader, fail)| (loader.name().to_owned(), fail.clone()))
+                .collect();
+            let error = if fails.is_empty() {
+                state.error.clone()
+            } else {
+                None
+            };
+            if success.is_empty() && fails.is_empty() && error.is_none() {
+                continue;
+            }
+            records.insert(
+                name.clone(),
+                TestRecord {
+                    success,
+                    fails,
+                    error,
+                },
+            );
+        }
+        records
     }
 
     /// Whether `loader` can be tested on `version`.
@@ -153,9 +220,11 @@ impl MenuTestSuite {
 
         if failed.is_empty() {
             state.results.clear();
+            state.fails.clear();
         } else {
             for loader in &failed {
                 state.results.remove(loader);
+                state.fails.remove(loader);
             }
         }
         state.error = None;
@@ -205,7 +274,7 @@ impl MenuTestSuite {
     }
 
     /// Reacts to a finished job and returns the next job for that instance.
-    pub fn on_job_done(&mut self, job: TestJob, result: Result<(), String>) -> Option<TestJob> {
+    pub fn on_job_done(&mut self, job: TestJob, result: Result<(), TestFail>) -> Option<TestJob> {
         let version = job.version().to_owned();
         let state = self.versions.get_mut(&version)?;
         state.status = TestStatus::Idle;
@@ -213,7 +282,7 @@ impl MenuTestSuite {
         match job {
             TestJob::CreateInstance { .. } => {
                 if let Err(err) = result {
-                    state.error = Some(err);
+                    state.error = Some(truncate_fail(err));
                     return None;
                 }
                 self.installed
@@ -224,10 +293,13 @@ impl MenuTestSuite {
                 match result {
                     Ok(()) => {
                         state.results.insert(loader, TestResult::Success);
+                        state.fails.remove(&loader);
                     }
                     Err(err) => {
+                        let fail = truncate_fail(err);
                         state.results.insert(loader, TestResult::Failed);
-                        state.error = Some(format!("{}: {err}", loader.name()));
+                        state.error = Some(fail.clone());
+                        state.fails.insert(loader, fail);
                     }
                 }
                 self.next_job(&version)
@@ -235,8 +307,10 @@ impl MenuTestSuite {
             TestJob::InstallLoader { loader, .. } => match result {
                 Ok(()) => Some(TestJob::Launch { version, loader }),
                 Err(err) => {
+                    let fail = truncate_fail(err);
                     state.results.insert(loader, TestResult::Failed);
-                    state.error = Some(format!("{}: {err}", loader.name()));
+                    state.error = Some(fail.clone());
+                    state.fails.insert(loader, fail);
                     self.next_job(&version)
                 }
             },
@@ -463,6 +537,10 @@ impl TestLoaders {
         }
     }
 
+    pub fn from_display_name(name: &str) -> Option<Self> {
+        Self::ALL_LOADERS.into_iter().find(|n| n.name() == name)
+    }
+
     pub fn to_loader(self) -> Loader {
         match self {
             Self::VANILLA => Loader::Vanilla,
@@ -480,8 +558,11 @@ pub struct TestState {
     pub kind: ListEntryKind,
     /// Per-loader results. Missing entries are [`TestResult::NotLaunched`].
     pub results: HashMap<TestLoaders, TestResult>,
+    /// Failure details per loader.
+    pub fails: HashMap<TestLoaders, TestFail>,
     pub status: TestStatus,
-    pub error: Option<String>,
+    /// Last failure, or a version-level failure (e.g. downloading).
+    pub error: Option<TestFail>,
 }
 
 impl TestState {
@@ -500,4 +581,51 @@ pub enum TestResult {
     NotLaunched,
     Success,
     Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TestFail {
+    /// Which part failed, e.g. "Fabric launch" or "Download".
+    pub part: String,
+    pub message: String,
+    pub log: String,
+}
+
+impl TestFail {
+    pub fn new(part: impl Into<String>, message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            part: part.into(),
+            log: message.clone(),
+            message,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct TestRecord {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub success: Vec<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub fails: HashMap<String, TestFail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<TestFail>,
+}
+
+const FAIL_LOG_LINES: usize = 50;
+
+fn truncate_fail(mut fail: TestFail) -> TestFail {
+    fail.log = truncate_log(&fail.log);
+    fail
+}
+
+fn truncate_log(log: &str) -> String {
+    let lines: Vec<&str> = log.lines().collect();
+    if lines.len() <= FAIL_LOG_LINES * 2 {
+        return log.to_owned();
+    }
+    let mut out = lines[..FAIL_LOG_LINES].join("\n");
+    out.push_str("\n...\n");
+    out.push_str(&lines[lines.len() - FAIL_LOG_LINES..].join("\n"));
+    out
 }

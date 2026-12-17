@@ -7,7 +7,7 @@ use crate::{
     },
     message_handler::ForgeKind,
     state::{
-        InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestJob, TestLoaders,
+        InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestFail, TestJob, TestLoaders,
         TestSuiteTab,
     },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
@@ -502,9 +502,10 @@ pub enum TestSuiteMessage {
     StartSelected,
     RestartFailed,
     StartVersion(String),
+    ClearRecords,
     JobDone {
         job: TestJob,
-        result: Result<(), String>,
+        result: Result<(), TestFail>,
     },
 }
 

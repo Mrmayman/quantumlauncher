@@ -3,19 +3,22 @@ use std::{process::ExitStatus, sync::Arc, time::Duration};
 use ql_core::{Instance, IntoStringError, read_log::Diagnostic, sanitize_instance_name};
 use ql_mod_manager::loaders::uninstall_loader;
 
-use crate::state::TestLoaders;
+use crate::state::{TestFail, TestLoaders};
 
 use super::search;
 
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
 
-pub async fn launch_test_instance(version: String, loader: TestLoaders) -> Result<(), String> {
+pub async fn launch_test_instance(version: String, loader: TestLoaders) -> Result<(), TestFail> {
     let instance_name = sanitize_instance_name(version);
     let instance = Instance::client(&instance_name);
+    let part = format!("{} launch", loader.name());
 
     if loader == TestLoaders::VANILLA {
-        uninstall_loader(instance).await?;
+        uninstall_loader(instance)
+            .await
+            .map_err(|err| TestFail::new(part.as_str(), err))?;
     }
 
     let child = ql_instances::launch(
@@ -28,27 +31,45 @@ pub async fn launch_test_instance(version: String, loader: TestLoaders) -> Resul
         Vec::new(),
     )
     .await
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| TestFail::new(part.as_str(), err.to_string()))?;
 
     let Some(pid) = child.child.lock().await.id() else {
-        return Err("no PID found".to_owned());
+        return Err(TestFail::new(part, "no PID found"));
     };
 
     let child_handle = child.child.clone();
-    let sender = (!ql_core::flags::log_verbose()).then(|| std::sync::mpsc::channel().0);
-    let handle = tokio::task::spawn(async move { child.read_logs(Vec::new(), sender).await });
+    let (sender, receiver) = std::sync::mpsc::channel::<ql_core::read_log::LogLine>();
+    let verbose = ql_core::flags::log_verbose();
+    let log_handle = tokio::task::spawn_blocking(move || {
+        let mut log = String::new();
+        while let Ok(line) = receiver.recv() {
+            if verbose {
+                print!("{line}");
+            }
+            log.push_str(&line.to_string());
+        }
+        log
+    });
+    let handle = tokio::task::spawn(async move { child.read_logs(Vec::new(), Some(sender)).await });
 
     let start = tokio::time::Instant::now();
     loop {
         if start.elapsed() >= LAUNCH_TIMEOUT {
             kill(&child_handle).await;
             _ = handle.await;
-            return Err("timed out waiting for window".to_owned());
+            let log = log_handle.await.unwrap_or_default();
+            return Err(TestFail {
+                part,
+                message: "timed out waiting for window".to_owned(),
+                log,
+            });
         }
         tokio::time::sleep(POLL_INTERVAL).await;
 
         if handle.is_finished() {
-            return handle_process_exit(handle).await;
+            let result = handle_process_exit(handle).await;
+            let log = log_handle.await.unwrap_or_default();
+            return result.map_err(|message| TestFail { part, message, log });
         }
 
         if tokio::task::spawn_blocking(move || search::search_for_window(pid))
@@ -57,6 +78,7 @@ pub async fn launch_test_instance(version: String, loader: TestLoaders) -> Resul
         {
             kill(&child_handle).await;
             _ = handle.await;
+            _ = log_handle.await;
             return Ok(());
         }
     }

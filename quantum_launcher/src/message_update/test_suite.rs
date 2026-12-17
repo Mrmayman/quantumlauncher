@@ -8,7 +8,7 @@ use std::{
 
 use iced::Task;
 use ql_core::{
-    InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntryKind, json::forge::ForgeVersionsJson,
+    InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntryKind, err, json::forge::ForgeVersionsJson,
 };
 
 use crate::{
@@ -17,8 +17,8 @@ use crate::{
     },
     state::{
         Launcher, LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State,
-        TestJob, TestJobProgress, TestJobs, TestLoaders, TestState, TestStatus, TestSuiteMessage,
-        TestSuiteTab,
+        TestFail, TestJob, TestJobProgress, TestJobs, TestLoaders, TestRecord, TestState,
+        TestStatus, TestSuiteMessage, TestSuiteTab,
     },
 };
 
@@ -115,6 +115,7 @@ impl Launcher {
                                 selected: true,
                                 kind: n.kind,
                                 results: HashMap::new(),
+                                fails: HashMap::new(),
                                 status: TestStatus::default(),
                                 error: None,
                             };
@@ -134,6 +135,7 @@ impl Launcher {
                     selected_count: 0,
                     all_selected: false,
                 };
+                menu.load_records();
                 menu.refresh();
                 self.test_suite = Some(menu);
                 self.state = State::TestSuite;
@@ -225,7 +227,9 @@ impl Launcher {
                     menu.start_version(&version);
                 }
                 menu.refresh();
-                return self.pump_test_jobs();
+                let records = menu.records();
+                let pump = self.pump_test_jobs();
+                return Task::batch([pump, save_test_records(records)]);
             }
             TestSuiteMessage::RestartFailed => {
                 let Some(menu) = &mut self.test_suite else {
@@ -233,7 +237,9 @@ impl Launcher {
                 };
                 menu.restart_failed();
                 menu.refresh();
-                return self.pump_test_jobs();
+                let records = menu.records();
+                let pump = self.pump_test_jobs();
+                return Task::batch([pump, save_test_records(records)]);
             }
             TestSuiteMessage::StartVersion(version) => {
                 let Some(menu) = &mut self.test_suite else {
@@ -241,7 +247,21 @@ impl Launcher {
                 };
                 menu.start_version(&version);
                 menu.refresh();
-                return self.pump_test_jobs();
+                let records = menu.records();
+                let pump = self.pump_test_jobs();
+                return Task::batch([pump, save_test_records(records)]);
+            }
+            TestSuiteMessage::ClearRecords => {
+                let Some(menu) = &mut self.test_suite else {
+                    return Task::none();
+                };
+                for state in menu.versions.values_mut() {
+                    state.results.clear();
+                    state.fails.clear();
+                    state.error = None;
+                }
+                menu.refresh();
+                return save_test_records(menu.records());
             }
             TestSuiteMessage::JobDone { job, result } => {
                 let Some(menu) = &mut self.test_suite else {
@@ -255,7 +275,9 @@ impl Launcher {
                     menu.enqueue_job(next);
                 }
                 menu.refresh();
-                return self.pump_test_jobs();
+                let records = menu.records();
+                let pump = self.pump_test_jobs();
+                return Task::batch([pump, save_test_records(records)]);
             }
         }
         Task::none()
@@ -319,7 +341,35 @@ fn max_concurrent_launches() -> usize {
     (threads / 4).clamp(1, 4)
 }
 
-type JobFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+type JobFuture = Pin<Box<dyn Future<Output = Result<(), TestFail>> + Send>>;
+
+static SAVE_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SAVE_LOCK: tokio::sync::Mutex<u64> = tokio::sync::Mutex::const_new(0);
+
+fn save_test_records(records: HashMap<String, TestRecord>) -> Task<Message> {
+    let revision = SAVE_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    Task::perform(
+        async move {
+            let mut last = SAVE_LOCK.lock().await;
+            if revision <= *last {
+                return Ok(());
+            }
+            let path = LAUNCHER_DIR.join("test_results.json");
+            let json = serde_json::to_string(&records).map_err(|err| err.to_string())?;
+            tokio::fs::write(&path, json)
+                .await
+                .map_err(|err| err.to_string())?;
+            *last = revision;
+            Ok(())
+        },
+        |result: Result<(), String>| {
+            if let Err(err) = result {
+                err!("Failed to save test results: {err}");
+            }
+            Message::Nothing
+        },
+    )
+}
 
 fn start_job(job: TestJob) -> (RunningJob, Task<Message>) {
     let started = Instant::now();
