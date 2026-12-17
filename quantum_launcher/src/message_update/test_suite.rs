@@ -224,25 +224,15 @@ impl Launcher {
                 for version in versions {
                     menu.start_version(&version);
                 }
+                menu.refresh();
                 return self.pump_test_jobs();
             }
-            TestSuiteMessage::DownloadSelected => {
+            TestSuiteMessage::RestartFailed => {
                 let Some(menu) = &mut self.test_suite else {
                     return Task::none();
                 };
-                let versions: Vec<String> = menu
-                    .versions
-                    .iter()
-                    .filter(|(name, state)| {
-                        state.selected
-                            && state.status == TestStatus::Idle
-                            && !menu.is_downloaded(name)
-                    })
-                    .map(|(name, _)| name.clone())
-                    .collect();
-                for version in versions {
-                    menu.enqueue_job(TestJob::CreateInstance { version });
-                }
+                menu.restart_failed();
+                menu.refresh();
                 return self.pump_test_jobs();
             }
             TestSuiteMessage::StartVersion(version) => {
@@ -250,6 +240,7 @@ impl Launcher {
                     return Task::none();
                 };
                 menu.start_version(&version);
+                menu.refresh();
                 return self.pump_test_jobs();
             }
             TestSuiteMessage::JobDone { job, result } => {

@@ -83,7 +83,11 @@ impl MenuTestSuite {
     /// Whether `state` passes the current filters.
     pub fn is_visible(&self, state: &TestState) -> bool {
         self.shown_categories.contains(&state.kind)
-            && (self.tab != TestSuiteTab::Selected || state.selected)
+            && match self.tab {
+                TestSuiteTab::Selected => state.selected,
+                TestSuiteTab::Fails => state.has_failed(),
+                _ => true,
+            }
     }
 
     /// The loaders that should be tested on `version`.
@@ -132,6 +136,8 @@ impl MenuTestSuite {
     }
 
     /// Starts testing `version`, downloading it first if needed.
+    ///
+    /// Re-runs only failed loaders if any, otherwise restarts from scratch.
     pub fn start_version(&mut self, version: &str) {
         let Some(state) = self.versions.get_mut(version) else {
             return;
@@ -139,10 +145,24 @@ impl MenuTestSuite {
         if state.status != TestStatus::Idle {
             return;
         }
-        state.results.clear();
+
+        let failed: Vec<TestLoaders> = TestLoaders::ALL_LOADERS
+            .into_iter()
+            .filter(|&loader| state.result(loader) == TestResult::Failed)
+            .collect();
+
+        if failed.is_empty() {
+            state.results.clear();
+        } else {
+            for loader in &failed {
+                state.results.remove(loader);
+            }
+        }
         state.error = None;
 
-        let job = if self.is_downloaded(version) {
+        let job = if let Some(&loader) = failed.first() {
+            Some(Self::job_for_loader(version.to_owned(), loader))
+        } else if self.is_downloaded(version) {
             self.next_job(version)
         } else {
             Some(TestJob::CreateInstance {
@@ -151,6 +171,19 @@ impl MenuTestSuite {
         };
         if let Some(job) = job {
             self.enqueue_job(job);
+        }
+    }
+
+    /// Restarts every failed version.
+    pub fn restart_failed(&mut self) {
+        let failed_versions: Vec<String> = self
+            .versions
+            .iter()
+            .filter(|(_, state)| state.has_failed())
+            .map(|(name, _)| name.clone())
+            .collect();
+        for version in failed_versions {
+            self.start_version(&version);
         }
     }
 
@@ -368,12 +401,12 @@ pub enum TestSuiteTab {
     #[default]
     All,
     Selected,
-    ToDownload,
+    Fails,
     Jobs,
 }
 
 impl TestSuiteTab {
-    pub const ALL: [Self; 4] = [Self::All, Self::Selected, Self::ToDownload, Self::Jobs];
+    pub const ALL: [Self; 4] = [Self::All, Self::Selected, Self::Fails, Self::Jobs];
 }
 
 impl std::fmt::Display for TestSuiteTab {
@@ -381,7 +414,7 @@ impl std::fmt::Display for TestSuiteTab {
         f.write_str(match self {
             TestSuiteTab::All => "All",
             TestSuiteTab::Selected => "Selected",
-            TestSuiteTab::ToDownload => "To Download",
+            TestSuiteTab::Fails => "Fails",
             TestSuiteTab::Jobs => "Jobs",
         })
     }
@@ -454,6 +487,10 @@ pub struct TestState {
 impl TestState {
     pub fn result(&self, loader: TestLoaders) -> TestResult {
         self.results.get(&loader).copied().unwrap_or_default()
+    }
+
+    pub fn has_failed(&self) -> bool {
+        self.error.is_some() || self.results.values().any(|&r| r == TestResult::Failed)
     }
 }
 

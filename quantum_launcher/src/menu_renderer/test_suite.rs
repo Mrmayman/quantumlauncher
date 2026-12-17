@@ -9,8 +9,8 @@ use ql_core::{
 use crate::{
     icons,
     menu_renderer::{
-        Column, Element, FONT_MONO, barthin, button_with_icon, ctxbox, style_button_color, tooltip,
-        tsubtitle,
+        Column, Element, FONT_DEFAULT, FONT_MONO, barthin, button_with_icon, ctxbox,
+        style_button_color, tooltip, tsubtitle,
     },
     state::{
         Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, RunningJob, TestJob,
@@ -56,7 +56,13 @@ impl MenuTestSuite {
         widget::container(
             widget::Row::new()
                 .push_maybe(back)
-                .push(widget::text("Test Suite").size(16))
+                .push(
+                    widget::rich_text!(widget::span("Test Suite").font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..FONT_DEFAULT
+                    }))
+                    .size(14),
+                )
                 .push(self.view_tabs())
                 .push(widget::horizontal_space())
                 .push(self.view_info_button())
@@ -73,10 +79,29 @@ impl MenuTestSuite {
     fn view_tabs(&self) -> Element<'_> {
         widget::Row::new()
             .extend(TestSuiteTab::ALL.into_iter().map(|tab| {
-                let txt = widget::text(tab.to_string())
-                    .size(13)
-                    .height(Length::Fill)
-                    .align_y(Alignment::End);
+                let mut txt = row![widget::text(tab.to_string()).size(13)]
+                    .align_y(Alignment::Center)
+                    .height(Length::Fill);
+
+                if tab == TestSuiteTab::Selected && self.selected_count > 0 {
+                    txt = txt
+                        .push(
+                            widget::text!("({})", self.selected_count)
+                                .size(12)
+                                .style(tsubtitle),
+                        )
+                        .spacing(4);
+                }
+
+                if tab == TestSuiteTab::Fails && self.fail_count > 0 {
+                    txt = txt
+                        .push(
+                            widget::text!("({})", self.fail_count)
+                                .size(12)
+                                .color(fail_color()),
+                        )
+                        .spacing(4);
+                }
 
                 widget::button(txt)
                     .style(move |t: &LauncherTheme, status| {
@@ -190,24 +215,6 @@ impl MenuTestSuite {
     }
 
     fn view_select_bar(&self) -> Element<'_> {
-        let fails_label = if self.fail_count == 0 {
-            widget::text!("Fails: {}", self.fail_count)
-                .size(12)
-                .style(tsubtitle)
-        } else {
-            widget::text!("Fails: {}", self.fail_count)
-                .size(12)
-                .color(fail_color())
-        };
-
-        let selected_label = if self.selected_count == 0 {
-            widget::text("Selected: None").size(12).style(tsubtitle)
-        } else {
-            widget::text!("Selected: {}", self.selected_count)
-                .size(12)
-                .style(tsubtitle)
-        };
-
         let select_all = widget::button(
             widget::text(if self.all_selected {
                 "Unselect All"
@@ -223,40 +230,33 @@ impl MenuTestSuite {
             .padding([4, 8])
             .on_press(TestSuiteMessage::SelectEssential.into());
 
-        let start_selected = if self.tab == TestSuiteTab::ToDownload {
-            let any_to_download = self.versions.iter().any(|(name, state)| {
-                state.selected && state.status == TestStatus::Idle && !self.is_downloaded(name)
-            });
-            Some(
-                widget::button(
-                    row![
-                        icons::download_s(12),
-                        widget::text("Download Selected").size(12)
-                    ]
+        let any_selected_idle = self
+            .versions
+            .iter()
+            .any(|(_, state)| state.selected && state.status == TestStatus::Idle);
+
+        let start_selected = any_selected_idle.then(|| {
+            widget::button(
+                row![icons::play_s(12), widget::text("Start Selected").size(12)]
                     .align_y(Alignment::Center)
                     .spacing(6),
-                )
-                .padding([4, 8])
-                .on_press_maybe(
-                    any_to_download.then_some(TestSuiteMessage::DownloadSelected.into()),
-                ),
             )
-        } else {
-            let any_selected_idle = self
-                .versions
-                .iter()
-                .any(|(_, state)| state.selected && state.status == TestStatus::Idle);
+            .padding([4, 8])
+            .on_press(TestSuiteMessage::StartSelected.into())
+        });
 
-            any_selected_idle.then(|| {
-                widget::button(
-                    row![icons::play_s(12), widget::text("Start Selected").size(12)]
-                        .align_y(Alignment::Center)
-                        .spacing(6),
-                )
-                .padding([4, 8])
-                .on_press(TestSuiteMessage::StartSelected.into())
-            })
-        };
+        let restart_failed = (self.fail_count > 0).then(|| {
+            widget::button(
+                row![
+                    icons::refresh_s(12),
+                    widget::text("Restart Failed").size(12)
+                ]
+                .align_y(Alignment::Center)
+                .spacing(6),
+            )
+            .padding([4, 8])
+            .on_press(TestSuiteMessage::RestartFailed.into())
+        });
 
         let active_jobs = self.jobs.running.len() + self.jobs.running_launches.len();
         let queued_jobs = self.jobs.install_queue.len() + self.jobs.launch_queue.len();
@@ -268,13 +268,15 @@ impl MenuTestSuite {
 
         widget::container(
             widget::Row::new()
-                .push(fails_label)
-                .push(selected_label)
                 .push_maybe(jobs_label)
-                .push(select_all)
-                .push(select_essential)
+                .push(row![select_all, select_essential].spacing(5))
                 .push(widget::horizontal_space())
-                .push_maybe(start_selected)
+                .push(
+                    widget::Row::new()
+                        .push_maybe(restart_failed)
+                        .push_maybe(start_selected)
+                        .spacing(5),
+                )
                 .align_y(Alignment::Center)
                 .spacing(10),
         )
@@ -386,10 +388,6 @@ impl MenuTestSuite {
 
         let entries = self.visible_versions.iter().filter_map(|name| {
             let state = self.versions.get(name)?;
-            if self.tab == TestSuiteTab::ToDownload && (!state.selected || self.is_downloaded(name))
-            {
-                return None;
-            }
             Some(self.view_entry(name, state))
         });
 

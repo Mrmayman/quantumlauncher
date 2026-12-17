@@ -500,7 +500,7 @@ pub enum TestSuiteMessage {
     ToggleSelectAll,
     SelectEssential,
     StartSelected,
-    DownloadSelected,
+    RestartFailed,
     StartVersion(String),
     JobDone {
         job: TestJob,
