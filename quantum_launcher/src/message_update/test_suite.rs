@@ -1,0 +1,389 @@
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    time::Instant,
+};
+
+use iced::Task;
+use ql_core::{
+    InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntryKind, json::forge::ForgeVersionsJson,
+};
+
+use crate::{
+    message_handler::test_suite::{
+        create_test_instance, install_test_loader, launch_test_instance,
+    },
+    state::{
+        Launcher, LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State,
+        TestJob, TestJobProgress, TestJobs, TestLoaders, TestState, TestStatus, TestSuiteMessage,
+        TestSuiteTab,
+    },
+};
+
+const MAX_CONCURRENT_INSTALLS: usize = 4;
+
+/// Versions that cover the most important code paths.
+const ESSENTIAL: &[&str] = &[
+    "in-20100223",
+    "b1.7.3",
+    "b1.7.3-lwjgl3",
+    "1.5.2",
+    "1.6.4",
+    "1.7.10",
+    "1.8.9",
+    "1.12.2",
+    "1.17.1",
+    "1.18.2",
+    "1.19.3",
+    "1.20.5",
+    "26.1-snap1",
+    "26.1-snapshot-11",
+];
+
+impl Launcher {
+    pub fn update_test_suite(&mut self, msg: TestSuiteMessage) -> Task<Message> {
+        match msg {
+            TestSuiteMessage::Open => {
+                if self.test_suite.is_some() {
+                    self.state = State::TestSuite;
+                    return Task::none();
+                }
+                if !LAUNCHER_DIR.ends_with("tests") && !crate::cli::is_test_mode() {
+                    self.state = State::TestSuiteWarning;
+                    return Task::none();
+                }
+                return self.start_test_suite();
+            }
+            TestSuiteMessage::WarningProceedAnyway => return self.start_test_suite(),
+            TestSuiteMessage::WarningUseTestsDir => {
+                let dir = LAUNCHER_DIR.join("tests");
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    self.set_error(format!("Could not create tests directory: {err}"));
+                    return Task::none();
+                }
+                let exe = match std::env::current_exe() {
+                    Ok(n) => n,
+                    Err(err) => {
+                        self.set_error(format!("Could not get launcher path: {err}"));
+                        return Task::none();
+                    }
+                };
+                let mut cmd = std::process::Command::new(exe);
+                cmd.arg("--dir").arg(&dir).arg("--test-mode");
+                ql_core::no_window!(cmd);
+                if let Err(err) = cmd.spawn() {
+                    self.set_error(format!(
+                        "Could not start launcher in tests directory: {err}"
+                    ));
+                    return Task::none();
+                }
+                return self.close_launcher();
+            }
+            TestSuiteMessage::WarningCancel => {
+                self.go_to_launcher_settings(LauncherSettingsTab::About);
+                return Task::none();
+            }
+            TestSuiteMessage::LoadedManifest(versions) => {
+                let versions = match versions {
+                    Ok(n) => n,
+                    Err(err) => {
+                        self.set_error(err);
+                        return Task::none();
+                    }
+                };
+
+                let load_forge = Task::perform(forge_supported_versions(), |n| {
+                    TestSuiteMessage::LoadedForge(n).into()
+                });
+                let load_neoforge = Task::perform(
+                    neoforge_supported_versions(versions.iter().map(|n| n.name.clone()).collect()),
+                    |n| TestSuiteMessage::LoadedNeoforge(n).into(),
+                );
+
+                let installed = self
+                    .instances
+                    .list_get(InstanceKind::Client)
+                    .map(|n| n.iter().cloned().collect())
+                    .unwrap_or_default();
+                let mut menu = MenuTestSuite {
+                    versions: versions
+                        .into_iter()
+                        .map(|n| {
+                            let test_state = TestState {
+                                selected: true,
+                                kind: n.kind,
+                                results: HashMap::new(),
+                                status: TestStatus::default(),
+                                error: None,
+                            };
+                            (n.name, test_state)
+                        })
+                        .collect(),
+                    versions_forge: None,
+                    versions_neoforge: None,
+                    loaders: TestLoaders::all(),
+                    shown_categories: ListEntryKind::ALL.iter().copied().collect(),
+                    tab: TestSuiteTab::default(),
+                    filters_open: false,
+                    jobs: TestJobs::default(),
+                    installed,
+                    visible_versions: Vec::new(),
+                    fail_count: 0,
+                    selected_count: 0,
+                    all_selected: false,
+                };
+                menu.refresh();
+                self.test_suite = Some(menu);
+                self.state = State::TestSuite;
+
+                return Task::batch([load_forge, load_neoforge]);
+            }
+            TestSuiteMessage::LoadedForge(items) => match items {
+                Ok(items) => {
+                    if let Some(n) = &mut self.test_suite {
+                        n.versions_forge = Some(items);
+                    }
+                }
+                Err(err) => self.set_error(err),
+            },
+            TestSuiteMessage::LoadedNeoforge(items) => match items {
+                Ok(items) => {
+                    if let Some(n) = &mut self.test_suite {
+                        n.versions_neoforge = Some(items);
+                    }
+                }
+                Err(err) => self.set_error(err),
+            },
+            TestSuiteMessage::ToggleLoader(loader, enabled) => {
+                if let Some(n) = &mut self.test_suite {
+                    n.loaders.set(loader, enabled);
+                }
+            }
+            TestSuiteMessage::ToggleVersion(name) => {
+                if let Some(n) = &mut self.test_suite {
+                    if let Some(version) = n.versions.get_mut(&name) {
+                        version.selected = !version.selected;
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::ToggleCategory(kind) => {
+                if let Some(n) = &mut self.test_suite {
+                    if !n.shown_categories.remove(&kind) {
+                        n.shown_categories.insert(kind);
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::ChangeTab(tab) => {
+                if let Some(n) = &mut self.test_suite {
+                    n.tab = tab;
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::ToggleFilters => {
+                if let Some(n) = &mut self.test_suite {
+                    n.filters_open = !n.filters_open;
+                }
+            }
+            TestSuiteMessage::ToggleSelectAll => {
+                if let Some(n) = &mut self.test_suite {
+                    let all_selected = n.all_selected;
+                    let categories = &n.shown_categories;
+                    for version in n.versions.values_mut() {
+                        if categories.contains(&version.kind) {
+                            version.selected = !all_selected;
+                        }
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::SelectEssential => {
+                if let Some(n) = &mut self.test_suite {
+                    let categories = &n.shown_categories;
+                    for (name, version) in &mut n.versions {
+                        if categories.contains(&version.kind) {
+                            version.selected = ESSENTIAL.contains(&name.as_str());
+                        }
+                    }
+                    n.refresh();
+                }
+            }
+            TestSuiteMessage::StartSelected => {
+                let Some(menu) = &mut self.test_suite else {
+                    return Task::none();
+                };
+                let versions: Vec<String> = menu
+                    .versions
+                    .iter()
+                    .filter(|(_, state)| state.selected && state.status == TestStatus::Idle)
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                for version in versions {
+                    menu.start_version(&version);
+                }
+                menu.refresh();
+                return self.pump_test_jobs();
+            }
+            TestSuiteMessage::RestartFailed => {
+                let Some(menu) = &mut self.test_suite else {
+                    return Task::none();
+                };
+                menu.restart_failed();
+                menu.refresh();
+                return self.pump_test_jobs();
+            }
+            TestSuiteMessage::StartVersion(version) => {
+                let Some(menu) = &mut self.test_suite else {
+                    return Task::none();
+                };
+                menu.start_version(&version);
+                menu.refresh();
+                return self.pump_test_jobs();
+            }
+            TestSuiteMessage::JobDone { job, result } => {
+                let Some(menu) = &mut self.test_suite else {
+                    return Task::none();
+                };
+                if !menu.jobs.is_running(&job) {
+                    return Task::none();
+                }
+                menu.jobs.remove_running(&job);
+                if let Some(next) = menu.on_job_done(job, result) {
+                    menu.enqueue_job(next);
+                }
+                menu.refresh();
+                return self.pump_test_jobs();
+            }
+        }
+        Task::none()
+    }
+
+    fn pump_test_jobs(&mut self) -> Task<Message> {
+        let Some(menu) = &mut self.test_suite else {
+            return Task::none();
+        };
+
+        let mut tasks = Vec::new();
+
+        while menu.jobs.running.len() < MAX_CONCURRENT_INSTALLS {
+            let Some(job) = menu.jobs.pop_install() else {
+                break;
+            };
+            match &job {
+                TestJob::CreateInstance { version } => {
+                    menu.set_status(version, TestStatus::Downloading);
+                }
+                TestJob::InstallLoader { version, loader } => {
+                    menu.set_status(version, TestStatus::Installing(*loader));
+                }
+                TestJob::Launch { .. } => {}
+            }
+            let (running, task) = start_job(job);
+            menu.jobs.running.push(running);
+            tasks.push(task);
+        }
+
+        let max_launches = max_concurrent_launches();
+        while menu.jobs.running_launches.len() < max_launches {
+            let Some(job) = menu.jobs.pop_launch() else {
+                break;
+            };
+            if let TestJob::Launch { version, loader } = &job {
+                menu.set_status(version, TestStatus::Launching(*loader));
+            }
+            let (running, task) = start_job(job);
+            menu.jobs.running_launches.push(running);
+            tasks.push(task);
+        }
+
+        if menu.jobs.running_launches.is_empty() && menu.jobs.launch_queue.is_empty() {
+            crate::message_handler::test_suite::cleanup();
+        }
+
+        Task::batch(tasks)
+    }
+
+    fn start_test_suite(&mut self) -> Task<Message> {
+        self.state = State::GenericMessage("Loading Manifest...".to_owned());
+        Task::perform(ql_instances::list_versions(), |n| {
+            TestSuiteMessage::LoadedManifest(n.map(|(n, _)| n).strerr()).into()
+        })
+    }
+}
+
+fn max_concurrent_launches() -> usize {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    (threads / 4).clamp(1, 4)
+}
+
+type JobFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
+fn start_job(job: TestJob) -> (RunningJob, Task<Message>) {
+    let started = Instant::now();
+    let msg_job = job.clone();
+    let (progress, future): (Option<TestJobProgress>, JobFuture) = match &job {
+        TestJob::CreateInstance { version } => {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let progress = TestJobProgress::Download(ProgressBar::with_recv(receiver));
+            let future = Box::pin(create_test_instance(version.clone(), Some(sender)));
+            (Some(progress), future)
+        }
+        TestJob::InstallLoader { version, loader } => {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let progress = TestJobProgress::Generic(ProgressBar::with_recv(receiver));
+            let future = Box::pin(install_test_loader(
+                version.clone(),
+                *loader,
+                Some(Arc::new(sender)),
+            ));
+            (Some(progress), future)
+        }
+        TestJob::Launch { version, loader } => {
+            let future = Box::pin(launch_test_instance(version.clone(), *loader));
+            (None, future)
+        }
+    };
+    let task = Task::perform(future, move |result| {
+        TestSuiteMessage::JobDone {
+            job: msg_job.clone(),
+            result,
+        }
+        .into()
+    });
+    (
+        RunningJob {
+            job,
+            progress,
+            started,
+        },
+        task,
+    )
+}
+
+async fn forge_supported_versions() -> Result<HashSet<String>, String> {
+    let json = ForgeVersionsJson::download()
+        .await
+        .map_err(|err| format!("failed to download Forge versions: {err}"))?;
+
+    Ok(json
+        .promos
+        .keys()
+        .filter_map(|key| {
+            key.strip_suffix("-latest")
+                .or_else(|| key.strip_suffix("-recommended"))
+                .map(str::to_owned)
+        })
+        .collect())
+}
+
+async fn neoforge_supported_versions(versions: Vec<String>) -> Result<HashSet<String>, String> {
+    let collect = ql_mod_manager::loaders::neoforge::supported_minecraft_versions(&versions)
+        .await
+        .map_err(|err| format!("failed to download NeoForge versions: {err}"))?
+        .into_iter()
+        .collect();
+    Ok(collect)
+}

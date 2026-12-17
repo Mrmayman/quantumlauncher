@@ -765,6 +765,7 @@ pub struct MenuLauncherSettings {
 
     pub outmsg: Option<String>,
     pub outmsg_at: SettingsOutmsg,
+    pub return_to_test_suite: bool,
 }
 
 pub enum SettingsOutmsg {
@@ -959,7 +960,8 @@ pub enum State {
         url: String,
     },
     CreateShortcut(MenuShortcut),
-
+    TestSuite,
+    TestSuiteWarning,
     License(MenuLicense),
 }
 

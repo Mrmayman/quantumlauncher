@@ -16,6 +16,7 @@ mod presets;
 mod recommended;
 mod settings;
 mod shortcuts;
+mod test_suite;
 
 use crate::state::{
     self, GameLogMessage, InfoMessage, InstallFabricMessage, InstallOptifineMessage,
@@ -266,12 +267,18 @@ impl Launcher {
     }
 
     pub fn go_to_launcher_settings(&mut self, selected_tab: LauncherSettingsTab) {
+        let return_to_test_suite = match &self.state {
+            State::TestSuite => true,
+            State::LauncherSettings(menu) => menu.return_to_test_suite,
+            _ => false,
+        };
         self.state = State::LauncherSettings(state::MenuLauncherSettings {
             temp_scale: self.config.ui_scale.unwrap_or(1.0),
             selected_tab,
             arg_split_by_space: true,
             outmsg: None,
             outmsg_at: state::SettingsOutmsg::Assets,
+            return_to_test_suite,
         });
     }
 

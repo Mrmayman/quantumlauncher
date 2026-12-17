@@ -14,6 +14,9 @@ use crate::{config::SIDEBAR_WIDTH, state::InfoMessage};
 
 impl Launcher {
     pub fn tick(&mut self) -> Task<Message> {
+        if let Some(menu) = &mut self.test_suite {
+            menu.jobs.tick();
+        }
         match &mut self.state {
             State::Launch(_) => {
                 if let Some(receiver) = &mut self.java_recv
@@ -161,6 +164,8 @@ impl Launcher {
             | State::InstallPaper(_)
             | State::CreateShortcut(_)
             | State::ModDescription(_)
+            | State::TestSuite
+            | State::TestSuiteWarning
             | State::ExportModsText(_) => {}
         }
 

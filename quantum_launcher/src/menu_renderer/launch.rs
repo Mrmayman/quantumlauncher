@@ -338,15 +338,16 @@ impl Launcher {
                 .size(18),
             ),
         )
+        .push(log)
         .push_maybe(
             matches!(kind, InstanceKind::Server).then_some(
                 widget::text_input("Enter command...", command)
+                    .width(Length::Fill)
                     .on_input(Message::ServerCommandEdit)
                     .on_submit(Message::ServerCommandSubmit)
                     .width(190),
             ),
         )
-        .push(log)
         .padding(10)
         .spacing(5)
     }

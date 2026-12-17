@@ -32,11 +32,13 @@ mod images;
 mod instance_store;
 mod menu;
 mod message;
+mod test_suite;
 pub use accounts::AccountState;
 pub use images::ImageState;
 pub use instance_store::InstanceStore;
 pub use menu::*;
 pub use message::*;
+pub use test_suite::*;
 
 pub const ADD_JAR_NAME: &str = "+ Add JAR";
 pub const REMOVE_JAR_NAME: &str = "- Remove Selected";
@@ -78,6 +80,7 @@ pub struct Launcher {
     pub accounts: AccountState,
 
     pub instances: InstanceStore,
+    pub test_suite: Option<MenuTestSuite>,
 
     pub window_state: WindowState,
     pub keys_pressed: HashSet<iced::keyboard::Key>,
@@ -241,6 +244,7 @@ impl Launcher {
             },
 
             instances: InstanceStore::default(),
+            test_suite: None,
             java_recv: None,
             library_recv: None,
             custom_jar: None,
@@ -298,6 +302,7 @@ impl Launcher {
             java_recv: None,
             library_recv: None,
             instances: InstanceStore::default(),
+            test_suite: None,
             selected_instance: None,
             custom_jar: None,
 

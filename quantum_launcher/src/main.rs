@@ -38,7 +38,7 @@ use ql_core::{
 
 use crate::{
     menu_renderer::FONT_DEFAULT,
-    state::{CustomJarState, LauncherSettingsMessage, State},
+    state::{CustomJarState, LauncherSettingsMessage, State, TestSuiteMessage},
 };
 
 /// The CLI interface of the launcher.
@@ -137,6 +137,12 @@ impl Launcher {
             Launcher::load_new(is_new_user, config).unwrap_or_else(Launcher::with_error);
         // let mut launcher = Launcher::with_error("test");
 
+        let task_test_suite = if cli::is_test_mode() {
+            launcher.update_test_suite(TestSuiteMessage::Open)
+        } else {
+            Task::none()
+        };
+
         let task_load_notes = if let (Some(instance), State::Launch(menu)) =
             (launcher.selected_instance.clone(), &mut launcher.state)
         {
@@ -160,6 +166,7 @@ impl Launcher {
                 Task::perform(get_entries(InstanceKind::Client), Message::CoreListLoaded),
                 Task::perform(get_entries(InstanceKind::Server), Message::CoreListLoaded),
                 task_load_notes,
+                task_test_suite,
                 presence_task,
                 task_auto_cleanup,
                 task_clean_logs,
@@ -310,7 +317,16 @@ fn load_icon() -> Option<iced::window::Icon> {
 
 fn load_fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
-        include_bytes!("../../assets/fonts/Inter-Regular.ttf")
+        include_bytes!("../../assets/fonts/Inter/Inter-Regular.ttf")
+            .as_slice()
+            .into(),
+        include_bytes!("../../assets/fonts/Inter/Inter-Italic.ttf")
+            .as_slice()
+            .into(),
+        include_bytes!("../../assets/fonts/Inter/Inter-Bold.ttf")
+            .as_slice()
+            .into(),
+        include_bytes!("../../assets/fonts/Inter/Inter-BoldItalic.ttf")
             .as_slice()
             .into(),
         include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf")

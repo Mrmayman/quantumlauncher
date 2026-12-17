@@ -325,6 +325,14 @@ impl Launcher {
             return (true, Task::none());
         }
 
+        if affect
+            && let State::LauncherSettings(menu) = &self.state
+            && menu.return_to_test_suite
+        {
+            self.state = State::TestSuite;
+            return (true, Task::none());
+        }
+
         match &self.state {
             State::ChangeLog
             | State::Create(MenuCreateInstance::Choosing { .. })
@@ -349,8 +357,14 @@ impl Launcher {
                 ret_to_main_screen = true;
             }
 
-            State::License(_) => {
+            State::License(_) | State::TestSuiteWarning => {
                 if affect {
+                    self.go_to_launcher_settings(LauncherSettingsTab::About);
+                }
+                return (true, Task::none());
+            }
+            State::TestSuite => {
+                if affect && !crate::cli::is_test_mode() {
                     self.go_to_launcher_settings(LauncherSettingsTab::About);
                 }
                 return (true, Task::none());

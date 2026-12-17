@@ -6,7 +6,10 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll},
+    state::{
+        InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll, TestJob, TestLoaders,
+        TestSuiteTab,
+    },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
@@ -16,7 +19,7 @@ use ql_auth::{
     ms::{AuthCodeResponse, AuthTokenResponse},
 };
 use ql_core::{
-    Instance, InstanceKind, LaunchedProcess, ListEntry, Loader,
+    Instance, InstanceKind, LaunchedProcess, ListEntry, ListEntryKind, Loader,
     file_utils::DirItem,
     jarmod::JarMods,
     json::instance_config::{MainClassMode, PreLaunchPrefixMode},
@@ -281,6 +284,7 @@ pub enum AccountMessage {
 #[derive(Debug, Clone)]
 pub enum LauncherSettingsMessage {
     Open(LauncherSettingsTab),
+    Back,
     LoadedSystemTheme(dark_light::Mode),
     ThemePicked(LauncherThemeLightness),
     ColorSchemePicked(LauncherThemeColor),
@@ -481,6 +485,31 @@ pub enum LaunchMessage {
 }
 
 #[derive(Debug, Clone)]
+pub enum TestSuiteMessage {
+    Open,
+    WarningProceedAnyway,
+    WarningUseTestsDir,
+    WarningCancel,
+    LoadedManifest(Res<Vec<ListEntry>>),
+    LoadedForge(Res<HashSet<String>>),
+    LoadedNeoforge(Res<HashSet<String>>),
+    ToggleLoader(TestLoaders, bool),
+    ToggleVersion(String),
+    ToggleCategory(ListEntryKind),
+    ChangeTab(TestSuiteTab),
+    ToggleFilters,
+    ToggleSelectAll,
+    SelectEssential,
+    StartSelected,
+    RestartFailed,
+    StartVersion(String),
+    JobDone {
+        job: TestJob,
+        result: Result<(), String>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     Nothing,
     Error(String),
@@ -512,6 +541,7 @@ pub enum Message {
     MainMenu(MainMenuMessage),
     Sidebar(SidebarMessage),
     ModDescription(ModDescriptionMessage),
+    TestSuite(TestSuiteMessage),
 
     MScreenOpen {
         message: Option<InfoMessage>,
@@ -603,6 +633,7 @@ from_m!(GameLog, GameLogMessage);
 from_m!(Window, WindowMessage);
 from_m!(Shortcut, ShortcutMessage);
 from_m!(ModDescription, ModDescriptionMessage);
+from_m!(TestSuite, TestSuiteMessage);
 
 impl From<RpcMessage> for LauncherSettingsMessage {
     fn from(value: RpcMessage) -> Self {
