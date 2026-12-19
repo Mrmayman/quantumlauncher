@@ -3,10 +3,11 @@ use std::path::Path;
 use frostmark::MarkState;
 use iced::{Task, futures::executor::block_on, widget::text_editor};
 use ql_core::{IntoStringError, Loader, OptifineUniqueVersion, err};
-use ql_mod_manager::{loaders, store};
+use ql_mod_manager::loaders;
 
 mod accounts;
 mod create_instance;
+mod description;
 mod discord_rpc;
 mod edit_instance;
 mod main_menu;
@@ -20,8 +21,7 @@ mod shortcuts;
 use crate::state::{
     self, GameLogMessage, InfoMessage, InstallFabricMessage, InstallOptifineMessage,
     InstallPaperMessage, InstanceNotes, Launcher, LauncherSettingsTab, MenuInstallFabric,
-    MenuInstallOptifine, MenuInstallPaper, MenuModDescription, Message, ModDescriptionMessage,
-    NotesMessage, ProgressBar, State, WindowMessage,
+    MenuInstallOptifine, MenuInstallPaper, Message, NotesMessage, ProgressBar, State, WindowMessage,
 };
 
 pub use discord_rpc::PresenceConnectionState;
@@ -474,51 +474,6 @@ impl Launcher {
                     };
                 }
             },
-        }
-        Task::none()
-    }
-
-    pub fn update_mod_description(&mut self, msg: ModDescriptionMessage) -> Task<Message> {
-        match msg {
-            ModDescriptionMessage::Open(mod_id) => {
-                // Load metadata/details
-                let id = mod_id.clone();
-                let (load_details, h1) =
-                    Task::perform(async move { store::get_info(&id).await }, |res| {
-                        ModDescriptionMessage::LoadedDetails(res.strerr()).into()
-                    })
-                    .abortable();
-
-                // Load long description (HTML/Markdown)
-                let id = mod_id.clone();
-                let (load_description, h2) =
-                    Task::perform(async move { store::get_description(id).await }, |res| {
-                        ModDescriptionMessage::LoadedDescription(res.map(|n| n.1).strerr()).into()
-                    })
-                    .abortable();
-
-                self.state = State::ModDescription(MenuModDescription {
-                    description: Ok(None),
-                    details: None,
-                    mod_id,
-                    _handle: [h1.abort_on_drop(), h2.abort_on_drop()],
-                });
-
-                return Task::batch([load_details, load_description]);
-            }
-            ModDescriptionMessage::LoadedDetails(details) => match details {
-                Ok(details) => {
-                    if let State::ModDescription(menu) = &mut self.state {
-                        menu.details = Some(details);
-                    }
-                }
-                Err(err) => self.set_error(err),
-            },
-            ModDescriptionMessage::LoadedDescription(desc) => {
-                if let State::ModDescription(menu) = &mut self.state {
-                    menu.description = desc.map(|n| Some(MarkState::with_html_and_markdown(&n)));
-                }
-            }
         }
         Task::none()
     }

@@ -60,6 +60,8 @@ pub struct LauncherConfig {
     /// Since: v0.5.2
     #[serde(default = "btrue")]
     pub do_cache: bool,
+    #[serde(default)]
+    pub show_incompatible_mod_versions: bool,
 
     /// A list of Minecraft accounts logged into the launcher.
     ///
@@ -93,7 +95,8 @@ pub struct LauncherConfig {
     /// Default: `true`
     // Since: v0.4.2
     #[serde(rename = "antialiasing")]
-    pub ui_antialiasing: Option<bool>,
+    #[serde(default = "btrue")]
+    pub ui_antialiasing: bool,
     /// Many launcher window related config options.
     // Since: v0.4.2
     pub window: Option<WindowProperties>,
@@ -139,8 +142,9 @@ impl Default for LauncherConfig {
             accounts: None,
             ui_scale: None,
             do_cache: true,
+            show_incompatible_mod_versions: false,
             java_installs: Some(Vec::new()),
-            ui_antialiasing: Some(true),
+            ui_antialiasing: true,
             account_selected: None,
             window: None,
             global_settings: None,

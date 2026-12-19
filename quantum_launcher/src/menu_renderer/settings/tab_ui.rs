@@ -62,7 +62,7 @@ impl MenuLauncherSettings {
                 // widget::text("Use custom window borders and close/minimize/maximize buttons").size(12),
                 // widget::Space::with_height(5),
 
-                widget::checkbox("Antialiasing (UI) - Requires Restart", config.ui_antialiasing.unwrap_or(true))
+                widget::checkbox("Antialiasing (UI) - Requires Restart", config.ui_antialiasing)
                     .on_toggle(|n| LauncherSettingsMessage::ToggleAntialiasing(n).into()),
                 widget::text("Makes text/menus crisper. Also nudges the launcher into using your dedicated GPU for the User Interface")
                     .size(12).style(tsubtitle),

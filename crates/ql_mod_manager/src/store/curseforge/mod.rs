@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-use super::{Backend, CurseforgeNotAllowed, ModError, QueryType, SearchResult};
+use super::{Backend, CurseforgeNotAllowed, ModError, QueryType, SearchResult, delete_mods};
 use categories::get_categories;
 use ql_core::request::check_for_success;
 
@@ -32,16 +32,12 @@ const NOT_LOADED: i32 = -1;
 pub static MC_ID: AtomicI32 = AtomicI32::new(NOT_LOADED);
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct ModQuery {
-    pub data: Mod,
-}
-
-impl ModQuery {
-    pub async fn load<T: std::fmt::Display>(id: T) -> Result<Self, JsonDownloadError> {
-        let response = send_request(&format!("mods/{id}"), &HashMap::new()).await?;
-        let response: ModQuery = serde_json::from_str(&response).json(response)?;
-        Ok(response)
-    }
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+pub struct Data<T>
+where
+    T: Clone + std::fmt::Debug,
+{
+    pub data: T,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -63,6 +59,46 @@ pub struct Mod {
 }
 
 impl Mod {
+    pub async fn fetch<T: std::fmt::Display>(id: T) -> Result<Self, JsonDownloadError> {
+        let response = send_request(&format!("mods/{id}"), &HashMap::new()).await?;
+        let response: Data<Self> = serde_json::from_str(&response).json(response)?;
+        Ok(response.data)
+    }
+
+    pub async fn fetch_bulk(ids: &[Arc<str>]) -> Result<Vec<Self>, ModError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Convert to JSON Array
+        let ids: Vec<serde_json::Value> = ids
+            .iter()
+            .map(|s| s.parse::<u64>().map(serde_json::Value::from))
+            .collect::<Result<_, _>>()?;
+
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::ACCEPT,
+            HeaderValue::from_static("application/json"),
+        );
+        headers.insert(
+            "x-api-key",
+            HeaderValue::from_str(API_KEY).map_err(RequestError::from)?,
+        );
+        let response = CLIENT
+            .post("https://api.curseforge.com/v1/mods")
+            .headers(headers)
+            .json(&serde_json::json!({"modIds" : ids}))
+            .send()
+            .await
+            .map_err(RequestError::from)?;
+        check_for_success(&response)?;
+        let text = response.text().await.map_err(RequestError::from)?;
+        Ok(serde_json::from_str::<Data<Vec<Self>>>(&text)
+            .json(text)?
+            .data)
+    }
+
     async fn get_file<T: std::fmt::Display>(
         &self,
         title: Arc<str>,
@@ -70,8 +106,13 @@ impl Mod {
         version: String,
         loader: Option<&str>,
         query_type: QueryType,
-    ) -> Result<(CurseforgeFileQuery, i32), ModError> {
-        let Some(file) = (if let QueryType::Mods | QueryType::ModPacks = query_type {
+        selected_file: Option<i32>,
+    ) -> Result<(CurseforgeFile, i32), ModError> {
+        let Some(file) = (if let Some(file_id) = selected_file {
+            self.latest_files_indexes
+                .iter()
+                .find(|n| n.fileId == file_id)
+        } else if let QueryType::Mods | QueryType::ModPacks = query_type {
             if let Some(loader) = loader
                 && self
                     .iter_files(version.clone())
@@ -104,7 +145,7 @@ impl Mod {
             return Err(ModError::NoCompatibleVersionFound(title));
         };
 
-        let file_query = CurseforgeFileQuery::load(id, file.fileId).await?;
+        let file_query = CurseforgeFile::load(id, file.fileId).await?;
 
         Ok((file_query, file.fileId))
     }
@@ -179,25 +220,9 @@ pub struct CurseforgeFileIdx {
 }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct CurseforgeFileQuery {
-    pub data: CurseforgeFile,
-}
-
-impl CurseforgeFileQuery {
-    pub async fn load<T: std::fmt::Display>(
-        mod_id: T,
-        file_id: i32,
-    ) -> Result<Self, JsonDownloadError> {
-        let response =
-            send_request(&format!("mods/{mod_id}/files/{file_id}"), &HashMap::new()).await?;
-        let response: Self = serde_json::from_str(&response).json(response)?;
-        Ok(response)
-    }
-}
-
-#[derive(Deserialize, Clone, Debug)]
 #[allow(non_snake_case)]
 pub struct CurseforgeFile {
+    pub id: i32,
     pub fileName: String,
     pub downloadUrl: Option<String>,
     pub gameVersions: Vec<String>,
@@ -205,6 +230,18 @@ pub struct CurseforgeFile {
     pub fileDate: DateTime<chrono::FixedOffset>,
     pub displayName: String,
     pub fileLength: u64,
+}
+
+impl CurseforgeFile {
+    pub async fn load<T: std::fmt::Display>(
+        mod_id: T,
+        file_id: i32,
+    ) -> Result<Self, JsonDownloadError> {
+        let response =
+            send_request(&format!("mods/{mod_id}/files/{file_id}"), &HashMap::new()).await?;
+        let response: Data<Self> = serde_json::from_str(&response).json(response)?;
+        Ok(response.data)
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -218,46 +255,19 @@ pub struct Logo {
     pub url: String,
 }
 
-#[derive(Deserialize)]
-pub struct CFSearchResult {
-    pub data: Vec<Mod>,
-}
-
-impl CFSearchResult {
-    pub async fn get_from_ids(ids: &[Arc<str>]) -> Result<Self, ModError> {
-        if ids.is_empty() {
-            return Ok(Self { data: Vec::new() });
-        }
-
-        // Convert to JSON Array
-        let ids: Vec<serde_json::Value> = ids
-            .iter()
-            .map(|s| s.parse::<u64>().map(serde_json::Value::from))
-            .collect::<Result<_, _>>()?;
-
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::ACCEPT,
-            HeaderValue::from_static("application/json"),
-        );
-        headers.insert(
-            "x-api-key",
-            HeaderValue::from_str(API_KEY).map_err(RequestError::from)?,
-        );
-        let response = CLIENT
-            .post("https://api.curseforge.com/v1/mods")
-            .headers(headers)
-            .json(&serde_json::json!({"modIds" : ids}))
-            .send()
-            .await
-            .map_err(RequestError::from)?;
-        check_for_success(&response)?;
-        let text = response.text().await.map_err(RequestError::from)?;
-        Ok(serde_json::from_str(&text).json(text)?)
-    }
-}
-
 pub struct CurseforgeBackend;
+
+async fn load_files_page(
+    id: &str,
+    params: &HashMap<&str, String>,
+) -> Result<Vec<CurseforgeFile>, ModError> {
+    let response_text = send_request(&format!("mods/{id}/files"), params).await?;
+    Ok(
+        serde_json::from_str::<Data<Vec<CurseforgeFile>>>(&response_text)
+            .json(response_text)?
+            .data,
+    )
+}
 
 impl Backend for CurseforgeBackend {
     async fn search(query: super::Query, offset: usize) -> Result<SearchResult, ModError> {
@@ -305,7 +315,7 @@ impl Backend for CurseforgeBackend {
         }
 
         let response = send_request("mods/search", &params).await?;
-        let response: CFSearchResult = serde_json::from_str(&response).json(response)?;
+        let response: Data<Vec<Mod>> = serde_json::from_str(&response).json(response)?;
 
         Ok(SearchResult {
             mods: response
@@ -316,12 +326,12 @@ impl Backend for CurseforgeBackend {
                     description: n.summary,
                     downloads: n.download_count,
                     internal_name: n.slug,
-                    id: Arc::from(n.id.to_string()),
+                    id: ModId::Curseforge(Arc::from(n.id.to_string())),
                     project_type: query_type_str.to_owned(),
                     icon_url: n.logo.map(|n| n.url),
-                    backend: StoreBackendType::Curseforge,
                     gallery: n.screenshots.into_iter().map(GalleryItem::from).collect(),
                     urls: n.links.build_urls(),
+                    is_complete_info: true,
                 })
                 .collect(),
             start_time: instant,
@@ -333,14 +343,9 @@ impl Backend for CurseforgeBackend {
     }
 
     async fn get_description(id: &str) -> Result<(ModId, String), ModError> {
-        #[derive(Deserialize)]
-        struct Resp2 {
-            data: String,
-        }
-
         let map = HashMap::new();
         let description = send_request(&format!("mods/{id}/description"), &map).await?;
-        let description: Resp2 = serde_json::from_str(&description).json(description)?;
+        let description: Data<String> = serde_json::from_str(&description).json(description)?;
 
         Ok((
             ModId::Curseforge(Arc::from(id.to_string())),
@@ -353,22 +358,90 @@ impl Backend for CurseforgeBackend {
         version: &str,
         loader: Loader,
     ) -> Result<(DateTime<chrono::FixedOffset>, String), ModError> {
-        let response = ModQuery::load(id).await?;
+        let response = Mod::fetch(id).await?;
         let loader = loader.not_vanilla().map(|n| n.to_curseforge_num());
 
-        let query_type = get_query_type(response.data.class_id).await?;
+        let query_type = get_query_type(response.class_id).await?;
         let (file_query, _) = response
-            .data
             .get_file(
-                response.data.name.clone(),
+                response.name.clone(),
                 id,
                 version.to_owned(),
                 loader,
                 query_type,
+                None,
             )
             .await?;
 
-        Ok((file_query.data.fileDate, file_query.data.displayName))
+        Ok((file_query.fileDate, file_query.displayName))
+    }
+
+    async fn get_versions(
+        id: &str,
+        version_info: Option<(String, Loader)>,
+    ) -> Result<Vec<crate::store::ModVersionInfo>, ModError> {
+        let mut params = HashMap::from([
+            ("pageSize", "10000".to_owned()), // Eh who cares
+            ("pageIndex", "0".to_owned()),
+        ]);
+
+        let mc = if let Some((mc, loader)) = version_info {
+            params.insert("gameVersion", mc.clone());
+            if !loader.is_vanilla() {
+                params.insert("modLoaderType", loader.to_curseforge_num().to_owned());
+            }
+            Some(mc)
+        } else {
+            None
+        };
+
+        let response = load_files_page(id, &params).await?;
+
+        let mut out = Vec::new();
+        for file in response {
+            let compatible = mc
+                .as_deref()
+                .is_none_or(|mc| file.gameVersions.iter().any(|version| version == mc));
+
+            let check_compatibility = mc.is_some();
+            if check_compatibility && !compatible {
+                continue;
+            }
+            out.push(crate::store::ModVersionInfo {
+                id: Arc::from(file.id.to_string()),
+                name: file.displayName,
+                date_published: file.fileDate,
+                game_versions: file.gameVersions,
+                loaders: Vec::new(),
+                compatible,
+            });
+        }
+        Ok(out)
+    }
+
+    async fn download_specific_version(
+        id: &str,
+        version_id: &str,
+        instance: &ql_core::Instance,
+        sender_for_modpack: Option<Sender<GenericProgress>>,
+    ) -> Result<HashSet<CurseforgeNotAllowed>, ModError> {
+        let modid = ModId::Curseforge(Arc::from(id));
+        delete_mods(vec![modid], instance.clone(), true).await?;
+
+        let _guard = lock().await;
+        let mut downloader =
+            ModDownloader::new(instance.clone(), sender_for_modpack.as_ref()).await?;
+        downloader.selected_file = Some(version_id.parse().map_err(|_| ModError::NoFilesFound)?);
+        downloader.download(id, None).await?;
+        if let Some(config) = downloader
+            .index
+            .mods
+            .get_mut(&ModId::Curseforge(Arc::from(id)))
+        {
+            config.pinned_version = Some(version_id.to_owned());
+        }
+        downloader.index.save(instance).await?;
+        Ok(downloader.not_allowed)
     }
 
     async fn download(
@@ -396,11 +469,12 @@ impl Backend for CurseforgeBackend {
     ) -> Result<HashSet<CurseforgeNotAllowed>, ModError> {
         let _guard = lock().await;
         let mut downloader = ModDownloader::new(instance.clone(), sender).await?;
-        downloader.ensure_essential_mods().await?;
+        if !ids.is_empty() {
+            downloader.ensure_essential_mods().await?;
+        }
         downloader.query_cache.extend(
-            CFSearchResult::get_from_ids(ids)
+            Mod::fetch_bulk(ids)
                 .await?
-                .data
                 .into_iter()
                 .map(|n| (n.id.to_string(), n)),
         );
@@ -480,53 +554,52 @@ impl Backend for CurseforgeBackend {
     }
 
     async fn get_info(id: &str) -> Result<SearchMod, ModError> {
-        let query = ModQuery::load(id).await?;
+        let query = Mod::fetch(id).await?;
         Ok(SearchMod {
-            title: query.data.name,
-            description: query.data.summary,
-            downloads: query.data.download_count,
-            internal_name: query.data.slug,
-            id: Arc::from(query.data.id.to_string()),
-            project_type: get_query_type(query.data.class_id)
+            title: query.name,
+            description: query.summary,
+            downloads: query.download_count,
+            internal_name: query.slug,
+            id: ModId::Curseforge(Arc::from(query.id.to_string())),
+            project_type: get_query_type(query.class_id)
                 .await
                 .unwrap_or(QueryType::Mods)
                 .to_curseforge_str()
                 .to_owned(),
-            icon_url: query.data.logo.map(|n| n.url),
-            backend: StoreBackendType::Curseforge,
+            icon_url: query.logo.map(|n| n.url),
             gallery: query
-                .data
                 .screenshots
                 .into_iter()
                 .map(GalleryItem::from)
                 .collect(),
-            urls: query.data.links.build_urls(),
+            urls: query.links.build_urls(),
+            is_complete_info: true,
         })
     }
 
     async fn get_info_bulk(ids: &[Arc<str>]) -> Result<Vec<SearchMod>, ModError> {
-        let queries = CFSearchResult::get_from_ids(ids).await?;
-        let mut out = Vec::with_capacity(queries.data.len());
-        for query in queries.data {
+        let queries = Mod::fetch_bulk(ids).await?;
+        let mut out = Vec::with_capacity(queries.len());
+        for query in queries {
             out.push(SearchMod {
                 title: query.name,
                 description: query.summary,
                 downloads: query.download_count,
                 internal_name: query.slug,
-                id: Arc::from(query.id.to_string()),
+                id: ModId::Curseforge(Arc::from(query.id.to_string())),
                 project_type: get_query_type(query.class_id)
                     .await
                     .unwrap_or(QueryType::Mods)
                     .to_curseforge_str()
                     .to_owned(),
                 icon_url: query.logo.map(|n| n.url),
-                backend: StoreBackendType::Curseforge,
                 gallery: query
                     .screenshots
                     .into_iter()
                     .map(GalleryItem::from)
                     .collect(),
                 urls: query.links.build_urls(),
+                is_complete_info: true,
             });
         }
 
@@ -589,12 +662,7 @@ pub async fn send_request(
 const API_KEY: &str = "$2a$10$2SyApFh1oojq/d6z8axjRO6I8yrWI8.m0BTJ20vXNTWfy2O0X5Zsa";
 
 pub async fn get_mc_id() -> Result<i32, ModError> {
-    #[derive(Deserialize)]
-    struct Response {
-        data: Vec<Game>,
-    }
-
-    #[derive(Deserialize)]
+    #[derive(Deserialize, Debug, Clone)]
     struct Game {
         id: i32,
         name: String,
@@ -606,7 +674,7 @@ pub async fn get_mc_id() -> Result<i32, ModError> {
         let params = HashMap::new();
 
         let response = send_request("games", &params).await?;
-        let response: Response = serde_json::from_str(&response).json(response)?;
+        let response: Data<Vec<Game>> = serde_json::from_str(&response).json(response)?;
 
         let Some(minecraft) = response
             .data

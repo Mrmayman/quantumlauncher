@@ -8,85 +8,90 @@ use std::{
     path::Path,
 };
 
-pub async fn delete_mods(ids: Vec<ModId>, instance: Instance) -> Result<Vec<ModId>, ModError> {
+pub async fn delete_mods(
+    ids: Vec<ModId>,
+    instance: Instance,
+    delete_orphaned: bool,
+) -> Result<Vec<ModId>, ModError> {
     let _guard = lock().await;
 
     if ids.is_empty() {
         return Ok(ids);
     }
 
-    info!("Deleting content:");
     let version_json = VersionDetails::load(&instance).await?;
     let mut index = ModIndex::load(&instance).await?;
     let dirs = DirStructure::new(instance.clone(), &version_json).await?;
 
     // Let's say we delete `DeletedMod`
     for id in &ids {
-        pt!("Deleting: {id:?}");
+        if delete_orphaned {
+            // `ParentMod` depends on `DeletedMod`,
+            // so we need to remove `DeletedMod` from its dependencies
+            let dependents = if let Some(mod_info) = index.mods.get(id) {
+                mod_info.dependents.clone()
+            } else {
+                HashSet::new()
+            };
 
-        // `ParentMod` depends on `DeletedMod`,
-        // so we need to remove `DeletedMod` from its dependencies
-        let dependents = if let Some(mod_info) = index.mods.get(id) {
-            mod_info.dependents.clone()
-        } else {
-            HashSet::new()
-        };
-
-        for dependent in &dependents {
-            if let Some(dependent_info) = index.mods.get_mut(dependent) {
-                dependent_info.dependencies.remove(id);
+            for dependent in &dependents {
+                if let Some(dependent_info) = index.mods.get_mut(dependent) {
+                    dependent_info.dependencies.remove(id);
+                }
             }
         }
 
         delete_mod(&mut index, id, &dirs).await?;
     }
 
-    let mut has_been_removed;
-    loop {
-        has_been_removed = false;
-        let mut removed_dependents_map = HashMap::new();
+    if delete_orphaned {
+        let mut has_been_removed;
+        loop {
+            has_been_removed = false;
+            let mut removed_dependents_map = HashMap::new();
 
-        // `DeletedMod` depends on `ChildMod` but nothing else does
-        // so `ChildMod` is useless now
-        for (mod_id, mod_info) in &index.mods {
-            if !mod_info.manually_installed {
-                let mut removed_dependents = HashSet::new();
-                for dependent in &mod_info.dependents {
-                    if !index.mods.contains_key(dependent) {
-                        removed_dependents.insert(dependent.clone());
+            // `DeletedMod` depends on `ChildMod` but nothing else does
+            // so `ChildMod` is useless now
+            for (mod_id, mod_info) in &index.mods {
+                if !mod_info.manually_installed {
+                    let mut removed_dependents = HashSet::new();
+                    for dependent in &mod_info.dependents {
+                        if !index.mods.contains_key(dependent) {
+                            removed_dependents.insert(dependent.clone());
+                        }
                     }
+                    removed_dependents_map.insert(mod_id.clone(), removed_dependents);
                 }
-                removed_dependents_map.insert(mod_id.clone(), removed_dependents);
             }
-        }
 
-        for (id, removed_dependents) in removed_dependents_map {
-            if let Some(mod_info) = index.mods.get_mut(&id) {
-                for dependent in removed_dependents {
-                    has_been_removed = true;
-                    mod_info.dependents.remove(&dependent);
+            for (id, removed_dependents) in removed_dependents_map {
+                if let Some(mod_info) = index.mods.get_mut(&id) {
+                    for dependent in removed_dependents {
+                        has_been_removed = true;
+                        mod_info.dependents.remove(&dependent);
+                    }
+                } else {
+                    err!("Dependent {id:?} does not exist");
                 }
-            } else {
-                err!("Dependent {id:?} does not exist");
             }
-        }
 
-        let mut orphaned_mods = HashSet::new();
+            let mut orphaned_mods = HashSet::new();
 
-        for (mod_id, mod_info) in &index.mods {
-            if !mod_info.manually_installed && mod_info.dependents.is_empty() {
-                pt!("Deleting dependency: {}", mod_info.name);
-                orphaned_mods.insert(mod_id.clone());
+            for (mod_id, mod_info) in &index.mods {
+                if !mod_info.manually_installed && mod_info.dependents.is_empty() {
+                    pt!("Deleting dependency: {}", mod_info.name);
+                    orphaned_mods.insert(mod_id.clone());
+                }
             }
-        }
 
-        for orphan in orphaned_mods {
-            has_been_removed = true;
-            delete_mod(&mut index, &orphan, &dirs).await?;
-        }
+            for orphan in orphaned_mods {
+                has_been_removed = true;
+                delete_mod(&mut index, &orphan, &dirs).await?;
+            }
 
-        if !has_been_removed {
-            break;
+            if !has_been_removed {
+                break;
+            }
         }
     }
 
@@ -96,21 +101,22 @@ pub async fn delete_mods(ids: Vec<ModId>, instance: Instance) -> Result<Vec<ModI
 }
 
 async fn delete_mod(index: &mut ModIndex, id: &ModId, dirs: &DirStructure) -> Result<(), ModError> {
-    if let Some(mod_info) = index.mods.remove(id) {
-        let Some(content_dir) = dirs.get(mod_info.project_type) else {
-            debug_assert!(false, "modpack ended up in mod index");
-            return Ok(());
-        };
-        for file in &mod_info.files {
-            if mod_info.enabled {
-                delete_file(content_dir, &file.filename).await?;
-            } else {
-                delete_file(content_dir, &format!("{}.disabled", file.filename)).await?;
-            }
+    let Some(mod_info) = index.mods.remove(id) else {
+        return Ok(());
+    };
+    pt!("Deleting {}", mod_info.name);
+    let Some(content_dir) = dirs.get(mod_info.project_type) else {
+        debug_assert!(false, "modpack ended up in mod index");
+        return Ok(());
+    };
+    for file in &mod_info.files {
+        if mod_info.enabled {
+            delete_file(content_dir, &file.filename).await?;
+        } else {
+            delete_file(content_dir, &format!("{}.disabled", file.filename)).await?;
         }
-    } else {
-        err!("Deleted content does not exist");
     }
+
     Ok(())
 }
 

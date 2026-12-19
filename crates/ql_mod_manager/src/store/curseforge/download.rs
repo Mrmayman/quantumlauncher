@@ -12,7 +12,7 @@ use ql_core::{
 use crate::store::{
     CurseforgeNotAllowed, DirStructure, ModConfig, ModError, ModFile, ModId, ModIndex, QueryType,
     StoreBackendType,
-    curseforge::{ModQuery, get_query_type},
+    curseforge::{CurseforgeFile, get_query_type},
     install_modpack,
 };
 
@@ -29,6 +29,7 @@ pub struct ModDownloader<'a> {
     pub not_allowed: HashSet<CurseforgeNotAllowed>,
     already_installed: HashSet<String>,
     pub sender: Option<&'a Sender<GenericProgress>>,
+    pub selected_file: Option<i32>,
 }
 
 impl<'a> ModDownloader<'a> {
@@ -48,6 +49,7 @@ impl<'a> ModDownloader<'a> {
             query_cache: HashMap::new(),
             not_allowed: HashSet::new(),
             sender,
+            selected_file: None,
         })
     }
 
@@ -63,6 +65,7 @@ impl<'a> ModDownloader<'a> {
             already_installed: HashSet::new(),
             query_cache: HashMap::new(),
             sender: None,
+            selected_file: None,
             not_allowed: HashSet::new(),
         })
     }
@@ -81,10 +84,11 @@ impl<'a> ModDownloader<'a> {
                 self.version.clone(),
                 self.loader,
                 query_type,
+                self.selected_file,
             )
             .await?;
 
-        file_query.0.data.downloadUrl.ok_or(ModError::NoFilesFound)
+        file_query.0.downloadUrl.ok_or(ModError::NoFilesFound)
     }
 
     pub async fn download(&mut self, id: &str, dependent: Option<&str>) -> Result<(), ModError> {
@@ -128,20 +132,25 @@ impl<'a> ModDownloader<'a> {
 
         let query_type = get_query_type(response.class_id).await?;
 
-        let (file_query, file_id) = response
-            .get_file(
-                response.name.clone(),
-                id,
-                self.version.clone(),
-                self.loader,
-                query_type,
-            )
-            .await?;
+        let (file_query, file_id) = if let Some(file_id) = self.selected_file {
+            (CurseforgeFile::load(id, file_id).await?, file_id)
+        } else {
+            response
+                .get_file(
+                    response.name.clone(),
+                    id,
+                    self.version.clone(),
+                    self.loader,
+                    query_type,
+                    None,
+                )
+                .await?
+        };
 
-        let filename = file_query.data.fileName.clone();
+        let filename = file_query.fileName.clone();
         pt!("File: {}", filename.bright_black());
 
-        let Some(url) = file_query.data.downloadUrl.clone() else {
+        let Some(url) = file_query.downloadUrl.clone() else {
             self.not_allowed.insert(CurseforgeNotAllowed {
                 name: response.name.clone(),
                 slug: response.slug.clone(),
@@ -173,13 +182,13 @@ impl<'a> ModDownloader<'a> {
             return Ok(());
         };
 
-        let file_dir = dir.join(&file_query.data.fileName);
+        let file_dir = dir.join(&file_query.fileName);
         download(&url).user_agent_ql().path(&file_dir).await?;
 
         let id_str = response.id.to_string();
         let id_mod = ModId::Curseforge(Arc::from(id_str));
 
-        for dependency in &file_query.data.dependencies {
+        for dependency in &file_query.dependencies {
             let dep_id = dependency.modId.to_string();
             Box::pin(self.download(&dep_id, Some(id))).await?;
         }
@@ -211,17 +220,18 @@ impl<'a> ModDownloader<'a> {
         dependent: Option<&str>,
         response: &Mod,
         project_type: QueryType,
-        file_query: super::CurseforgeFileQuery,
+        file: CurseforgeFile,
         url: String,
         id_mod: &ModId,
     ) {
         self.index.mods.insert(
             id_mod.clone(),
             ModConfig {
+                pinned_version: None,
                 name: response.name.clone(),
                 manually_installed: dependent.is_none(),
-                installed_version: file_query.data.displayName.clone(),
-                version_release_time: file_query.data.fileDate,
+                installed_version: file.displayName.clone(),
+                version_release_time: file.fileDate,
                 enabled: true,
                 description: response.summary.clone(),
                 icon_url: response.logo.clone().map(|n| n.url),
@@ -229,18 +239,16 @@ impl<'a> ModDownloader<'a> {
                 project_id: id_mod.clone(),
                 files: vec![ModFile {
                     url,
-                    filename: file_query.data.fileName,
+                    filename: file.fileName,
                     primary: true,
                 }],
-                supported_versions: file_query
-                    .data
+                supported_versions: file
                     .gameVersions
                     .iter()
                     .filter(|n| n.contains('.'))
                     .cloned()
                     .collect(),
-                dependencies: file_query
-                    .data
+                dependencies: file
                     .dependencies
                     .into_iter()
                     .map(|n| ModId::Curseforge(Arc::from(n.modId.to_string())))
@@ -274,9 +282,9 @@ impl<'a> ModDownloader<'a> {
         Ok(if let Some(r) = self.query_cache.get(id) {
             r.clone()
         } else {
-            let query = ModQuery::load(id).await?;
-            self.query_cache.insert(id.to_owned(), query.data.clone());
-            query.data
+            let query = Mod::fetch(id).await?;
+            self.query_cache.insert(id.to_owned(), query.clone());
+            query
         })
     }
 }

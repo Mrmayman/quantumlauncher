@@ -5,6 +5,7 @@ use std::{
     time::Instant,
 };
 
+use chrono::DateTime;
 use ql_core::{Instance, IntoIoError, IoError, Loader, json::VersionDetails};
 use serde::{Deserialize, Serialize};
 use tokio::fs;
@@ -242,19 +243,24 @@ pub struct SearchMod {
     pub downloads: usize,
     pub internal_name: String,
     pub project_type: String,
-    pub id: Arc<str>,
+    pub id: ModId,
     pub icon_url: Option<String>,
-    pub backend: StoreBackendType,
 
     pub gallery: Vec<GalleryItem>,
     pub urls: Vec<(UrlKind, String)>,
+    /// If `false`, some things like `gallery` and `urls` are unpopulated.
+    /// Get the full info using [`super::get_info`] or [`super::get_info_bulk`].
+    pub is_complete_info: bool,
 }
 
-impl SearchMod {
-    #[must_use]
-    pub fn get_id(&self) -> ModId {
-        ModId::from_pair(&self.id, self.backend)
-    }
+#[derive(Clone, Debug)]
+pub struct ModVersionInfo {
+    pub id: Arc<str>,
+    pub name: String,
+    pub date_published: DateTime<chrono::FixedOffset>,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub compatible: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

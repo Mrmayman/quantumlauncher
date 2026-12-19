@@ -96,7 +96,7 @@ impl Launcher {
                 Err(err) => self.set_error(err),
             },
             LauncherSettingsMessage::ToggleAntialiasing(t) => {
-                self.config.ui_antialiasing = Some(t);
+                self.config.ui_antialiasing = t;
             }
             LauncherSettingsMessage::ToggleWindowSize(t) => {
                 self.config.c_window().save_window_size = t;
@@ -114,6 +114,9 @@ impl Launcher {
             }
             LauncherSettingsMessage::ToggleCaching(t) => {
                 self.config.do_cache = t;
+            }
+            LauncherSettingsMessage::ToggleIncompatibleModVersions(t) => {
+                self.config.show_incompatible_mod_versions = t;
             }
             LauncherSettingsMessage::AfterLaunchBehaviorChanged(behavior) => {
                 self.config.ui.get_or_insert_default().after_game_opens = behavior;

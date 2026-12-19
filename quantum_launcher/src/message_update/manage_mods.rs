@@ -8,8 +8,8 @@ use std::{collections::HashSet, path::PathBuf};
 use crate::state::{
     AutoSaveKind, ExportModsTextMessage, InfoMessage, InfoMessageKind, Launcher,
     ManageJarModsMessage, ManageModsMessage, MenuCurseforgeManualDownload, MenuEditJarMods,
-    MenuEditMods, MenuEditModsModal, MenuExportModsText, Message, ProgressBar, SelectedState,
-    State,
+    MenuEditMods, MenuEditModsModal, MenuExportModsText, MenuModDescription, Message, ProgressBar,
+    SelectedState, State,
 };
 
 impl Launcher {
@@ -17,6 +17,12 @@ impl Launcher {
         match msg {
             ManageModsMessage::Open => return self.go_to_edit_mods_menu(None),
 
+            ManageModsMessage::OpenDetails(id) => {
+                let (menu, task) =
+                    MenuModDescription::load(id, None, None, ManageModsMessage::Open.into());
+                self.state = State::ModDescription(menu);
+                return task;
+            }
             ManageModsMessage::AddFileDone(Err(err))
             | ManageModsMessage::DeleteFinished(Err(err))
             | ManageModsMessage::IndexLoaded(Err(err))
@@ -163,18 +169,20 @@ impl Launcher {
 
             ManageModsMessage::UpdatePerform => return self.apply_mod_updates(),
             ManageModsMessage::UpdatePerformDone(Ok((file, should_write_changelog))) => {
-                if let State::EditMods(menu) = &mut self.state {
-                    menu.updates.available.clear();
-                    menu.ui_state.info_message = if let Some(file) = file {
-                        Some(InfoMessage {
-                            text: format!("{} written to disk", file.filename),
-                            kind: InfoMessageKind::AtPath(file.path),
-                        })
-                    } else {
-                        should_write_changelog
-                            .then(|| InfoMessage::error("Changelog was not written to disk"))
-                    };
-                }
+                let info_message = if let Some(file) = file {
+                    Some(InfoMessage {
+                        text: format!("{} written to disk", file.filename),
+                        kind: InfoMessageKind::AtPath(file.path),
+                    })
+                } else {
+                    should_write_changelog
+                        .then(|| InfoMessage::error("Changelog was not written to disk"))
+                };
+
+                // The updater writes a fresh mod_index.json and may replace
+                // files on disk. Rebuild this menu immediately so its indexed
+                // entries and local-file scan cannot show stale duplicates.
+                return self.go_to_edit_mods_menu(info_message);
             }
 
             ManageModsMessage::UpdateCheck => {
@@ -205,14 +213,14 @@ impl Launcher {
 
                             menu.updates.available = updates
                                 .into_iter()
-                                .map(|(id, title)| {
+                                .map(|update| {
                                     let enabled = menu
                                         .file_data
                                         .mod_index
                                         .mods
-                                        .get(&id)
+                                        .get(&update.id)
                                         .is_none_or(|n| n.enabled);
-                                    (id, title, enabled)
+                                    (update, enabled)
                                 })
                                 .collect();
                         }
@@ -224,7 +232,7 @@ impl Launcher {
             }
             ManageModsMessage::UpdateCheckToggle(idx, t) => {
                 if let State::EditMods(menu) = &mut self.state
-                    && let Some((_, _, b)) = menu.updates.available.get_mut(idx)
+                    && let Some((_, b)) = menu.updates.available.get_mut(idx)
                 {
                     *b = t;
                 }
@@ -328,6 +336,28 @@ impl Launcher {
                     |n| Message::Done(n.strerr()),
                 );
             }
+            ManageModsMessage::TogglePin(id) => {
+                let instance = self.selected_instance.clone().unwrap();
+                let index = if let State::EditMods(menu) = &mut self.state {
+                    if let Some(config) = menu.file_data.mod_index.mods.get_mut(&id) {
+                        config.pinned_version = if config.pinned_version.is_some() {
+                            None
+                        } else {
+                            Some(config.installed_version.clone())
+                        };
+                    }
+                    menu.file_data.mod_index.clone()
+                } else {
+                    return Task::none();
+                };
+                return Task::perform(
+                    async move {
+                        let mut index = index;
+                        index.save(&instance).await
+                    },
+                    |n| Message::Done(n.strerr()),
+                );
+            }
             ManageModsMessage::ToggleOneLocal(local) => {
                 if let State::EditMods(menu) = &mut self.state {
                     menu.toggle_local_mods_in_ui(std::slice::from_ref(&local));
@@ -351,7 +381,7 @@ impl Launcher {
                 .available
                 .clone()
                 .into_iter()
-                .map(|(id, version, _)| (id, version))
+                .map(|(u, _)| u)
                 .collect();
             let write_changelog = self.config.c_persistent().write_mod_update_changelog;
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -464,7 +494,7 @@ impl Launcher {
             .collect();
 
         Task::perform(
-            ql_mod_manager::store::delete_mods(ids, selected_instance),
+            ql_mod_manager::store::delete_mods(ids, selected_instance, true),
             |n| ManageModsMessage::DeleteFinished(n.strerr()).into(),
         )
     }
@@ -890,6 +920,7 @@ impl ManageModsMessage {
             | ManageModsMessage::AddFileDone(_)
             | ManageModsMessage::ToggleSelected
             | ManageModsMessage::ToggleOne(_)
+            | ManageModsMessage::TogglePin(_)
             | ManageModsMessage::ToggleOneLocal(_) => true,
 
             ManageModsMessage::SelectEnsure(_, _, _)
@@ -907,6 +938,7 @@ impl ManageModsMessage {
             | ManageModsMessage::SetModal(_)
             | ManageModsMessage::AddFileSelected(_, _, _)
             | ManageModsMessage::CurseforgeManualToggleDelete(_)
+            | ManageModsMessage::OpenDetails(_)
             | ManageModsMessage::SetInfoMessage(_) => false,
         }
     }

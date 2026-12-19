@@ -9,10 +9,7 @@ use ql_mod_manager::store::{Category, ModId, QueryType, SearchMod, StoreBackendT
 
 use crate::{
     icons,
-    menu_renderer::{
-        Column, Element, barthin, button_with_icon, mods::description::view_project_description,
-        tooltip, tsubtitle,
-    },
+    menu_renderer::{ Column, Element, barthin, button_with_icon, tooltip, tsubtitle},
     state::{
         ImageState, InstallModsMessage, ManageModsMessage, MenuModsDownload, Message,
         ModCategoryState, ModOperation,
@@ -219,15 +216,13 @@ impl MenuModsDownload {
         images: &'a ImageState,
         backend: StoreBackendType,
     ) -> Element<'a> {
-        let is_installed = self.mod_index.mods.contains_key(&hit.get_id())
+        let is_installed = self.mod_index.mods.contains_key(&hit.id)
             || self
                 .mod_index
                 .mods
                 .values()
                 .any(|n| n.name == hit.title && n.project_source != backend);
-        let is_downloading = self
-            .mods_download_in_progress
-            .contains_key(&ModId::from_pair(&hit.id, backend));
+        let is_downloading = self.mods_download_in_progress.contains_key(&hit.id);
 
         let action_button: Element = action_button(i, hit, is_installed, is_downloading);
 
@@ -255,31 +250,37 @@ impl MenuModsDownload {
             .height(MOD_HEIGHT)
             .width(Length::Fill)
             .padding(0)
-            .on_press(InstallModsMessage::Click(i).into())
+            .on_press(InstallModsMessage::DescriptionOpen(i).into())
         )
         .spacing(5)
         .into()
     }
 
     pub fn view<'a>(&'a self, images: &'a ImageState, tick_timer: usize) -> Element<'a> {
-        // If we opened a mod (`self.opened_mod`) then
-        // render the mod description page.
-        // else render the main store page.
-        let (Some(selection), Some(results)) = (self.opened_mod, &self.results) else {
-            return self.view_main(images, tick_timer);
-        };
-        let Some(hit) = results.mods.get(selection) else {
-            return self.view_main(images, tick_timer);
-        };
-        // If a specific mod was selected, show the mod description page
-        view_project_description(
-            Ok::<_, &str>(&self.description),
-            self.backend,
-            InstallModsMessage::BackToMainScreen,
-            hit,
-            images,
-            tick_timer,
-        )
+        if let Some(description) = &self.description_menu {
+            return description.view(images, tick_timer);
+        }
+
+        self.view_main(images, tick_timer)
+
+        // view_project_description(ProjectDescriptionArgs {
+        //     description: Ok::<_, &str>(&self.description),
+        //     backend: self.backend,
+        //     back_msg: InstallModsMessage::BackToMainScreen.into(),
+        //     hit,
+        //     images,
+        //     tick_timer,
+        //     versions: self.version_list.versions.as_ref(),
+        //     selected_version: self.version_list.selected.as_deref(),
+        //     version_game_filter: self.version_list.filter_game.as_deref(),
+        //     version_loader_filter: self.version_list.filter_loader.as_deref(),
+        //     versions_only: self.version_list.show_all,
+        //     version_msg: |version| InstallModsMessage::SelectVersion(version).into(),
+        //     download_version_msg: |version| InstallModsMessage::DownloadVersion(version).into(),
+        //     game_filter_msg: |filter| InstallModsMessage::SetVersionGameFilter(filter).into(),
+        //     loader_filter_msg: |filter| InstallModsMessage::SetVersionLoaderFilter(filter).into(),
+        //     selected_tab: self.version_list.selected_tab,
+        // })
     }
 }
 

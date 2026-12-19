@@ -192,6 +192,7 @@ impl VersionDetails {
     #[must_use]
     pub fn get_id(&self) -> Cow<'_, str> {
         let id = self.id.strip_suffix("-lwjgl3").unwrap_or(&self.id);
+        let id = id.strip_suffix("-unobf").unwrap_or(id);
 
         normalize_game_id(id)
     }
@@ -214,7 +215,9 @@ impl VersionDetails {
 }
 
 fn normalize_game_id(id: &str) -> Cow<'_, str> {
-    if !id.starts_with('2') {
+    // New Minecraft naming scheme (post 2026)
+    // YY.N, eg: 26.1
+    if !(id.starts_with('2') && id.chars().nth(2).is_some_and(|n| n == '.')) {
         return Cow::Borrowed(id);
     }
     let is_malformed_snapshot = id.contains("-snap") && !id.contains("-snapshot-");

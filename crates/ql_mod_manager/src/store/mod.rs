@@ -31,17 +31,16 @@ pub use modrinth::ModrinthBackend;
 pub use recommended::{RECOMMENDED_MODS, RecommendedMod};
 pub use toggle::{flip_filename, toggle_mods, toggle_mods_local};
 pub use types::{
-    Category, CurseforgeNotAllowed, DirStructure, LocalMod, Query, QueryType, SearchMod,
-    SearchResult, SelectedMod, StoreBackendType,
+    Category, CurseforgeNotAllowed, DirStructure, LocalMod, ModVersionInfo, Query, QueryType,
+    SearchMod, SearchResult, SelectedMod, StoreBackendType,
 };
-pub use update::{ChangelogFile, apply_updates, check_for_updates};
+pub use update::{ChangelogFile, UpdateRecord, apply_updates, check_for_updates};
 
 #[allow(async_fn_in_trait)]
 pub trait Backend {
     /// # Takes in
-    /// - Query information,
+    /// - [`Query`] information,
     /// - Offset from the start (how far you scrolled down)
-    /// - Query type (Mod/Resource Pack/Shader/...)
     ///
     /// Returns a search result containing a list of matching items
     ///
@@ -68,6 +67,22 @@ pub trait Backend {
         loader: Loader,
     ) -> Result<(DateTime<chrono::FixedOffset>, String), ModError>;
 
+    /// Gets list of downloadable versions of a mod.
+    ///
+    /// Pass `version_info` with your Minecraft version and mod loader,
+    /// to filter the results to only those compatible with your game.
+    /// Pass `None` to get all versions.
+    async fn get_versions(
+        id: &str,
+        version_info: Option<(String, Loader)>,
+    ) -> Result<Vec<ModVersionInfo>, ModError>;
+
+    async fn download_specific_version(
+        id: &str,
+        version_id: &str,
+        instance: &Instance,
+        sender_for_modpack: Option<Sender<GenericProgress>>,
+    ) -> Result<HashSet<CurseforgeNotAllowed>, ModError>;
     /// Downloads a single mod to the `instance`.
     ///
     /// Optionally takes in a `sender` to use if it's a modpack.
@@ -175,6 +190,37 @@ pub async fn download_mod(
     match id {
         ModId::Modrinth(n) => ModrinthBackend::download(n, instance, sender).await,
         ModId::Curseforge(n) => CurseforgeBackend::download(n, instance, sender).await,
+    }
+}
+
+pub async fn download_mod_version(
+    id: &ModId,
+    version_id: &str,
+    instance: &Instance,
+    sender: Option<Sender<GenericProgress>>,
+) -> Result<HashSet<CurseforgeNotAllowed>, ModError> {
+    match id {
+        ModId::Modrinth(n) => {
+            ModrinthBackend::download_specific_version(n, version_id, instance, sender).await
+        }
+        ModId::Curseforge(n) => {
+            CurseforgeBackend::download_specific_version(n, version_id, instance, sender).await
+        }
+    }
+}
+
+/// Gets list of downloadable versions of a mod.
+///
+/// Pass `version_info` with your Minecraft version and mod loader,
+/// to filter the results to only those compatible with your game.
+/// Pass `None` to get all versions.
+pub async fn get_versions(
+    id: &ModId,
+    version_info: Option<(String, Loader)>,
+) -> Result<Vec<ModVersionInfo>, ModError> {
+    match id {
+        ModId::Modrinth(n) => ModrinthBackend::get_versions(n, version_info).await,
+        ModId::Curseforge(n) => CurseforgeBackend::get_versions(n, version_info).await,
     }
 }
 

@@ -13,10 +13,12 @@ use versions::ModVersion;
 
 use crate::{
     rate_limiter::{RATE_LIMITER, lock},
-    store::{Category, ModId, QueryType, SearchMod, StoreBackendType, types::GalleryItem},
+    store::{
+        Category, ModId, ModVersionInfo, QueryType, SearchMod, StoreBackendType, types::GalleryItem,
+    },
 };
 
-use super::{Backend, CurseforgeNotAllowed, ModError, Query, SearchResult};
+use super::{Backend, CurseforgeNotAllowed, ModError, Query, SearchResult, delete_mods};
 
 mod download;
 mod info;
@@ -43,9 +45,8 @@ impl Backend for ModrinthBackend {
                     downloads: entry.downloads,
                     internal_name: entry.slug,
                     project_type: entry.project_type,
-                    id: entry.project_id,
+                    id: ModId::Modrinth(entry.project_id),
                     icon_url: entry.icon_url,
-                    backend: StoreBackendType::Modrinth,
                     gallery: entry
                         .gallery
                         .into_iter()
@@ -56,6 +57,7 @@ impl Backend for ModrinthBackend {
                         })
                         .collect(),
                     urls: Vec::new(),
+                    is_complete_info: false, // Lacking urls
                 })
                 .collect(),
             start_time: instant,
@@ -77,7 +79,7 @@ impl Backend for ModrinthBackend {
         version: &str,
         loader: Loader,
     ) -> Result<(DateTime<chrono::FixedOffset>, String), ModError> {
-        let download_info = ModVersion::download(id).await?;
+        let download_info = ModVersion::download_all(id).await?;
         let version = version.to_owned();
 
         let mut download_versions: Vec<ModVersion> = download_info
@@ -105,6 +107,50 @@ impl Backend for ModrinthBackend {
             download_version.date_published,
             download_version.version_number,
         ))
+    }
+
+    async fn get_versions(
+        id: &str,
+        version_info: Option<(String, Loader)>,
+    ) -> Result<Vec<ModVersionInfo>, ModError> {
+        let versions = ModVersion::download_all(id).await?;
+        Ok(versions
+            .into_iter()
+            .filter_map(|v| {
+                let compatible = version_info.as_ref().is_none_or(|(installed_ver, loader)| {
+                    v.game_versions.iter().any(|ver| ver == installed_ver)
+                        && (loader.is_vanilla()
+                            || v.loaders.iter().any(|n| n == loader.to_modrinth_str()))
+                });
+                let visible = version_info.is_none() || compatible;
+                visible.then_some(ModVersionInfo {
+                    id: v.id,
+                    name: v.name.to_string(),
+                    date_published: v.date_published,
+                    game_versions: v.game_versions,
+                    loaders: v.loaders,
+                    compatible,
+                })
+            })
+            .collect())
+    }
+
+    async fn download_specific_version(
+        id: &str,
+        version_id: &str,
+        instance: &Instance,
+        sender_for_modpack: Option<Sender<GenericProgress>>,
+    ) -> Result<HashSet<CurseforgeNotAllowed>, ModError> {
+        let modid = ModId::Modrinth(Arc::from(id));
+        delete_mods(vec![modid], instance.clone(), true).await?;
+
+        let _guard = lock().await;
+        let mut downloader = download::ModDownloader::new(instance, sender_for_modpack).await?;
+        downloader
+            .download_version(id.into(), None, true, version_id)
+            .await?;
+        downloader.index.save(instance).await?;
+        Ok(HashSet::new())
     }
 
     async fn download(
@@ -243,10 +289,10 @@ impl Backend for ModrinthBackend {
             downloads: info.downloads,
             internal_name: info.slug,
             project_type: info.project_type,
-            id: info.id,
+            id: ModId::Modrinth(info.id),
             icon_url: info.icon_url,
-            backend: StoreBackendType::Modrinth,
             gallery: info.gallery.into_iter().map(GalleryItem::from).collect(),
+            is_complete_info: true,
         })
     }
 
@@ -263,10 +309,10 @@ impl Backend for ModrinthBackend {
                     downloads: info.downloads,
                     internal_name: info.slug,
                     project_type: info.project_type,
-                    id: info.id,
+                    id: ModId::Modrinth(info.id),
                     icon_url: info.icon_url,
-                    backend: StoreBackendType::Modrinth,
                     gallery: info.gallery.into_iter().map(GalleryItem::from).collect(),
+                    is_complete_info: true,
                 }
             })
             .collect())

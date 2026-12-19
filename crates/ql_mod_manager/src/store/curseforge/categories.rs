@@ -8,12 +8,9 @@ use serde::Deserialize;
 
 use crate::store::ModError;
 
-use super::{get_mc_id, send_request};
+use super::{Data, get_mc_id, send_request};
 
-#[derive(Deserialize, Clone, Debug)]
-pub struct Categories {
-    pub data: Vec<CfCategory>,
-}
+type Categories = Data<Vec<CfCategory>>;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]

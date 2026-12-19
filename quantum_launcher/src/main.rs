@@ -249,7 +249,7 @@ fn main() {
             antialiasing: config
                 .as_ref()
                 .ok()
-                .and_then(|n| n.ui_antialiasing)
+                .map(|n| n.ui_antialiasing)
                 .unwrap_or(true),
             ..Default::default()
         })

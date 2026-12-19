@@ -173,7 +173,7 @@ impl Launcher {
             menu
         } else {
             let round = !self.config.uses_system_decorations();
-            widget::Column::new()
+            column![]
                 .push_maybe({
                     let maximized = self.window_state.is_maximized;
                     let custom_decor = widget::mouse_area(
@@ -245,18 +245,14 @@ impl Launcher {
             WindowMessage::ClickMinimize.into(),
         );
         if right {
-            widget::Row::new()
+            row![]
                 .push(widget::horizontal_space())
                 .push(wmin)
                 .push(wmax)
                 .push(wcls)
                 .push(wcls_space)
         } else {
-            widget::Row::new()
-                .push(wcls_space)
-                .push(wcls)
-                .push(wmax)
-                .push(wmin)
+            row![].push(wcls_space).push(wcls).push(wmax).push(wmin)
         }
     }
 }
@@ -277,7 +273,7 @@ impl Launcher {
         column![widget::container(view).padding(1)].padding(2),
         row![
             // Left
-            widget::Column::new()
+            column![]
                 .push(m(
                     (10, 10),
                     Interaction::ResizingDiagonallyDown,
@@ -306,7 +302,7 @@ impl Launcher {
                     Direction::South
                 )
             ],
-            widget::Column::new()
+            column![]
                 .push(m(
                     (10, 10),
                     Interaction::ResizingDiagonallyUp,

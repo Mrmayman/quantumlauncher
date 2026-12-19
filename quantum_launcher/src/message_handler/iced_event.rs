@@ -383,7 +383,7 @@ impl Launcher {
             | State::ModDescription(_) => {
                 ret_to_mods = true;
             }
-            State::ModsDownload(menu) if menu.opened_mod.is_some() => {
+            State::ModsDownload(menu) if menu.description_menu.is_some() => {
                 ret_to_mod_store = true;
             }
             State::ModsDownload(menu) if menu.mods_download_in_progress.is_empty() => {
@@ -419,8 +419,7 @@ impl Launcher {
                 return (true, self.go_to_edit_mods_menu(None));
             }
             if ret_to_mod_store && let State::ModsDownload(menu) = &mut self.state {
-                menu.opened_mod = None;
-                menu.description = None;
+                menu.description_menu = None;
                 return (
                     true,
                     iced::widget::scrollable::scroll_to(

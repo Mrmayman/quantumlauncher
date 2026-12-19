@@ -25,12 +25,12 @@ use ql_core::{
 use ql_mod_manager::{
     loaders::{fabric, paper::PaperVersion},
     store::{
-        Category, CurseforgeNotAllowed, LocalMod, ModId, ModIndex, QueryType, RecommendedMod,
-        SearchMod, SearchResult, StoreBackendType,
+        self, Category, CurseforgeNotAllowed, LocalMod, ModId, ModIndex, ModVersionInfo, QueryType,
+        RecommendedMod, SearchMod, SearchResult, StoreBackendType,
     },
 };
 
-use super::{LaunchTab, LauncherSettingsTab, LicenseTab, Res};
+use super::{LaunchTab, LauncherSettingsTab, LicenseTab, ModDescriptionTab, Res};
 
 #[derive(Debug, Clone)]
 pub enum InstallFabricMessage {
@@ -126,13 +126,14 @@ pub enum ManageModsMessage {
 
     ToggleSelected,
     ToggleOne(ModId),
+    TogglePin(ModId),
     ToggleOneLocal(LocalMod),
 
     UpdateCheck,
-    UpdateCheckResult(Res<Vec<(ModId, String)>>),
+    UpdateCheckResult(Res<Vec<store::UpdateRecord>>),
     UpdateCheckToggle(usize, bool),
     UpdatePerform,
-    UpdatePerformDone(Res<(Option<ql_mod_manager::store::ChangelogFile>, bool)>),
+    UpdatePerformDone(Res<(Option<store::ChangelogFile>, bool)>),
     SetInfoMessage(Option<InfoMessage>),
 
     /// Add a mod, preset or modpack to the current instance.
@@ -146,7 +147,7 @@ pub enum ManageModsMessage {
     RightClick(ModId),
     SetSearch(Option<String>),
     SetContentFilter(Option<QueryType>),
-
+    OpenDetails(ModId),
     CurseforgeManualToggleDelete(bool),
 }
 
@@ -175,12 +176,10 @@ pub enum ManageJarModsMessage {
 #[derive(Debug, Clone)]
 pub enum InstallModsMessage {
     Open,
-    TickDesc(frostmark::UpdateMsg),
 
     BackToMainScreen,
-    Click(usize),
-    LoadedDescription(Res<(ModId, String)>),
-    LoadedExtendedInfo(Res<(ModId, SearchMod)>),
+    DescriptionOpen(usize),
+
     IndexUpdated(Res<ModIndex>),
     Scrolled(widget::scrollable::Viewport),
 
@@ -188,6 +187,7 @@ pub enum InstallModsMessage {
     SearchResult(Res<SearchResult>),
     Download(usize),
     DownloadComplete(Res<(ModId, HashSet<CurseforgeNotAllowed>)>),
+    DownloadCompleteToStore(Res<(ModId, HashSet<CurseforgeNotAllowed>)>),
     InstallModpack(ModId),
     Uninstall(usize),
     UninstallComplete(Res<Vec<ModId>>),
@@ -226,7 +226,7 @@ pub enum RecommendedModMessage {
     Open,
     ModCheckResult(Res<Vec<RecommendedMod>>),
     Toggle(usize, bool),
-    ToggleFilter(ql_mod_manager::store::recommended::Category, bool),
+    ToggleFilter(store::recommended::Category, bool),
     Download,
     DownloadEnd(Res<HashSet<CurseforgeNotAllowed>>),
 }
@@ -308,6 +308,7 @@ pub enum LauncherSettingsMessage {
     ToggleWindowSize(bool),
     ToggleInstanceRemembering(bool),
     ToggleCaching(bool),
+    ToggleIncompatibleModVersions(bool),
     ToggleModUpdateChangelog(bool),
     AfterLaunchBehaviorChanged(crate::config::AfterLaunchBehavior),
     #[allow(unused)]
@@ -467,9 +468,15 @@ pub enum ShortcutMessage {
 
 #[derive(Debug, Clone)]
 pub enum ModDescriptionMessage {
-    Open(ModId),
+    ChangeTab(ModDescriptionTab),
     LoadedDetails(Res<SearchMod>),
-    LoadedDescription(Res<String>),
+    LoadedDescription(ModId, Res<String>),
+    LoadedVersions(ModId, Res<Vec<ModVersionInfo>>),
+    TickDescription(frostmark::UpdateMsg),
+    DownloadVersion(String),
+    SetVersionGameFilter(Option<String>),
+    SetVersionLoaderFilter(Option<Loader>),
+    DownloadVersionConfirmed(ModId, String),
 }
 
 #[derive(Debug, Clone)]
@@ -506,6 +513,7 @@ pub enum Message {
     InstallMods(InstallModsMessage),
     InstallOptifine(InstallOptifineMessage),
     InstallFabric(InstallFabricMessage),
+    InstallPaper(InstallPaperMessage),
     EditPresets(EditPresetsMessage),
     ExportMods(ExportModsTextMessage),
     RecommendedMods(RecommendedModMessage),
@@ -523,7 +531,6 @@ pub enum Message {
 
     InstallForge(ForgeKind),
     InstallForgeEnd(Res),
-    InstallPaper(InstallPaperMessage),
 
     UninstallLoaderConfirm(Box<Message>, Loader),
     UninstallLoaderStart,
@@ -552,7 +559,7 @@ pub enum Message {
     CoreTryQuit,
     CoreHideModal,
 
-    CoreImageDownloaded(Res<ql_mod_manager::store::image::Output>),
+    CoreImageDownloaded(Res<store::image::Output>),
 
     CoreLogToggle,
     CoreLogScroll(isize),
@@ -591,6 +598,7 @@ from_m!(ManageJarMods, ManageJarModsMessage);
 from_m!(InstallMods, InstallModsMessage);
 from_m!(InstallOptifine, InstallOptifineMessage);
 from_m!(InstallFabric, InstallFabricMessage);
+from_m!(InstallPaper, InstallPaperMessage);
 from_m!(EditPresets, EditPresetsMessage);
 from_m!(ExportMods, ExportModsTextMessage);
 from_m!(RecommendedMods, RecommendedModMessage);

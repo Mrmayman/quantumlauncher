@@ -4,13 +4,12 @@ use iced::{Task, futures::executor::block_on, widget::scrollable::AbsoluteOffset
 use ql_core::{
     InstanceConfigJson, InstanceKind, IntoStringError, JsonFileError, err, json::VersionDetails,
 };
-use ql_mod_manager::store::{
-    self, ModId, ModIndex, Query, QueryType, StoreBackendType, get_description,
-};
+use ql_mod_manager::store::{self, ModIndex, Query, QueryType, StoreBackendType};
 
 use crate::state::{
-    InstallModsMessage, Launcher, MenuCurseforgeManualDownload, MenuModsDownload, Message,
-    ModCategoryState, ModOperation, ProgressBar, State,
+    DescriptionCache, InstallModsMessage, Launcher, MenuCurseforgeManualDownload,
+    MenuModDescription, MenuModsDownload, Message, ModCategoryState, ModOperation, ProgressBar,
+    State,
 };
 
 impl Launcher {
@@ -21,12 +20,11 @@ impl Launcher {
         );
 
         match message {
-            InstallModsMessage::LoadedDescription(Err(err))
-            | InstallModsMessage::LoadedExtendedInfo(Err(err))
-            | InstallModsMessage::DownloadComplete(Err(err))
+            InstallModsMessage::DownloadComplete(Err(err))
             | InstallModsMessage::SearchResult(Err(err))
             | InstallModsMessage::IndexUpdated(Err(err))
-            | InstallModsMessage::UninstallComplete(Err(err)) => {
+            | InstallModsMessage::UninstallComplete(Err(err))
+            | InstallModsMessage::DownloadCompleteToStore(Err(err)) => {
                 self.set_error(err);
             }
 
@@ -82,108 +80,66 @@ impl Launcher {
                     }
                 }
             }
-            InstallModsMessage::Open => match block_on(self.open_mods_store()) {
+            InstallModsMessage::Open => match block_on(self.mod_store_open()) {
                 Ok(task) => return task,
                 Err(err) => self.set_error(err),
             },
-            InstallModsMessage::TickDesc(update_msg) => {
-                if let State::ModsDownload(menu) = &mut self.state
-                    && let Some(description) = &mut menu.description
-                {
-                    description.update(update_msg);
-                }
-            }
+
             InstallModsMessage::SearchInput(input) => {
                 if let State::ModsDownload(menu) = &mut self.state {
                     menu.query = input;
                     return menu.search_store(is_server, 0);
                 }
             }
-            InstallModsMessage::Click(i) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.opened_mod = Some(i);
-                    menu.reload_description(&mut self.images);
-                    if let Some(results) = &menu.results {
-                        let hit = results.mods.get(i).unwrap();
-                        if !menu
-                            .mod_descriptions
-                            .contains_key(&ModId::from_pair(&hit.id, results.backend))
-                        {
-                            let backend = menu.backend;
-                            let id = ModId::from_pair(&hit.id, backend);
-
-                            let t1 = Task::perform(get_description(id.clone()), |n| {
-                                InstallModsMessage::LoadedDescription(n.strerr()).into()
-                            });
-                            let id2 = id.clone();
-                            let t2 = Task::perform(
-                                async move { store::get_info(&id2).await },
-                                move |n| {
-                                    let id = id.clone();
-                                    InstallModsMessage::LoadedExtendedInfo(
-                                        n.strerr().map(move |n| (id, n)),
-                                    )
-                                    .into()
-                                },
-                            );
-                            return Task::batch([t1, t2]);
-                        }
-                    }
-                }
+            InstallModsMessage::DescriptionOpen(i) => {
+                return self.mod_store_expand_details(i);
             }
             InstallModsMessage::BackToMainScreen => {
                 if let State::ModsDownload(menu) = &mut self.state {
-                    menu.opened_mod = None;
-                    menu.description = None;
+                    menu.description_menu = None;
                     return iced::widget::scrollable::scroll_to(
                         iced::widget::scrollable::Id::new("MenuModsDownload:main:mods_list"),
                         menu.scroll_offset,
                     );
                 }
             }
-            InstallModsMessage::LoadedDescription(Ok((id, description))) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    menu.mod_descriptions.insert(id, description);
-                    menu.reload_description(&mut self.images);
-                }
-            }
-            InstallModsMessage::LoadedExtendedInfo(Ok((id, info))) => {
-                if let State::ModsDownload(menu) = &mut self.state
-                    && let Some(res) = &mut menu.results
-                {
-                    for m in &mut res.mods {
-                        // Fill in that mod's entry with extended info
-                        if m.get_id() == id {
-                            *m = info;
-                            break;
-                        }
-                    }
-                }
-            }
+
             InstallModsMessage::Download(index) => {
-                return self.mod_download(index);
+                return self.mod_store_click_download(index);
             }
             InstallModsMessage::DownloadComplete(Ok((id, not_allowed))) => {
-                let task = if let State::ModsDownload(menu) = &mut self.state {
+                if !not_allowed.is_empty() {
+                    self.state = State::CurseforgeManualDownload(MenuCurseforgeManualDownload {
+                        not_allowed,
+                        delete_mods: true,
+                    });
+                    return Task::none();
+                }
+
+                if let State::ModsDownload(menu) = &mut self.state {
                     menu.mods_download_in_progress.remove(&id);
-                    Task::none()
-                } else {
-                    match block_on(self.open_mods_store()) {
-                        Ok(n) => n,
-                        Err(err) => {
-                            self.set_error(err);
-                            Task::none()
-                        }
+                }
+                let instance = self.instance().clone();
+                return Task::perform(async move { ModIndex::load(&instance).await }, |res| {
+                    InstallModsMessage::IndexUpdated(res.strerr()).into()
+                });
+            }
+            InstallModsMessage::DownloadCompleteToStore(Ok((_id, not_allowed))) => {
+                if !not_allowed.is_empty() {
+                    self.state = State::CurseforgeManualDownload(MenuCurseforgeManualDownload {
+                        not_allowed,
+                        delete_mods: true,
+                    });
+                    return Task::none();
+                }
+
+                return match block_on(self.mod_store_open()) {
+                    Ok(task) => task,
+                    Err(err) => {
+                        self.set_error(err);
+                        Task::none()
                     }
                 };
-
-                if not_allowed.is_empty() {
-                    return task;
-                }
-                self.state = State::CurseforgeManualDownload(MenuCurseforgeManualDownload {
-                    not_allowed,
-                    delete_mods: true,
-                });
             }
             InstallModsMessage::IndexUpdated(Ok(idx)) => {
                 if let State::ModsDownload(menu) = &mut self.state {
@@ -249,7 +205,7 @@ impl Launcher {
                             .await
                             .map(|not_allowed| (id, not_allowed))
                     },
-                    |n| InstallModsMessage::DownloadComplete(n.strerr()).into(),
+                    |n| InstallModsMessage::DownloadCompleteToStore(n.strerr()).into(),
                 );
             }
             InstallModsMessage::Uninstall(index) => {
@@ -264,7 +220,7 @@ impl Launcher {
                     return Task::none();
                 };
 
-                let mod_id = ModId::from_pair(&hit.id, results.backend);
+                let mod_id = hit.id.clone();
                 let Some(progress) = menu.mods_download_in_progress.remove(&mod_id) else {
                     return Task::none();
                 };
@@ -273,9 +229,10 @@ impl Launcher {
                     .insert(mod_id.clone(), (progress.0.clone(), ModOperation::Deleting));
                 let selected_instance = self.instance().clone();
 
-                return Task::perform(store::delete_mods(vec![mod_id], selected_instance), |n| {
-                    InstallModsMessage::UninstallComplete(n.strerr()).into()
-                });
+                return Task::perform(
+                    store::delete_mods(vec![mod_id], selected_instance, true),
+                    |n| InstallModsMessage::UninstallComplete(n.strerr()).into(),
+                );
             }
             InstallModsMessage::UninstallComplete(Ok(ids)) => {
                 if let State::ModsDownload(menu) = &mut self.state {
@@ -289,7 +246,28 @@ impl Launcher {
         Task::none()
     }
 
-    async fn open_mods_store(&mut self) -> Result<Task<Message>, JsonFileError> {
+    fn mod_store_expand_details(&mut self, i: usize) -> Task<Message> {
+        let State::ModsDownload(menu) = &mut self.state else {
+            return Task::none();
+        };
+        let Some(results) = &menu.results else {
+            return Task::none();
+        };
+        let Some(hit) = results.mods.get(i) else {
+            return Task::none();
+        };
+        let (menu_inner, task) = MenuModDescription::load(
+            hit.id.clone(),
+            Some(hit.clone()),
+            Some(&menu.description_cache),
+            InstallModsMessage::BackToMainScreen.into(),
+        );
+
+        menu.description_menu = Some(menu_inner);
+        task
+    }
+
+    async fn mod_store_open(&mut self) -> Result<Task<Message>, JsonFileError> {
         let instance = self.instance();
 
         let config = InstanceConfigJson::read(instance).await?;
@@ -299,21 +277,19 @@ impl Launcher {
             Box::new(VersionDetails::load(instance).await?)
         };
         let mod_index = ModIndex::load(instance).await?;
-
         let menu = MenuModsDownload {
+            description_menu: None,
+            description_cache: DescriptionCache::default(),
             scroll_offset: AbsoluteOffset::default(),
             config,
             version_json,
             latest_load: Instant::now(),
             query: String::new(),
             results: None,
-            opened_mod: None,
-            mod_descriptions: HashMap::new(),
             mods_download_in_progress: HashMap::new(),
             mod_index,
             is_loading_continuation: false,
             has_continuation_ended: false,
-            description: None,
             categories: ModCategoryState::default(),
             force_open_source: false,
 
@@ -328,7 +304,7 @@ impl Launcher {
         Ok(task)
     }
 
-    fn mod_download(&mut self, index: usize) -> Task<Message> {
+    fn mod_store_click_download(&mut self, index: usize) -> Task<Message> {
         let selected_instance = self.instance().clone();
         let State::ModsDownload(menu) = &mut self.state else {
             return Task::none();
@@ -343,24 +319,21 @@ impl Launcher {
         };
 
         menu.mods_download_in_progress.insert(
-            ModId::from_pair(&hit.id, results.backend),
+            hit.id.clone(),
             (hit.title.clone(), ModOperation::Downloading),
         );
-
-        let project_id = hit.id.clone();
-        let backend = menu.backend;
-        let id = ModId::from_pair(&project_id, backend);
 
         if let QueryType::ModPacks = menu.query_type {
             self.state = State::ConfirmAction {
                 msg1: format!("install the modpack: {}", hit.title),
                 msg2: "This might take a while, install many files, and use a lot of network..."
                     .to_owned(),
-                yes: InstallModsMessage::InstallModpack(id).into(),
+                yes: InstallModsMessage::InstallModpack(hit.id.clone()).into(),
                 no: InstallModsMessage::Open.into(),
             };
             Task::none()
         } else {
+            let id = hit.id.clone();
             Task::perform(
                 async move {
                     store::download_mod(&id, &selected_instance, None)

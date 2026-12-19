@@ -7,43 +7,36 @@ use std::{
 };
 
 use crate::{
-    config::{
-        SIDEBAR_WIDTH,
-        sidebar::{FolderId, SDragLocation, SidebarSelection},
-    },
-    message_handler::get_locally_installed_mods,
-    state::{FsWatcher, NotesMessage},
+    config::sidebar::{FolderId, SDragLocation, SidebarSelection},
+    state::FsWatcher,
 };
 use ezshortcut::Shortcut;
 use frostmark::MarkState;
 use iced::{
-    Rectangle, Task,
+    Task,
     widget::{self, scrollable::AbsoluteOffset},
 };
 use ql_core::{
-    DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry,
+    GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry, Loader,
     OptifineUniqueVersion,
-    file_utils::DirItem,
     flags::log_verbose,
     jarmod::JarMods,
-    json::{InstanceConfigJson, VersionDetails, instance_config::MainClassMode},
+    json::{InstanceConfigJson, VersionDetails},
     pt,
 };
 use ql_mod_manager::{
-    loaders::paper::PaperVersion,
-    store::{Category, LocalMod, SearchMod},
-};
-use ql_mod_manager::{
-    loaders::{self, forge::ForgeInstallProgress, optifine::OptifineInstallProgress},
+    loaders,
     store::{
         CurseforgeNotAllowed, ModConfig, ModId, ModIndex, QueryType, RecommendedMod, SearchResult,
-        SelectedMod, StoreBackendType,
+        SelectedMod, StoreBackendType, UpdateRecord,
     },
 };
+use ql_mod_manager::{
+    loaders::paper::PaperVersion,
+    store::{Category, LocalMod, ModVersionInfo, SearchMod},
+};
 
-use crate::state::ImageState;
-
-use super::{ManageModsMessage, Message, ProgressBar};
+use super::{Message, ProgressBar};
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Copy)]
 pub enum LaunchTab {
@@ -73,7 +66,7 @@ pub enum LaunchModal {
         being_dragged: SidebarSelection,
         dragged_to: Option<SDragLocation>,
     },
-    SRenamingFolder(FolderId, String, bool),
+    SRenamingFolder(crate::config::sidebar::FolderId, String, bool),
     SSearch(String),
 }
 
@@ -119,7 +112,7 @@ impl Default for MenuLaunch {
 pub struct SidebarScroll {
     pub remaining: f32,
     pub offset: f32,
-    pub bounds: Option<Rectangle>,
+    pub bounds: Option<iced::Rectangle>,
 }
 
 impl Default for SidebarScroll {
@@ -138,7 +131,7 @@ impl MenuLaunch {
         let sidebar_split = if let Some((_, split)) =
             sidebar_grid_state.split(widget::pane_grid::Axis::Vertical, pane, false)
         {
-            sidebar_grid_state.resize(split, SIDEBAR_WIDTH);
+            sidebar_grid_state.resize(split, crate::config::SIDEBAR_WIDTH);
             Some(split)
         } else {
             None
@@ -168,7 +161,7 @@ impl MenuLaunch {
     pub fn reload_notes(&mut self, instance: Instance) -> Task<Message> {
         self.notes = None;
         Task::perform(ql_instances::notes::read(instance), |n| {
-            NotesMessage::Loaded(n.strerr()).into()
+            super::NotesMessage::Loaded(n.strerr()).into()
         })
     }
 
@@ -191,7 +184,7 @@ pub struct MenuEditInstance {
     pub state_rename: EditInstanceRename,
     pub state_ram: EditInstanceRam,
 
-    pub main_class_mode: Option<MainClassMode>,
+    pub main_class_mode: Option<ql_core::json::instance_config::MainClassMode>,
     pub arg_split_by_space: bool,
 }
 
@@ -360,7 +353,7 @@ impl MenuEditMods {
 pub struct EditModsUpdates {
     pub progress: Option<ProgressBar<GenericProgress>>,
     pub check_handle: Option<iced::task::Handle>,
-    pub available: Vec<(ModId, String, bool)>,
+    pub available: Vec<(UpdateRecord, bool)>,
 }
 
 pub struct EditModsSelection {
@@ -522,12 +515,12 @@ impl MenuEditMods {
             }
         }
         Task::perform(
-            get_locally_installed_mods(
+            crate::message_handler::get_locally_installed_mods(
                 selected_instance.get_dot_minecraft_path(),
                 blacklist,
                 project_type,
             ),
-            move |n| ManageModsMessage::LocalFilesLoaded(n, project_type).into(),
+            move |n| super::ManageModsMessage::LocalFilesLoaded(n, project_type).into(),
         )
     }
 
@@ -596,7 +589,7 @@ pub struct MenuEditJarMods {
 
 pub enum MenuCreateInstance {
     Choosing(MenuCreateInstanceChoosing),
-    DownloadingInstance(ProgressBar<DownloadProgress>, InstanceKind),
+    DownloadingInstance(ProgressBar<ql_core::DownloadProgress>, InstanceKind),
     ImportingInstance(ProgressBar<GenericProgress>),
 }
 
@@ -652,7 +645,7 @@ pub enum MenuInstallPaper {
 }
 
 pub struct MenuInstallForge {
-    pub forge_progress: ProgressBar<ForgeInstallProgress>,
+    pub forge_progress: ProgressBar<loaders::forge::ForgeInstallProgress>,
     pub java_progress: ProgressBar<GenericProgress>,
     pub is_java_getting_installed: bool,
 }
@@ -669,16 +662,24 @@ pub enum ModOperation {
     Deleting,
 }
 
+#[derive(Default)]
+pub struct DescriptionCache {
+    pub descriptions: HashMap<ModId, Result<String, String>>,
+    pub versions: HashMap<ModId, Result<Vec<ModVersionInfo>, String>>,
+}
+
 pub struct MenuModsDownload {
     pub query: String,
     pub results: Option<SearchResult>,
-    pub description: Option<MarkState>,
     pub categories: ModCategoryState,
 
-    pub mod_descriptions: HashMap<ModId, String>,
+    pub description_menu: Option<MenuModDescription>,
+    pub description_cache: DescriptionCache,
+
     pub mods_download_in_progress: HashMap<ModId, (Arc<str>, ModOperation)>,
-    pub opened_mod: Option<usize>,
     pub latest_load: Instant,
+    // TODO: After updating to iced 0.14, revisit this,
+    // as it may invalidate damage tracking optimizations
     pub scroll_offset: AbsoluteOffset,
 
     pub version_json: Box<VersionDetails>,
@@ -695,32 +696,40 @@ pub struct MenuModsDownload {
     pub has_continuation_ended: bool,
 }
 
-impl MenuModsDownload {
-    pub fn reload_description(&mut self, images: &mut ImageState) {
-        let (Some(selection), Some(results)) = (self.opened_mod, &self.results) else {
-            return;
-        };
-        let Some(hit) = results.mods.get(selection) else {
-            return;
-        };
-        let Some(info) = self
-            .mod_descriptions
-            .get(&ModId::from_pair(&hit.id, results.backend))
-        else {
-            return;
-        };
-        let description = match results.backend {
-            StoreBackendType::Modrinth => MarkState::with_html_and_markdown(info),
-            StoreBackendType::Curseforge => MarkState::with_html(info), // Optimization, curseforge only has HTML
-        };
-        let imgs = description.find_image_links();
-        self.description = Some(description);
+// impl MenuModsDownload {
+//     pub fn reload_description(&mut self, images: &mut ImageState) {
+//         let (Some(selection), Some(results)) = (self.opened_mod, &self.results) else {
+//             return;
+//         };
+//         let Some(details) = results.mods.get(selection).cloned() else {
+//             return;
+//         };
+//         let Some(description) = self.mod_descriptions.get(&details.id) else {
+//             return;
+//         };
+//         let description = match results.backend {
+//             StoreBackendType::Modrinth => MarkState::with_html_and_markdown(description),
+//             StoreBackendType::Curseforge => MarkState::with_html(description), // Optimization, curseforge only has HTML
+//         };
+//         let imgs = description.find_image_links();
 
-        for img in imgs {
-            images.queue(&img, false);
-        }
-    }
-}
+//         self.description_menu = Some(MenuModDescription {
+//             description: Ok(Some(description)),
+//             mod_id: details.id.clone(),
+//             details: Some(details),
+//             versions: None,
+//             selected_version: None,
+//             version_game_filter: current_version,
+//             version_loader_filter: current_loader,
+//             selected_tab: ModDescriptionTab::default(),
+//             _handle: None,
+//         });
+
+//         for img in imgs {
+//             images.queue(&img, false);
+//         }
+//     }
+// }
 
 pub struct ModCategoryState {
     pub categories: Result<Vec<Category>, String>,
@@ -860,7 +869,7 @@ pub struct MenuCurseforgeManualDownload {
 }
 
 pub struct MenuExportInstance {
-    pub entries: Option<Vec<(DirItem, bool)>>,
+    pub entries: Option<Vec<(ql_core::file_utils::DirItem, bool)>>,
     pub progress: Option<ProgressBar<GenericProgress>>,
 }
 
@@ -896,10 +905,43 @@ pub struct MenuLoginMS {
 }
 
 pub struct MenuModDescription {
-    pub description: Result<Option<MarkState>, String>,
+    pub description: Option<Result<MarkState, String>>,
     pub details: Option<SearchMod>,
-    pub mod_id: ModId,
-    pub _handle: [iced::task::Handle; 2],
+    pub id: ModId,
+
+    pub versions: Option<Result<Vec<ql_mod_manager::store::ModVersionInfo>, String>>,
+    pub version_info: Option<(String, Loader)>,
+
+    pub filter_game: Option<String>,
+    pub filter_loader: Option<Loader>,
+    pub selected_tab: ModDescriptionTab,
+    pub back_msg: Message,
+
+    pub _handles: [Option<iced::task::Handle>; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum ModDescriptionTab {
+    #[default]
+    Overview,
+    Versions,
+    Gallery,
+}
+
+impl ModDescriptionTab {
+    pub const ALL: &'static [ModDescriptionTab] = &[
+        ModDescriptionTab::Overview,
+        ModDescriptionTab::Versions,
+        ModDescriptionTab::Gallery,
+    ];
+
+    pub fn description(self) -> &'static str {
+        match self {
+            ModDescriptionTab::Overview => "Overview",
+            ModDescriptionTab::Versions => "Versions",
+            ModDescriptionTab::Gallery => "Gallery",
+        }
+    }
 }
 
 /// The enum that represents which menu is opened currently.
@@ -1059,7 +1101,7 @@ pub enum MenuInstallOptifine {
         drag_and_drop_hovered: bool,
     },
     Installing {
-        optifine_install_progress: ProgressBar<OptifineInstallProgress>,
+        optifine_install_progress: ProgressBar<loaders::optifine::OptifineInstallProgress>,
         java_install_progress: Option<ProgressBar<GenericProgress>>,
         is_java_being_installed: bool,
     },

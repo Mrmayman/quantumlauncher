@@ -7,10 +7,8 @@ use crate::{
     },
     message_handler::ForgeKind,
     state::{
-        EditPresetsMessage, ExportModsTextMessage, ImageState, InstallFabricMessage,
-        InstallModsMessage, InstallOptifineMessage, InstallPaperMessage, ManageJarModsMessage,
-        ManageModsMessage, MenuEditMods, MenuEditModsModal, Message, ModDescriptionMessage,
-        ModListEntry, SelectedState,
+        self, ImageState, InstallFabricMessage, InstallOptifineMessage, ManageModsMessage,
+        MenuEditMods, MenuEditModsModal, Message,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -81,13 +79,12 @@ impl MenuEditMods {
                     ctx_button_icon(icons::refresh_s(CTXI_SIZE), "Check for updates")
                         .on_press(ManageModsMessage::UpdateCheck.into()),
                     ctx_button_icon(icons::file_info_s(CTXI_SIZE), "Export list as text")
-                        .on_press(ExportModsTextMessage::Open.into()),
+                        .on_press(state::ExportModsTextMessage::Open.into()),
                     ctx_button_icon(icons::file_zip_s(CTXI_SIZE), "Export QMP Preset")
-                        .on_press(EditPresetsMessage::Open.into()),
+                        .on_press(state::EditPresetsMessage::Open.into()),
                     widget::horizontal_rule(1).style(barthin),
-                    ctx_button_icon(icons::download_s(CTXI_SIZE), "See recommended mods").on_press(
-                        Message::RecommendedMods(crate::state::RecommendedModMessage::Open)
-                    ),
+                    ctx_button_icon(icons::download_s(CTXI_SIZE), "See recommended mods")
+                        .on_press(Message::RecommendedMods(state::RecommendedModMessage::Open)),
                 ]
                 .spacing(4);
 
@@ -104,10 +101,25 @@ impl MenuEditMods {
                             .is_some_and(|n| n.project_type == QueryType::Mods)
                             .then_some(ManageModsMessage::ToggleSelected.into())
                     ),
+                    ctx_button_icon(
+                        icons::pin_s(CTXI_SIZE),
+                        if self
+                            .file_data
+                            .mod_index
+                            .mods
+                            .get(id)
+                            .is_some_and(|n| n.pinned_version.is_some())
+                        {
+                            "Unpin (allow updates)"
+                        } else {
+                            "Pin (ignore updates)"
+                        }
+                    )
+                    .on_press(ManageModsMessage::TogglePin(id.clone()).into()),
                     ctx_button_icon(icons::bin_s(CTXI_SIZE), "Delete")
                         .on_press(ManageModsMessage::DeleteSelected.into()),
                     ctx_button_icon(icons::file_info_s(CTXI_SIZE), "Mod Details")
-                        .on_press_with(|| ModDescriptionMessage::Open(id.clone()).into()),
+                        .on_press_with(|| ManageModsMessage::OpenDetails(id.clone()).into()),
                     ctx_button_empty("Copy ID")
                         .on_press_with(|| Message::CoreCopyText(id.get_internal_id().to_string())),
                 ]
@@ -226,9 +238,9 @@ impl MenuEditMods {
                 self.get_mod_installer_buttons(selected_instance.kind),
                 column![
                     button_with_icon(icons::download_s(15), "Download Content...", 14)
-                        .on_press(InstallModsMessage::Open.into()),
+                        .on_press(state::InstallModsMessage::Open.into()),
                     button_with_icon(icons::file_jar(), "Jarmod Patches", 14)
-                        .on_press(ManageJarModsMessage::Open.into()),
+                        .on_press(state::ManageJarModsMessage::Open.into()),
                 ]
                 .spacing(5),
                 self.get_mod_update_pane(tick_timer),
@@ -250,12 +262,12 @@ impl MenuEditMods {
                 widget::horizontal_rule(1),
                 widget::text("Mod Updates Available!").size(15),
                 widget::column(self.updates.available.iter().enumerate().map(
-                    |(i, (id, update_name, is_enabled))| {
+                    |(i, (update, is_enabled))| {
                         let title = self
                             .file_data
                             .mod_index
                             .mods
-                            .get(id)
+                            .get(&update.id)
                             .map_or_default(|n| &*n.name);
 
                         let toggle = move |b| ManageModsMessage::UpdateCheckToggle(i, b).into();
@@ -264,7 +276,7 @@ impl MenuEditMods {
                             widget::checkbox("", *is_enabled).on_toggle(toggle),
                             column![
                                 widget::text(title).size(12),
-                                widget::text!("{update_name}").size(10).style(tsubtitle)
+                                widget::text(&update.version).size(10).style(tsubtitle)
                             ]
                         ])
                         .on_press(toggle(!*is_enabled))
@@ -323,8 +335,7 @@ impl MenuEditMods {
                         install_ldr("Spigot").width(97)
                     ]
                     .spacing(5),
-                    install_ldr("Paper")
-                        .on_press(Message::InstallPaper(InstallPaperMessage::ScreenOpen)),
+                    install_ldr("Paper").on_press(state::InstallPaperMessage::ScreenOpen.into()),
                 ]
                 .spacing(5)
                 .into(),
@@ -404,7 +415,7 @@ impl MenuEditMods {
             return column![
                 "Download some mods to get started",
                 widget::button(widget::text("View Recommended Mods").size(14))
-                    .on_press(crate::state::RecommendedModMessage::Open.into())
+                    .on_press(state::RecommendedModMessage::Open.into())
             ]
             .spacing(10)
             .padding(10)
@@ -428,7 +439,7 @@ impl MenuEditMods {
 
         let warn_no_loader = self.file_data.config.mod_type.is_vanilla()
             && self.sorted_mods_list.iter().any(|n| {
-                if let ModListEntry::Local(l) = n {
+                if let state::ModListEntry::Local(l) = n {
                     l.1 == QueryType::Mods
                 } else {
                     true
@@ -482,7 +493,7 @@ impl MenuEditMods {
                             // Redundant?
                             // subbutton_with_icon(icons::toggleoff_s(12), "Toggle")
                             //     .on_press(ManageModsMessage::ToggleSelected.into()),
-                            subbutton_with_icon(icons::deselectall_s(12), if matches!(self.selection.state, SelectedState::All) {
+                            subbutton_with_icon(icons::deselectall_s(12), if matches!(self.selection.state, state::SelectedState::All) {
                                 "Unselect All"
                             } else {
                                 "Select All"

@@ -199,7 +199,7 @@ impl Launcher {
                     && let Some(c) = client
                 {
                     let instance = selected_instance.get_name();
-                    let minecraft_vers = version_details.get_id();
+                    let minecraft_vers = &version_details.get_id();
 
                     let activity = bake_activity(
                         name,
