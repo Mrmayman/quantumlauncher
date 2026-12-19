@@ -4,6 +4,9 @@ use core_graphics::window::{CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWind
 use crate::search::kill_proc;
 use std::ffi::c_void;
 
+/// Nothing to clean up on this platform.
+pub fn cleanup() {}
+
 pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
     // SAFETY: Quartz returns a retained CFArray
     let window_list =

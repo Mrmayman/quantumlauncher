@@ -1,6 +1,9 @@
 use std::sync::LazyLock;
 
-use crate::{IntoJsonError, JsonDownloadError, file_utils, json::V_A_1_0_15};
+use crate::{
+    JsonDownloadError, download,
+    json::{V_1_12_2, V_A_1_0_15},
+};
 use cfg_if::cfg_if;
 use chrono::DateTime;
 use serde::Deserialize;
@@ -8,12 +11,20 @@ use serde::Deserialize;
 static MANIFEST: LazyLock<tokio::sync::RwLock<Option<Manifest>>> =
     LazyLock::new(|| tokio::sync::RwLock::new(None));
 
+const BETTERJSONS_BORKED: &[(&str, &str)] = &[
+    ("26.2-pre1", "26.2-pre-1"),
+    ("26.1-snap11", "26.1-snapshot-11"),
+    ("26.1-snap10", "26.1-snapshot-10"),
+    ("26.1-snap9", "26.1-snapshot-9"),
+    ("26.1-snap8", "26.1-snapshot-8"),
+];
+
 /// An official Minecraft version manifest
 /// (list of all versions and their download links)
 #[derive(Deserialize, Clone, Debug)]
 pub struct Manifest {
     latest: Latest,
-    pub versions: Vec<Version>,
+    pub versions: Vec<ManifestVersion>,
 }
 
 impl Manifest {
@@ -48,9 +59,6 @@ impl Manifest {
         const ARM64: &str = "https://raw.githubusercontent.com/theofficialgman/piston-meta-arm64/refs/heads/main/mc/game/version_manifest_v2.json";
         const ARM32: &str = "https://raw.githubusercontent.com/theofficialgman/piston-meta-arm32/refs/heads/main/mc/game/version_manifest_v2.json";
 
-        const LAST_BETTERJSONS: &str = "26w14a";
-        const LAST_BETTERJSONS_ALT: &str = "26.1.1";
-
         // An out-of-date but curated manifest
         const OLDER_VERSIONS_JSON: &str =
             "https://mcphackers.org/BetterJSONs/version_manifest_v2.json";
@@ -65,29 +73,45 @@ impl Manifest {
                 "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
         });
 
-        let (older_manifest, newer_manifest) = tokio::try_join!(
-            file_utils::download_file_to_string(OLDER_VERSIONS_JSON, false),
-            file_utils::download_file_to_string(NEWER_VERSIONS_JSON, false)
-        )?;
-        let mut older_manifest: Self =
-            serde_json::from_str(&older_manifest).json(older_manifest)?;
-        let newer_manifest: Self = serde_json::from_str(&newer_manifest).json(newer_manifest)?;
+        let old = download(OLDER_VERSIONS_JSON).uncached();
+        let new = download(NEWER_VERSIONS_JSON).uncached();
 
-        // Remember, if you're trying to go through this in your head,
-        // versions are stored in reverse order of release date (newest first)
+        let (mut older_manifest, mut newer_manifest) =
+            tokio::try_join!(old.json::<Self>(), new.json::<Self>())?;
 
-        // Removes newer versions from out-of-date manifest
-        // if it ever gets updated, to not mess up the list.
-        older_manifest.versions = take_versions_older_than(&older_manifest.versions, |n| {
-            n.id == LAST_BETTERJSONS || n.id == LAST_BETTERJSONS_ALT
+        let last_lwjgl2 =
+            DateTime::parse_from_rfc3339(V_1_12_2).expect("statically known to be valid");
+        older_manifest.versions.retain(|n| {
+            let is_already_lwjgl3 = n.releaseTime > last_lwjgl2;
+            !(n.id.ends_with("-lwjgl3") && is_already_lwjgl3)
         });
-        // Add newer versions (that lack fixes/polish) to the manifest
-        older_manifest.versions.splice(
-            0..0,
-            take_versions_newer_than(&newer_manifest.versions, |n| {
-                n.id == LAST_BETTERJSONS || n.id == LAST_BETTERJSONS_ALT
-            }),
-        );
+
+        for &(borked, working) in BETTERJSONS_BORKED {
+            let Some(working_version) = newer_manifest.find_name(working).cloned() else {
+                continue;
+            };
+            let Some(slot) = older_manifest.versions.iter_mut().find(|n| n.id == borked) else {
+                continue;
+            };
+            *slot = working_version;
+        }
+
+        if let Some(latest_time) = older_manifest.versions.first().map(|n| n.releaseTime) {
+            older_manifest.versions.splice(
+                0..0,
+                take_versions_newer_than(&newer_manifest.versions, latest_time),
+            );
+        }
+
+        let l1 = &older_manifest.latest.release;
+        let l2 = &newer_manifest.latest.release;
+        if let Some(ver1) = older_manifest.find_name(l1)
+            && let Some(ver2) = newer_manifest.find_name(l2)
+            && ver1.releaseTime < ver2.releaseTime
+            && older_manifest.find_name(l2).is_some()
+        {
+            older_manifest.latest.release = l2.clone();
+        }
 
         Ok(older_manifest)
     }
@@ -95,7 +119,7 @@ impl Manifest {
     /// Looks up a version by its name.
     /// This searches for an *exact match*.
     #[must_use]
-    pub fn find_name(&self, name: &str) -> Option<&Version> {
+    pub fn find_name(&self, name: &str) -> Option<&ManifestVersion> {
         self.versions.iter().find(|n| n.id == name)
     }
 
@@ -106,7 +130,7 @@ impl Manifest {
     /// [`Manifest::download`] it). So it's mostly safe
     /// to unwrap.
     #[must_use]
-    pub fn get_latest_release(&self) -> Option<&Version> {
+    pub fn get_latest_release(&self) -> Option<&ManifestVersion> {
         self.find_name(&self.latest.release)
     }
 }
@@ -114,12 +138,12 @@ impl Manifest {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Latest {
     release: String,
-    // snapshot: String,
+    // snapshot: String, // NOTE: on some manifests this points to nonexistent versions, so guard against it
 }
 
 #[allow(non_snake_case)]
 #[derive(Deserialize, Clone, Debug)]
-pub struct Version {
+pub struct ManifestVersion {
     pub id: String,
     pub r#type: String,
     pub url: String,
@@ -127,7 +151,7 @@ pub struct Version {
     pub releaseTime: DateTime<chrono::FixedOffset>,
 }
 
-impl Version {
+impl ManifestVersion {
     #[must_use]
     pub fn guess_if_supports_server(id: &str) -> bool {
         if id.starts_with("inf-") || id.starts_with("in-") || id.starts_with("pc-") {
@@ -168,24 +192,11 @@ impl Version {
     }
 }
 
-fn take_versions_older_than<T, F>(vec: &[T], predicate: F) -> Vec<T>
-where
-    T: Clone,
-    F: FnMut(&T) -> bool,
-{
-    if let Some(pos) = vec.iter().position(predicate) {
-        vec[pos..].to_vec()
-    } else {
-        Vec::new()
-    }
-}
-
-fn take_versions_newer_than<T, F>(vec: &[T], predicate: F) -> Vec<T>
-where
-    T: Clone,
-    F: FnMut(&T) -> bool,
-{
-    if let Some(pos) = vec.iter().position(predicate) {
+fn take_versions_newer_than(
+    vec: &[ManifestVersion],
+    time: DateTime<chrono::FixedOffset>,
+) -> Vec<ManifestVersion> {
+    if let Some(pos) = vec.iter().position(|n| n.releaseTime <= time) {
         vec[..pos].to_vec()
     } else {
         vec.to_owned()

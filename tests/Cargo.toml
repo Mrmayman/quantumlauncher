@@ -2,21 +2,20 @@
 name = "tests"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
 license = "GPL-3.0-only"
 
 [dependencies]
 ql_instances.path = "../crates/ql_instances"
-ql_mod_manager.path = "../crates/ql_mod_manager"
 ql_core.path = "../crates/ql_core"
 
 tokio.workspace = true
 clap.workspace = true
+chrono.workspace = true
 owo-colors.workspace = true
 sysinfo.workspace = true
 
 duct = "1"
-which = "8.0.0"
+which = "8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.25", features = ["catalina"] }

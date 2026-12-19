@@ -2,8 +2,8 @@ use iced::{
     Alignment, Length,
     widget::{self, column, row, tooltip::Position},
 };
+use ql_auth::AccountType;
 use ql_core::Progress;
-use ql_instances::auth::AccountType;
 
 use crate::{
     config::LauncherConfig,
@@ -141,14 +141,15 @@ pub fn checkered_list<'a, Item: Into<Element<'a>>>(
             .width(Length::Fill)
             .padding(16)
             .style(move |t: &LauncherTheme| {
-                t.style_container_sharp_box(
-                    0.0,
-                    if i % 2 == 0 {
-                        Color::Dark
-                    } else {
-                        Color::ExtraDark
-                    },
-                )
+                let color = if i % 2 == 0 {
+                    Color::Dark
+                } else {
+                    Color::ExtraDark
+                };
+                widget::container::Style {
+                    background: Some(iced::Background::Color(t.get(color).scale_alpha(t.alpha))),
+                    ..Default::default()
+                }
             })
             .into()
     }))

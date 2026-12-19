@@ -57,20 +57,13 @@ impl MenuLauncherSettings {
                     )
                     .into()
                 })
-            )
-            .style(|_: &LauncherTheme| widget::container::Style {
-                text_color: None,
-                background: None,
-                border: iced::Border::default(),
-                shadow: iced::Shadow::default()
-            }),
+            ),
             widget::scrollable(
                 self.selected_tab
                     .view(config, self, discord_connection_state)
             )
             .width(Length::Fill)
             .spacing(0)
-            .style(LauncherTheme::style_scrollable_flat_dark)
         ]
         .into()
     }

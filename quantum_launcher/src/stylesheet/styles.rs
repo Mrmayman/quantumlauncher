@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::stylesheet::color::{ADWAITA_DARK, ADWAITA_LIGHT};
 
 use super::{
-    color::{BROWN, CATPPUCCIN, Color, HALLOWEEN, PURPLE, SKY_BLUE, TEAL},
+    color::{BROWN, CATPPUCCIN, Color, HALLOWEEN, PURPLE_DARK, PURPLE_LIGHT, SKY_BLUE, TEAL},
     widgets::{IsFlat, StyleButton, StyleScrollable},
 };
 
@@ -142,7 +142,15 @@ impl LauncherTheme {
             )
         } else {
             (
-                self.get_palette(),
+                if let LauncherThemeColor::Purple = self.color {
+                    if self.is_light() {
+                        &PURPLE_LIGHT
+                    } else {
+                        &PURPLE_DARK
+                    }
+                } else {
+                    self.get_palette()
+                },
                 if self.is_light() {
                     color.invert()
                 } else {
@@ -155,7 +163,7 @@ impl LauncherTheme {
     fn get_palette(&self) -> &super::color::Palette {
         match self.color {
             LauncherThemeColor::Brown => &BROWN,
-            LauncherThemeColor::Purple => &PURPLE,
+            LauncherThemeColor::Purple => unreachable!(),
             LauncherThemeColor::SkyBlue => &SKY_BLUE,
             LauncherThemeColor::Catppuccin => &CATPPUCCIN,
             LauncherThemeColor::Teal => &TEAL,
@@ -165,13 +173,15 @@ impl LauncherTheme {
     }
 
     pub fn get_bg(&self, color: Color) -> iced::Background {
-        let (palette, color) = self.get_base(color);
-        palette.get_bg(color)
+        iced::Background::Color(self.get(color))
     }
 
     pub fn get_border(&self, color: Color) -> Border {
-        let (palette, color) = self.get_base(color);
-        palette.get_border(color)
+        iced::Border {
+            color: self.get(color),
+            width: BORDER_WIDTH,
+            radius: BORDER_RADIUS.into(),
+        }
     }
 
     fn get_border_sharp(&self, color: Color) -> Border {
@@ -368,7 +378,7 @@ impl LauncherTheme {
         Style {
             border: {
                 Border {
-                    color: self.get(Color::Mid),
+                    color: self.get(Color::SecondDark),
                     width,
                     radius: radius.into(),
                 }
@@ -420,16 +430,13 @@ impl LauncherTheme {
         }
         .scale_alpha(self.alpha);
 
-        let mut stops = [None; 8];
-        stops[0] = Some(ColorStop { offset: 0.0, color });
-        stops[1] = Some(ColorStop {
-            offset: 1.0,
-            color: self.get(Color::Dark).scale_alpha(self.alpha),
-        });
-        iced::Background::Gradient(Gradient::Linear(Linear {
-            angle: Radians(0.0),
-            stops,
-        }))
+        self.gradient_raw(
+            Radians(0.0),
+            [
+                (0.0, color),
+                (1.0, self.get(Color::Dark).scale_alpha(self.alpha)),
+            ],
+        )
     }
 
     pub fn style_scrollable_round(
@@ -573,9 +580,9 @@ impl LauncherTheme {
                         ])
                     } else if let StyleButton::Flat = style {
                         self.gradient_horizontal_raw([
-                            (0.0, self.get(Color::SecondDark)),
-                            (0.01, self.get(Color::Dark)),
-                            (1.0, self.get(Color::ExtraDark)),
+                            (0.0, self.get(Color::Mid)),
+                            (0.01, self.get(Color::SecondDark)),
+                            (1.0, self.get(Color::Dark)),
                         ])
                     } else {
                         self.get_bg(color)
@@ -596,7 +603,7 @@ impl LauncherTheme {
                     } else {
                         self.get_border_style(&style, color)
                     },
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
             widget::button::Status::Hovered => {
@@ -651,14 +658,14 @@ impl LauncherTheme {
                         _ => Color::White,
                     }),
                     border: self.get_border_style(&style, color),
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
             widget::button::Status::Pressed => widget::button::Style {
                 background: Some(self.get_bg(Color::Mid)),
                 text_color: self.get(Color::Dark),
                 border: self.get_border_style(&style, Color::White),
-                ..Default::default()
+                shadow: iced::Shadow::default(),
             },
             widget::button::Status::Disabled => {
                 let color = match style {
@@ -706,7 +713,7 @@ impl LauncherTheme {
                     } else {
                         self.get_border_style(&style, color)
                     },
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
         }
@@ -742,20 +749,18 @@ impl LauncherTheme {
         self.gradient_raw(Radians(f32::consts::FRAC_PI_2), colors)
     }
 
-    fn gradient_raw(
+    pub fn gradient_raw(
         &self,
-        angle: Radians,
+        angle: impl Into<Radians>,
         colors: impl IntoIterator<Item = (f32, iced::Color)>,
     ) -> Background {
-        let mut stops = [None; 8];
-        for (i, (offset, color)) in colors.into_iter().enumerate() {
-            if i == stops.len() {
-                break;
-            }
-            stops[i] = Some(ColorStop { offset, color });
-        }
-
-        Background::Gradient(Gradient::Linear(Linear { angle, stops }))
+        Background::Gradient(Gradient::Linear(
+            Linear::new(angle).add_stops(
+                colors
+                    .into_iter()
+                    .map(|(offset, color)| ColorStop { offset, color }),
+            ),
+        ))
     }
 
     pub fn style_radio(&self, status: widget::radio::Status, color: Color) -> widget::radio::Style {

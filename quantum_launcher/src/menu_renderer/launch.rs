@@ -5,6 +5,7 @@ use iced::{Alignment, Length, Padding, widget};
 use ql_core::{Instance, InstanceKind, LAUNCHER_VERSION_NAME};
 
 use crate::cli::EXPERIMENTAL_MMC_IMPORT;
+use crate::config::sidebar::node_included;
 use crate::menu_renderer::onboarding::x86_warning;
 use crate::menu_renderer::{
     CTXI_SIZE, Column, FONT_MONO, barthin, ctx_button_icon, ctxbox, sidebar, tsubtitle,
@@ -19,8 +20,7 @@ use crate::{
     menu_renderer::DISCORD,
     state::{
         AccountMessage, CreateInstanceMessage, InstanceLog, LaunchTab, Launcher,
-        LauncherSettingsMessage, ManageModsMessage, MenuLaunch, Message, OFFLINE_ACCOUNT_NAME,
-        State,
+        LauncherSettingsMessage, ManageModsMessage, MenuLaunch, Message, State,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -89,7 +89,7 @@ impl Launcher {
             }
         } else {
             column![
-                widget::text(if self.client_list.as_ref().is_some_and(Vec::is_empty) {
+                widget::text(if self.instances.list_has_no_instances() {
                     "Click \"New\" to create your first Minecraft instance"
                 } else {
                     "Select an instance"
@@ -149,9 +149,9 @@ impl Launcher {
                         .spacing(4)
                     )
                     .width(150),
-                    widget::Space::with_height(30)
+                    widget::Space::with_height(26)
                 ]
-                .padding(12),
+                .padding(16),
             )
         } else {
             None
@@ -160,7 +160,7 @@ impl Launcher {
     }
 
     fn get_tab_main<'a>(&'a self, menu: &'a MenuLaunch, selected: &'a Instance) -> Element<'a> {
-        let is_running = self.is_process_running(selected);
+        let is_running = self.instances.is_running(selected);
 
         let main_buttons = row![
             if selected.is_server() {
@@ -206,7 +206,7 @@ impl Launcher {
             }
         };
 
-        column![
+        let mut content = column![
             row![widget::text(selected.get_name()).font(FONT_MONO).size(20)]
                 .push_maybe(is_running.then_some(icons::play_s(20)))
                 .push_maybe(
@@ -220,31 +220,43 @@ impl Launcher {
                 .spacing(16)
                 .align_y(Alignment::Center),
             main_buttons,
-            notes,
-            row![
+        ];
+
+        if let Some(message) = self
+            .library_recv
+            .as_ref()
+            .and_then(|n| n.message.as_deref())
+        {
+            content = content.push(widget::text(message).size(12).style(tsubtitle));
+        }
+
+        content
+            .push(notes)
+            .push(
                 row![
-                    widget::button(icons::lines_s(10)).padding([5, 8]).on_press(
-                        MainMenuMessage::Modal(Some(LaunchModal::InstanceOptions)).into()
-                    ),
-                    widget::button(
-                        row![
-                            icons::edit_s(10),
-                            widget::text("Edit Notes").size(12).style(tsubtitle)
-                        ]
-                        .align_y(Alignment::Center)
-                        .spacing(8),
-                    )
-                    .padding([4, 8])
-                    .on_press(NotesMessage::OpenEdit.into()),
+                    row![
+                        widget::button(icons::lines_s(10)).padding([5, 8]).on_press(
+                            MainMenuMessage::Modal(Some(LaunchModal::InstanceOptions)).into()
+                        ),
+                        widget::button(
+                            row![
+                                icons::edit_s(10),
+                                widget::text("Edit Notes").size(12).style(tsubtitle)
+                            ]
+                            .align_y(Alignment::Center)
+                            .spacing(8),
+                        )
+                        .padding([4, 8])
+                        .on_press(NotesMessage::OpenEdit.into()),
+                    ]
+                    .spacing(5),
+                    get_footer_text(),
                 ]
-                .spacing(5),
-                get_footer_text(),
-            ]
-            .align_y(Alignment::End)
-        ]
-        .padding(16)
-        .spacing(10)
-        .into()
+                .align_y(Alignment::End),
+            )
+            .padding(16)
+            .spacing(10)
+            .into()
     }
 
     fn get_mods_button() -> widget::Button<'static, Message, LauncherTheme> {
@@ -255,16 +267,16 @@ impl Launcher {
 
     fn get_tab_logs<'element>(
         &'element self,
-        menu: &'element MenuLaunch,
+        // TODO: wtf is this doing here
+        _menu: &'element MenuLaunch,
         kind: InstanceKind,
     ) -> widget::Column<'element, Message, LauncherTheme> {
         const TEXT_SIZE: f32 = 12.0;
 
-        let State::Launch(MenuLaunch {
-            log_state: Some(log_state),
-            ..
-        }) = &self.state
-        else {
+        let State::Launch(menu) = &self.state else {
+            return get_no_logs_message();
+        };
+        let Some(log_state) = &menu.log_state else {
             return get_no_logs_message();
         };
 
@@ -275,7 +287,7 @@ impl Launcher {
         }) = self
             .selected_instance
             .as_ref()
-            .and_then(|selection| self.logs.get(selection))
+            .and_then(|selection| self.instances.logs_get(selection))
         else {
             return get_no_logs_message();
         };
@@ -342,13 +354,26 @@ impl Launcher {
     fn get_sidebar<'a>(&'a self, menu: &'a MenuLaunch) -> Element<'a> {
         let decor = self.config.uses_system_decorations();
 
+        let search_query = match &menu.modal {
+            Some(LaunchModal::SSearch(q)) => Some(q.trim()),
+            _ => None,
+        };
+
         let list = if let Some(sidebar) = &self.config.sidebar {
-            widget::column(
-                sidebar
-                    .list
-                    .iter()
-                    .map(|node| self.get_node_rendered(menu, node, sidebar::NodeMode::InTree(0))),
-            )
+            let search = search_query
+                .filter(|q| !q.is_empty())
+                .map(|query| sidebar::NodeSearch {
+                    query,
+                    expanded: &menu.sidebar_search_expanded,
+                });
+            widget::column(sidebar.list.iter().filter_map(|node| {
+                if let Some(search) = search
+                    && !node_included(node, search.query)
+                {
+                    return None;
+                }
+                Some(self.get_node_rendered(menu, node, sidebar::NodeMode::InTree(0), search))
+            }))
             .push(widget::Space::with_height(10))
         } else {
             let dots = ".".repeat((self.tick_timer % 3) + 1);
@@ -380,19 +405,21 @@ impl Launcher {
             )
             .on_press(SidebarMessage::DragDrop(None).into()),
             widget::horizontal_rule(1).style(|t: &LauncherTheme| t.style_rule(Color::Dark, 1)),
-            self.get_accounts_bar(menu),
+            self.get_accounts_bar(),
         ]
         .spacing(5)
         .width(Length::Fill);
 
         let search = if let Some(LaunchModal::SSearch(search)) = &menu.modal {
+            let count = self
+                .config
+                .sidebar
+                .as_ref()
+                .map_or(0, |s| s.search_count(search));
             Some(
                 column![
-                    widget::text_input("Type to search...", search)
-                        .on_input(|s| MainMenuMessage::Modal(Some(LaunchModal::SSearch(s))).into())
-                        .size(14)
-                        .padding([4, 8]),
-                    widget::text!(" {} results found", 8) // TODO
+                    search_input(search),
+                    widget::text!(" {} results found", count)
                         .size(10)
                         .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
                 ]
@@ -408,6 +435,7 @@ impl Launcher {
                 row![
                     get_sidebar_new_button(),
                     get_sidebar_search_button(search.is_some()),
+                    get_sidebar_new_folder_button(),
                     get_sidebar_settings_button()
                 ]
                 .padding(3)
@@ -420,7 +448,7 @@ impl Launcher {
         .style(move |t: &LauncherTheme| {
             t.style_container_bg_semiround(
                 [!decor, false, false, false],
-                Some((Color::ExtraDark, t.alpha)),
+                Some((Color::ExtraDark, 1.0)),
             )
         })
         .into()
@@ -431,7 +459,7 @@ impl Launcher {
         name: &str,
         kind: InstanceKind,
     ) -> Option<widget::Row<'static, Message, LauncherTheme>> {
-        if self.is_process_running(&Instance::new(name, kind)) {
+        if self.instances.is_running(&Instance::new(name, kind)) {
             Some(row![
                 horizontal_space(),
                 icons::play_s(12),
@@ -442,30 +470,18 @@ impl Launcher {
         }
     }
 
-    fn is_process_running(&self, instance: &Instance) -> bool {
-        self.processes.contains_key(instance)
-    }
-
-    fn get_accounts_bar(&self, menu: &MenuLaunch) -> Element<'_> {
-        let something_is_happening = self.java_recv.is_some() || menu.login_progress.is_some();
-
-        let dropdown: Element = if something_is_happening {
-            widget::text_input("", &self.account_selected)
-                .width(Length::Fill)
-                .into()
-        } else {
-            widget::pick_list(
-                self.accounts_dropdown.as_slice(),
-                Some(&self.account_selected),
-                |n| AccountMessage::Selected(n).into(),
-            )
-            .width(Length::Fill)
-            .into()
-        };
+    fn get_accounts_bar(&self) -> Element<'_> {
+        let dropdown: Element = widget::pick_list(
+            self.accounts.ui_dropdown(),
+            Some(&self.accounts.selected),
+            |n| AccountMessage::Selected(n).into(),
+        )
+        .width(Length::Fill)
+        .into();
 
         column![
             row![widget::text(" Accounts:").size(14).width(Length::Fill)].push_maybe(
-                (self.account_selected != OFFLINE_ACCOUNT_NAME).then_some(
+                (!self.accounts.has_selected_offline()).then_some(
                     widget::button(widget::text("Logout").size(11))
                         .padding(3)
                         .on_press(AccountMessage::LogoutCheck.into())
@@ -476,7 +492,7 @@ impl Launcher {
             dropdown
         ]
         .push_maybe(
-            (self.account_selected == OFFLINE_ACCOUNT_NAME).then_some(
+            self.accounts.has_selected_offline().then_some(
                 widget::text_input("Enter username...", &self.config.username)
                     .on_input(|t| MainMenuMessage::UsernameSet(t).into())
                     .width(Length::Fill),
@@ -492,13 +508,13 @@ impl Launcher {
         selected: &Instance,
     ) -> widget::Tooltip<'_, Message, LauncherTheme> {
         let play_button = button_with_icon(icons::play(), "Play", 16).width(98);
-        let is_offline = self.account_selected == OFFLINE_ACCOUNT_NAME;
+        let is_offline = self.accounts.has_selected_offline();
 
         if self.config.username.is_empty() && is_offline {
             tooltip(play_button, "Username is empty!", Position::Bottom)
         } else if self.config.username.contains(' ') && is_offline {
             tooltip(play_button, "Username contains spaces!", Position::Bottom)
-        } else if self.processes.contains_key(selected) {
+        } else if self.instances.is_running(selected) {
             tooltip(
                 button_with_icon(icons::play(), "Kill", 16)
                     .on_press(LaunchMessage::Kill.into())
@@ -535,7 +551,7 @@ impl Launcher {
         &self,
         selected: &Instance,
     ) -> widget::Tooltip<'_, Message, LauncherTheme> {
-        if self.processes.contains_key(selected) {
+        if self.instances.is_running(selected) {
             tooltip(
                 button_with_icon(icons::play(), "Stop", 16)
                     .width(98)
@@ -561,11 +577,45 @@ impl Launcher {
     }
 }
 
+fn search_input(search: &str) -> widget::Stack<'_, Message, LauncherTheme> {
+    widget::stack!(
+        widget::text_input("Type to search...", search)
+            .on_input(|s| MainMenuMessage::Modal(Some(LaunchModal::SSearch(s))).into())
+            .on_submit(MainMenuMessage::SearchSubmit.into())
+            .size(14)
+            .padding([4, 8]),
+        column![
+            widget::Row::new()
+                .push_maybe((!search.is_empty()).then(|| {
+                    widget::button(icons::close_s(10))
+                        .padding([3, 6])
+                        .style(move |n, status| n.style_button(status, StyleButton::RoundDark))
+                        .on_press(
+                            MainMenuMessage::Modal(Some(LaunchModal::SSearch(String::new())))
+                                .into(),
+                        )
+                }))
+                .align_y(Alignment::Center)
+                .height(Length::Fill)
+        ]
+        .padding(2)
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+    )
+}
+
 fn get_sidebar_settings_button() -> widget::Button<'static, Message, LauncherTheme> {
     widget::button(icons::gear_s(14))
         .padding([4, 8])
         .style(move |n, status| n.style_button(status, StyleButton::RoundDark))
         .on_press(LauncherSettingsMessage::Open(LauncherSettingsTab::default()).into())
+}
+
+fn get_sidebar_new_folder_button() -> widget::Button<'static, Message, LauncherTheme> {
+    widget::button(icons::folder_s(14))
+        .padding([4, 8])
+        .style(move |n, status| n.style_button(status, StyleButton::RoundDark))
+        .on_press(SidebarMessage::NewFolder(None).into())
 }
 
 fn get_sidebar_search_button(

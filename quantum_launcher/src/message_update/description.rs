@@ -131,7 +131,10 @@ impl Launcher {
                 } else if let Some(info) = version_info {
                     Some(info)
                 } else if let State::ModsDownload(menu) = &mut self.state {
-                    let i = Some((menu.version_json.get_id(), menu.config.mod_type));
+                    let i = Some((
+                        menu.version_json.get_id().into_owned(),
+                        menu.config.mod_type,
+                    ));
                     menu.description_menu
                         .as_mut()
                         .expect("menu must be open by now")
@@ -142,7 +145,7 @@ impl Launcher {
                         block_on(VersionDetails::load(self.instance())),
                         block_on(InstanceConfigJson::read(self.instance())),
                     ) {
-                        Some((version_json.get_id(), config.mod_type))
+                        Some((version_json.get_id().into_owned(), config.mod_type))
                     } else {
                         None
                     };

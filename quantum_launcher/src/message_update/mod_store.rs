@@ -36,7 +36,9 @@ impl Launcher {
                     if search.start_time > menu.latest_load && menu.backend == search.backend {
                         menu.latest_load = search.start_time;
 
-                        if let (Some(results), true) = (&mut menu.results, search.offset > 0) {
+                        if let Some(results) = &mut menu.results
+                            && search.offset > 0
+                        {
                             results.mods.extend(search.mods);
                         } else {
                             menu.results = Some(search);
@@ -79,9 +81,10 @@ impl Launcher {
                 }
             }
             InstallModsMessage::Open => match block_on(self.mod_store_open()) {
-                Ok(command) => return command,
+                Ok(task) => return task,
                 Err(err) => self.set_error(err),
             },
+
             InstallModsMessage::SearchInput(input) => {
                 if let State::ModsDownload(menu) = &mut self.state {
                     menu.query = input;
@@ -100,6 +103,7 @@ impl Launcher {
                     );
                 }
             }
+
             InstallModsMessage::Download(index) => {
                 return self.mod_store_click_download(index);
             }
@@ -205,12 +209,10 @@ impl Launcher {
                 );
             }
             InstallModsMessage::Uninstall(index) => {
-                let State::ModsDownload(MenuModsDownload {
-                    results: Some(results),
-                    mods_download_in_progress,
-                    ..
-                }) = &mut self.state
-                else {
+                let State::ModsDownload(menu) = &mut self.state else {
+                    return Task::none();
+                };
+                let Some(results) = &mut menu.results else {
                     return Task::none();
                 };
                 let Some(hit) = results.mods.get(index) else {
@@ -218,12 +220,17 @@ impl Launcher {
                     return Task::none();
                 };
 
-                mods_download_in_progress
-                    .insert(hit.id.clone(), (hit.title.clone(), ModOperation::Deleting));
-                let selected_instance = self.selected_instance.clone().unwrap();
+                let mod_id = hit.id.clone();
+                let Some(progress) = menu.mods_download_in_progress.remove(&mod_id) else {
+                    return Task::none();
+                };
+
+                menu.mods_download_in_progress
+                    .insert(mod_id.clone(), (progress.0.clone(), ModOperation::Deleting));
+                let selected_instance = self.instance().clone();
 
                 return Task::perform(
-                    store::delete_mods(vec![hit.id.clone()], selected_instance, true),
+                    store::delete_mods(vec![mod_id], selected_instance, true),
                     |n| InstallModsMessage::UninstallComplete(n.strerr()).into(),
                 );
             }
@@ -289,12 +296,12 @@ impl Launcher {
             backend: StoreBackendType::Modrinth,
             query_type: QueryType::Mods,
         };
-        let command = Task::batch([
+        let task = Task::batch([
             menu.search_store(instance.is_server(), 0),
             menu.load_categories(),
         ]);
-        self.state = State::ModsDownload(menu);
-        Ok(command)
+        self.state = State::ModsDownload(Box::new(menu));
+        Ok(task)
     }
 
     fn mod_store_click_download(&mut self, index: usize) -> Task<Message> {
@@ -357,7 +364,7 @@ impl MenuModsDownload {
 
         let query = Query {
             name: self.query.clone(),
-            version: self.version_json.get_id().to_owned(),
+            version: self.version_json.get_id().into_owned(),
             loader: self.config.mod_type,
             server_side: is_server,
             kind: self.query_type,

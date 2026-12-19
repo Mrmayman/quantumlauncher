@@ -11,16 +11,16 @@ use crate::{
 };
 use filthy_rich::PresenceClient;
 use iced::widget::{self, scrollable::AbsoluteOffset};
+use ql_auth::{
+    AccountData, AccountType,
+    ms::{AuthCodeResponse, AuthTokenResponse},
+};
 use ql_core::{
     Instance, InstanceKind, LaunchedProcess, ListEntry, Loader,
     file_utils::DirItem,
     jarmod::JarMods,
     json::instance_config::{MainClassMode, PreLaunchPrefixMode},
     read_log::Diagnostic,
-};
-use ql_instances::auth::{
-    AccountData, AccountType,
-    ms::{AuthCodeResponse, AuthTokenResponse},
 };
 use ql_mod_manager::{
     loaders::{fabric, paper::PaperVersion},
@@ -265,7 +265,7 @@ pub enum AccountMessage {
     AltOtpInput(String),
     AltShowPassword(bool),
     AltLogin,
-    AltLoginResponse(Res<ql_instances::auth::yggdrasil::Account>),
+    AltLoginResponse(Res<ql_auth::yggdrasil::Account>),
 
     LittleSkinOauthButtonClicked,
     LittleSkinDeviceCodeReady {
@@ -281,7 +281,7 @@ pub enum AccountMessage {
 #[derive(Debug, Clone)]
 pub enum LauncherSettingsMessage {
     Open(LauncherSettingsTab),
-    LoadedSystemTheme(Res<dark_light::Mode>),
+    LoadedSystemTheme(dark_light::Mode),
     ThemePicked(LauncherThemeLightness),
     ColorSchemePicked(LauncherThemeColor),
     UiScale(f64),
@@ -296,6 +296,9 @@ pub enum LauncherSettingsMessage {
 
     CleanAssets, // Non-destructive
     CleanAssetsFinished(Res<u64>),
+
+    CleanLibraries, // Non-destructive
+    CleanLibrariesFinished(Res<u64>),
 
     DefaultMinecraftWidthChanged(String),
     DefaultMinecraftHeightChanged(String),
@@ -376,10 +379,8 @@ impl ListMessage {
             ListMessage::Edit(msg, idx) => {
                 if split && msg.contains(' ') {
                     l.remove(idx);
-                    let mut insert_idx = idx;
-                    for s in msg.split(' ').filter(|n| !n.is_empty()) {
+                    for (insert_idx, s) in (idx..).zip(msg.split(' ').filter(|n| !n.is_empty())) {
                         l.insert(insert_idx, s.to_owned());
-                        insert_idx += 1;
                     }
                 } else if let Some(entry) = l.get_mut(idx) {
                     *entry = msg;
@@ -442,6 +443,7 @@ pub enum MainMenuMessage {
     ChangeTab(LaunchTab),
     Modal(Option<LaunchModal>),
     InstanceSelected(Instance),
+    SearchSubmit,
     UsernameSet(String),
     SetInfoMessage(Option<InfoMessage>),
 }
@@ -552,6 +554,7 @@ pub enum Message {
     CoreOpenIntro,
     CoreEvent(iced::Event, iced::event::Status),
     CoreCleanComplete(Res),
+    CoreAutoCleanupDone(u64),
     CoreFocusNext,
     CoreTryQuit,
     CoreHideModal,

@@ -2,11 +2,11 @@ use crate::config::discord_rpc::RpcConfig;
 use crate::config::sidebar::{SidebarConfig, SidebarNode, SidebarNodeKind};
 use crate::stylesheet::styles::{LauncherTheme, LauncherThemeColor, LauncherThemeLightness};
 use crate::{WINDOW_HEIGHT, WINDOW_WIDTH};
+use ql_auth::{AccountData, AccountType};
 use ql_core::{
     InstanceKind, IntoIoError, IntoJsonError, JsonFileError, LAUNCHER_DIR, LAUNCHER_VERSION_NAME,
     ListEntryKind, err, json::GlobalSettings,
 };
-use ql_instances::auth::{AccountData, AccountType};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::{
@@ -114,6 +114,9 @@ pub struct LauncherConfig {
     pub sidebar: Option<SidebarConfig>,
     // Since: v0.5.2
     pub discord_rpc: Option<RpcConfig>,
+    /// Time of the last automatic cleanup, in seconds since the Unix epoch.
+    // Since: v0.5.2
+    last_cleanup: Option<u64>,
     /// Time of last auto-update check result, in seconds since the Unix epoch.
     // Since: v0.5.2
     #[cfg(feature = "auto_update")]
@@ -150,6 +153,7 @@ impl Default for LauncherConfig {
             persistent: None,
             sidebar: None,
             discord_rpc: None,
+            last_cleanup: None,
             _extra: HashMap::new(),
             #[cfg(feature = "auto_update")]
             last_update_check: None,
@@ -242,10 +246,10 @@ impl LauncherConfig {
     }
 
     fn fix(&mut self) {
-        if let (Some(accounts), Some(selected)) = (&self.accounts, &self.account_selected) {
-            if !accounts.contains_key(selected) {
-                self.account_selected = None;
-            }
+        if let (Some(accounts), Some(selected)) = (&self.accounts, &self.account_selected)
+            && !accounts.contains_key(selected)
+        {
+            self.account_selected = None;
         }
 
         #[allow(deprecated)]
@@ -346,11 +350,11 @@ impl LauncherConfig {
     pub fn should_update_check(&self) -> bool {
         const INTERVAL_SECS: u64 = 60 * 60;
 
-        if let Some(last) = self.last_update_check {
-            if let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-                let elapsed = now.as_secs().saturating_sub(last);
-                return elapsed >= INTERVAL_SECS;
-            }
+        if let Some(last) = self.last_update_check
+            && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        {
+            let elapsed = now.as_secs().saturating_sub(last);
+            return elapsed >= INTERVAL_SECS;
         }
         true
     }
@@ -358,6 +362,29 @@ impl LauncherConfig {
     #[cfg(feature = "auto_update")]
     pub fn update_set_now(&mut self) {
         self.last_update_check = Some(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        );
+    }
+
+    /// Whether the automatic cleanup should run (at most once a week).
+    pub fn should_cleanup(&self) -> bool {
+        const INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
+
+        if let Some(last) = self.last_cleanup
+            && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        {
+            let elapsed = now.as_secs().saturating_sub(last);
+            return elapsed >= INTERVAL_SECS;
+        }
+        true
+    }
+
+    /// Records that the automatic cleanup just ran.
+    pub fn cleanup_set_now(&mut self) {
+        self.last_cleanup = Some(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -422,12 +449,10 @@ impl ConfigAccount {
     pub fn get_keyring_identifier<'a>(&'a self, key_username: &'a str) -> &'a str {
         self.keyring_identifier.as_deref().unwrap_or_else(|| {
             // Fallback to old behavior for backwards compatibility
-            match self.account_type.unwrap_or_default() {
-                AccountType::ElyBy => key_username.strip_suffix(" (elyby)"),
-                AccountType::LittleSkin => key_username.strip_suffix(" (littleskin)"),
-                AccountType::Microsoft => Some(key_username),
-            }
-            .unwrap_or(key_username)
+            key_username
+                .strip_suffix(" (elyby)")
+                .or_else(|| key_username.strip_suffix(" (littleskin)"))
+                .unwrap_or(key_username)
         })
     }
 }
