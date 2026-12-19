@@ -15,6 +15,7 @@ use crate::{
 impl Launcher {
     pub fn update_account(&mut self, msg: AccountMessage) -> Task<Message> {
         match msg {
+            // Depends on ql_auth::yggdrasil::Error::IncorrectPassword's Display output
             AccountMessage::AltLoginResponse(Err(err)) if err.contains("incorrect password") => {
                 if let State::LoginAlternate(menu) = &mut self.state {
                     menu.is_incorrect_password = true;
@@ -87,6 +88,14 @@ impl Launcher {
                 );
             }
             AccountMessage::LittleSkinDeviceCodeError(err_msg) => {
+                // Depends on ql_auth::alt::OauthError::DeviceCodeExpired's Display output
+                if err_msg.contains("device code expired") {
+                    if let State::LoginAlternate(menu) = &mut self.state {
+                        menu.oauth = None;
+                        menu.device_code_error = None;
+                    }
+                    return self.update_account(AccountMessage::LittleSkinOauthButtonClicked);
+                }
                 if let State::LoginAlternate(menu) = &mut self.state {
                     menu.is_loading = false;
                     menu.device_code_error = Some(err_msg);
@@ -204,6 +213,7 @@ impl Launcher {
                 if let State::LoginAlternate(menu) = &mut self.state {
                     menu.is_loading = true;
                     menu.is_incorrect_password = false;
+                    menu.device_code_error = None;
                 }
 
                 return Task::perform(ql_auth::yggdrasil::oauth::request_device_code(), |resp| {

@@ -159,7 +159,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Fix error spam on LXQt"),
                 (0, "Reduced clashing between sidebar resizing and scrollbar in main menu"),
                 (0, "Fixed the launch button remaining stuck on “Launching…” if account refresh fails"),
-                (0, "Fixed some elyby login/auth issues; thanks @nexverse404: https://github.com/nexverse404"),
+                (0, "Fixed some elyby login/auth issues and improve error handling. Thanks @nexverse404: https://github.com/nexverse404"),
                 (-1, "Mods"),
                 (0, "Fixed major performance issues and memory usage in Mods screen and Mod Store when browsing large mod lists"),
                 (1, "Root cause: excessively high-resolution mod icons (up to 1080p/4K)"),

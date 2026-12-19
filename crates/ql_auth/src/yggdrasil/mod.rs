@@ -73,23 +73,23 @@ fn parse_authenticate_response(
     url: &str,
     text: String,
 ) -> Result<AuthenticateResponse, Error> {
-    if status == StatusCode::UNAUTHORIZED {
+    if !status.is_success() {
         if let Ok(res_err) = serde_json::from_str::<AccountResponseError>(&text) {
             let message = res_err.errorMessage.to_lowercase();
             if res_err.error == "ForbiddenOperationException" && message.contains("two factor") {
                 return Ok(AuthenticateResponse::NeedsOtp);
             }
-            if message.contains("invalid credentials") || message.contains("invalid password") {
+            if message.contains("invalid credentials")
+                || message.contains("invalid password")
+                || (message.contains("incorrect") && message.contains("password"))
+                || message.contains("密码错误")
+            {
                 return Err(Error::IncorrectPassword);
             }
             return Err(Error::Response(res_err));
         }
-        return Err(Error::IncorrectPassword);
-    }
-
-    if !status.is_success() {
-        if let Ok(res_err) = serde_json::from_str::<AccountResponseError>(&text) {
-            return Err(Error::Response(res_err));
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(Error::IncorrectPassword);
         }
         if let Ok(url) = reqwest::Url::parse(url) {
             return Err(RequestError::DownloadError { code: status, url }.into());
@@ -206,6 +206,16 @@ mod tests {
             "error": "ForbiddenOperationException",
             "errorMessage": "Invalid credentials. Invalid username or password."
         }"#;
+        assert!(matches!(parse(401, body), Err(Error::IncorrectPassword)));
+    }
+
+    #[test]
+    fn detects_incorrect_credentials_littleskin() {
+        let body = r#"{
+            "error": "ForbiddenOperationException",
+            "errorMessage": "用户名或密码错误。Incorrect username or password."
+        }"#;
+        assert!(matches!(parse(403, body), Err(Error::IncorrectPassword)));
         assert!(matches!(parse(401, body), Err(Error::IncorrectPassword)));
     }
 

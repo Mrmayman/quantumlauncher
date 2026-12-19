@@ -32,6 +32,7 @@ pub enum Error {
     KeyringError(#[from] KeyringError),
     #[error("{AUTH_ERR_PREFIX}Littleskin response:\n{0}")]
     LittleSkin(String),
+    // Warning: Some code depends on this specific text/formatting
     #[error("incorrect password entered (ely.by/littleskin account)")]
     IncorrectPassword,
 
@@ -44,6 +45,7 @@ pub enum Error {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OauthError {
+    // Warning: Some code depends on this specific text/formatting
     #[error("device code expired")]
     DeviceCodeExpired,
     #[error("unexpected response from littleskin:\n\n{0}")]
