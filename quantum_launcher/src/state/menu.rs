@@ -670,8 +670,20 @@ pub enum MenuEditPresets {
         fields: ExportFields,
         left_tab: PresetsTab,
 
+        /// Splitter state for the two side-by-side panels (selection vs
+        /// `.minecraft`), mirroring the main menu's sidebar split.
+        panes: widget::pane_grid::State<bool>,
+        panes_split: Option<widget::pane_grid::Split>,
+
+        /// Target file path, set when Export found it already exists; shows
+        /// the Overwrite/Rename/Cancel prompt.
+        overwrite_prompt: Option<String>,
+
         /// List vs grid layout for the Mods / Resource Packs / Shaders tabs.
         view_style: PresetsViewStyle,
+        /// List vs grid layout for the `.minecraft` folder panel; independent
+        /// from `view_style`.
+        dir_view_style: PresetsViewStyle,
 
         /// Set when Export was pressed while required fields were empty;
         /// makes those fields show a red outline.

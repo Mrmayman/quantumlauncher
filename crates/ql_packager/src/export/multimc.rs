@@ -69,10 +69,6 @@ pub async fn export_multimc_modpack(
         .to_string_lossy()
         .to_string();
 
-
-
-    // Lossy on purpose: a non-UTF8 instance path simply fails the prefix
-    // strip below and keeps the full path, instead of panicking.
     let dotmc = instance.get_dot_minecraft_path().to_string_lossy().into_owned();
     let content: Vec<(String, String)> = content
         .into_iter()

@@ -227,6 +227,7 @@ pub enum ExportField {
     JvmArgs,
     MaxMemAlloc,
     LwjglVersion,
+    ExportPath,
 }
 
 #[derive(Debug, Clone)]
@@ -239,19 +240,26 @@ pub struct ExportFields {
     pub jvm_args: String,
     pub max_mem_alloc: String,
     pub lwjgl_version: String,
+    /// Directory the pack is written into; picked up front via Browse or a
+    /// persisted value, never at export time.
+    pub export_path: String,
 }
 
 impl ExportFields {
     /// The fields that must be filled in before a preset can be built.
     ///
-    /// The modpack name doubles as the export file name, so it is always
-    /// required. Modrinth and CurseForge also need a version, since it goes
-    /// into their pack manifests. Everything else is optional metadata.
+    /// The modpack name doubles as the export file name and the export path
+    /// is where it lands, so both are always required. Modrinth and
+    /// CurseForge also need a version, since it goes into their pack
+    /// manifests. Everything else is optional metadata.
     pub fn missing_required(&self, format: ExportFormat) -> Vec<ExportField> {
         let mut missing = Vec::new();
 
         if self.name.trim().is_empty() {
             missing.push(ExportField::Name);
+        }
+        if self.export_path.trim().is_empty() {
+            missing.push(ExportField::ExportPath);
         }
         if matches!(format, ExportFormat::Modrinth | ExportFormat::Curseforge)
             && self.version.trim().is_empty()
@@ -276,18 +284,37 @@ pub enum EditPresetsMessage {
     TabSelectAll(PresetsTab),
     FormatSelected(ExportFormat),
     FieldChanged(ExportField, String),
+    /// Opens the system folder picker to choose the export directory.
+    BrowseExportPath,
+    /// Moves the splitter between the two side panels.
+    PanesResize(f32),
+    /// Answer to the overwrite prompt shown when the export target exists.
+    ExportOverwrite(OverwriteAction),
     SetLeftTab(PresetsTab),
     /// Switch the Mods / Resource Packs / Shaders tabs between list and grid.
     ToggleViewStyle,
+    /// Switch the `.minecraft` folder panel between list and grid.
+    ToggleDirViewStyle,
 
     LoadedDir(Res<Vec<DirEntryNode>>),
 
     Generate,
-    /// The generated preset bytes plus the modpack name, so the save dialog
-    /// can default to `<modpack name>.qmp`.
-    GenerateEnd(Res<(String, Vec<u8>)>),
+    /// `Ok(())` once the `.qmp` file has been written to the export directory.
+    GenerateEnd(Res<()>),
     ModpackGenerateEnd(Res<()>),
     ImportComplete(Res<CurseforgeNotAllowed>),
+}
+
+/// Answer to the overwrite prompt shown when the chosen export target
+/// already exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverwriteAction {
+    /// Replace the existing file.
+    Overwrite,
+    /// Write to the next free `<name> (N).<ext>` instead.
+    Rename,
+    /// Abort the export.
+    Cancel,
 }
 
 #[derive(Debug, Clone)]

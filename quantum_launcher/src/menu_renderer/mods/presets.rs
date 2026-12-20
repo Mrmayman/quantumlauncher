@@ -14,7 +14,7 @@ use crate::{
     state::{
         DirEntryNode, EditPresetsMessage, ExportField, ExportFields, ExportFormat, ImageState,
         ManageModsMessage, MenuEditPresets, MenuRecommendedMods, Message, ModListEntry,
-        PresetsTab, PresetsViewStyle, SelectedState,
+        OverwriteAction, PresetsTab, PresetsViewStyle, SelectedState,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -46,7 +46,11 @@ impl MenuEditPresets {
                 fields,
                 left_tab,
                 view_style,
+                dir_view_style,
                 show_missing_required,
+                panes,
+                panes_split: _,
+                overwrite_prompt,
                 drag_and_drop_hovered,
             } => {
                 let selected_text = |len| {
@@ -57,167 +61,254 @@ impl MenuEditPresets {
                         .align_x(Alignment::End)
                 };
 
-                let mods_list: Element<'_> = match *view_style {
-                    PresetsViewStyle::Grid => {
-                        entry_list(mods_entries, |entry| get_mod_entry(mods_selected, images, entry))
-                            .into()
-                    }
-                    PresetsViewStyle::List => widget::scrollable(
-                        widget::column(
-                            mods_entries
-                                .iter()
-                                .map(|entry| get_mod_entry(mods_selected, images, entry)),
-                        )
-                        .padding(10)
-                        .spacing(5),
-                    )
-                    .style(|t: &LauncherTheme, s| t.style_scrollable_flat_extra_dark(s))
-                    .height(Length::Fill)
-                    .into(),
-                };
-
-                let mods_body: Element<'_> = column![
-                    row![
-                        select_all_button(*mods_selected_state, false)
-                            .on_press(EditPresetsMessage::ModSelectAll.into()),
-                        selected_text(mods_selected.len()),
-                        view_style_toggle(),
-                    ]
-                    .spacing(10)
-                    .padding([5, 10])
-                    .align_y(Alignment::Center),
-                    widget::horizontal_rule(1).style(barthin),
-                    mods_list,
-                ]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into();
-
-                let side_body: Element<'_> = match *left_tab {
-                    PresetsTab::Mods => mods_body,
-                    PresetsTab::ResourcePacks | PresetsTab::Shaders | PresetsTab::Worlds => {
-                        let folder = match *left_tab {
-                            PresetsTab::ResourcePacks => "resourcepacks",
-                            PresetsTab::Shaders => "shaderpacks",
-                            _ => "saves",
-                        };
-                        let prefix = format!("{folder}/");
-                        let count =
-                            mc_dir_selected.iter().filter(|p| p.starts_with(&prefix)).count();
-                        let enabled = mc_dir_selected.contains(folder);
-                        // Borrowed slice, not a collected Vec: the rendered
-                        // entries must live as long as the `&self` borrow.
-                        let children: &[DirEntryNode] = mc_dir_entries
-                            .iter()
-                            .find(|n| n.path == folder)
-                            .map(|n| n.children.as_slice())
-                            .unwrap_or(&[]);
-
-                        // Worlds keeps a plain list until it gets its own
-                        // treatment; the other tabs follow the shared toggle.
-                        let style = match *left_tab {
-                            PresetsTab::Worlds => PresetsViewStyle::List,
-                            _ => *view_style,
-                        };
-
-                        let list: Element<'_> = match style {
-                            PresetsViewStyle::List => widget::scrollable(
-                                widget::column(
-                                    children
-                                        .iter()
-                                        .map(|c| dir_entry_view(c, mc_dir_selected, enabled)),
-                                )
-                                .padding(10)
-                                .spacing(5),
-                            )
-                            .style(|t: &LauncherTheme, s| t.style_scrollable_flat_extra_dark(s))
-                            .height(Length::Fill)
-                            .into(),
-                            PresetsViewStyle::Grid => {
-                                entry_list(&children, move |c| {
-                                    dir_entry_view(c, mc_dir_selected, enabled)
-                                })
+                let build_mods_panel = || -> Element<'_> {
+                    let mods_list: Element<'_> = match *view_style {
+                        PresetsViewStyle::Grid => {
+                            entry_list(mods_entries, |entry| get_mod_entry(mods_selected, images, entry))
                                 .into()
-                            }
-                        };
-
-                        // Worlds has no view toggle until it gets its own treatment.
-                        let mut header: Vec<Element<'static>> = vec![
-                            select_all_button(
-                                SelectedState::compute(count, children.len()),
-                                false,
-                            )
-                            .on_press(EditPresetsMessage::TabSelectAll(*left_tab).into())
-                            .into(),
-                            selected_text(count).into(),
-                        ];
-                        if !matches!(left_tab, PresetsTab::Worlds) {
-                            header.push(view_style_toggle());
                         }
+                        PresetsViewStyle::List => widget::scrollable(
+                            widget::column(
+                                mods_entries
+                                    .iter()
+                                    .map(|entry| get_mod_entry(mods_selected, images, entry)),
+                            )
+                            .padding(10)
+                            .spacing(5),
+                        )
+                        .style(|t: &LauncherTheme, s| t.style_scrollable_flat_extra_dark(s))
+                        .height(Length::Fill)
+                        .into(),
+                    };
 
-                        column![
-                            widget::row(header)
-                                .spacing(10)
-                                .padding([5, 10])
-                                .align_y(Alignment::Center),
-                            widget::horizontal_rule(1).style(barthin),
-                            list,
+                    let mods_body: Element<'_> = column![
+                        row![
+                            select_all_button(*mods_selected_state, false)
+                                .on_press(EditPresetsMessage::ModSelectAll.into()),
+                            selected_text(mods_selected.len()),
+                            view_style_toggle(false, *view_style == PresetsViewStyle::Grid),
                         ]
+                        .spacing(10)
+                        .padding([5, 10])
+                        .align_y(Alignment::Center),
+                        widget::horizontal_rule(1).style(barthin),
+                        mods_list,
+                    ]
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into();
+
+                    let side_body: Element<'_> = match *left_tab {
+                        PresetsTab::Mods => mods_body,
+                        PresetsTab::ResourcePacks | PresetsTab::Shaders | PresetsTab::Worlds => {
+                            let folder = match *left_tab {
+                                PresetsTab::ResourcePacks => "resourcepacks",
+                                PresetsTab::Shaders => "shaderpacks",
+                                _ => "saves",
+                            };
+                            let prefix = format!("{folder}/");
+                            let count =
+                                mc_dir_selected.iter().filter(|p| p.starts_with(&prefix)).count();
+                            let enabled = mc_dir_selected.contains(folder);
+                            let children: &[DirEntryNode] = mc_dir_entries
+                                .iter()
+                                .find(|n| n.path == folder)
+                                .map(|n| n.children.as_slice())
+                                .unwrap_or(&[]);
+
+                            let style = *view_style;
+
+                            let list: Element<'_> = match style {
+                                PresetsViewStyle::List => widget::scrollable(
+                                    widget::column(
+                                        children
+                                            .iter()
+                                            .map(|c| dir_entry_view(c, mc_dir_selected, enabled)),
+                                    )
+                                    .padding(10)
+                                    .spacing(5),
+                                )
+                                .style(|t: &LauncherTheme, s| t.style_scrollable_flat_extra_dark(s))
+                                .height(Length::Fill)
+                                .into(),
+                                PresetsViewStyle::Grid => {
+                                    entry_list(&children, move |c| {
+                                        dir_entry_view(c, mc_dir_selected, enabled)
+                                    })
+                                    .into()
+                                }
+                            };
+
+                            let mut header: Vec<Element<'static>> = vec![
+                                select_all_button(
+                                    SelectedState::compute(count, children.len()),
+                                    false,
+                                )
+                                .on_press(EditPresetsMessage::TabSelectAll(*left_tab).into())
+                                .into(),
+                                selected_text(count).into(),
+                            ];
+                            header.push(view_style_toggle(false, *view_style == PresetsViewStyle::Grid));
+
+                            column![
+                                widget::row(header)
+                                    .spacing(10)
+                                    .padding([5, 10])
+                                    .align_y(Alignment::Center),
+                                widget::horizontal_rule(1).style(barthin),
+                                list,
+                            ]
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .into()
+                        }
+                    };
+
+                    column![presets_tabs(*left_tab, mc_dir_selected), side_body]
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .into()
-                    }
                 };
 
-                let list_mods = column![presets_tabs(*left_tab, mc_dir_selected), side_body]
-                    .width(Length::Fill)
-                    .height(Length::Fill);
-
-                let list_dir = column![
-                    row![
-                        widget::text(".minecraft folder").size(14),
-                        select_all_button(*mc_dir_selected_state, false)
-                            .on_press(EditPresetsMessage::DirSelectAll.into()),
-                        selected_text(mc_dir_selected.len()),
-                    ]
-                    .spacing(8)
-                    .padding([5, 10])
-                    .align_y(Alignment::Center),
-                    widget::horizontal_rule(1).style(barthin),
-                    widget::scrollable(
-                        widget::column(
-                            mc_dir_entries
-                                .iter()
-                                .map(|n| dir_entry_view(n, mc_dir_selected, true)),
+                let build_dir_panel = || -> Element<'_> {
+                    let folder_list: Element<'_> = match *dir_view_style {
+                        PresetsViewStyle::List => widget::scrollable(
+                            widget::column(
+                                mc_dir_entries
+                                    .iter()
+                                    .map(|n| dir_entry_view(n, mc_dir_selected, true)),
+                            )
+                            .padding(10)
+                            .spacing(5),
                         )
-                        .padding(10)
-                        .spacing(5),
-                    )
-                    .style(|t: &LauncherTheme, s| t.style_scrollable_flat_extra_dark(s))
-                    .height(Length::Fill),
-                ]
-                .width(Length::Fill)
-                .height(Length::Fill);
+                        .style(|t: &LauncherTheme, s| t.style_scrollable_flat_extra_dark(s))
+                        .height(Length::Fill)
+                        .into(),
+                        PresetsViewStyle::Grid => {
+                            entry_list(mc_dir_entries, |n| dir_entry_view(n, mc_dir_selected, true))
+                                .into()
+                        }
+                    };
+
+                    column![
+                        widget::row![widget::text(".minecraft folder").size(13)]
+                            .spacing(4)
+                            .padding([9, 10]),
+                        row![
+                            select_all_button(*mc_dir_selected_state, false)
+                                .on_press(EditPresetsMessage::DirSelectAll.into()),
+                            selected_text(mc_dir_selected.len()),
+                            view_style_toggle(true, *dir_view_style == PresetsViewStyle::Grid),
+                        ]
+                        .spacing(8)
+                        .padding([5, 10])
+                        .align_y(Alignment::Center),
+                        widget::horizontal_rule(1).style(barthin),
+                        folder_list,
+                    ]
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+                };
 
                 let p_main = column![
                     top_bar(),
                     widget::horizontal_rule(1).style(barthin),
-                    get_format_selector(*format),
-                    get_export_fields(*format, fields, *show_missing_required),
-                    row![list_mods, widget::vertical_rule(2), list_dir].height(Length::Fill)
+
+                    widget::container(
+                        widget::container(
+                            column![
+                                get_format_selector(*format),
+                                get_export_fields(*format, fields, *show_missing_required),
+                            ]
+                            .spacing(4)
+                        )
+                        .style(ql_box_style)
+                        .padding(iced::Padding {
+                            top: 5.0,
+                            right: 2.5,
+                            bottom: 5.0,
+                            left: 2.5,
+                        })
+                        .width(Length::Fill),
+                    )
+                    .style(|_| widget::container::Style::default())
+                    .padding(2)
+                    .width(Length::Fill),
+
+                    widget::pane_grid(panes, |_, is_mods, _| {
+                        let panel: Element<'_> = if *is_mods {
+                            build_mods_panel()
+                        } else {
+                            build_dir_panel()
+                        };
+                        let top = if *is_mods { 5.0 } else { 3.0 };
+                        let panel = widget::container(panel)
+                            .style(|_| widget::container::Style::default())
+                            .padding(iced::Padding {
+                                top,
+                                right: 2.5,
+                                bottom: 5.0,
+                                left: 2.5,
+                            });
+                        widget::pane_grid::Content::new(
+                            widget::container(widget::container(panel).style(ql_box_style))
+                                .style(|_| widget::container::Style::default())
+                                .padding(2),
+                        )
+                        .style(|_| widget::container::Style::default())
+                    })
+                    // 3px split spacing keeps the two facing outlines apart;
+                    // the drag highlight lines are made invisible.
+                    .spacing(3)
+                    .style(|_| widget::pane_grid::Style {
+                        hovered_region: widget::pane_grid::Highlight {
+                            background: iced::Background::Color(iced::Color::TRANSPARENT),
+                            border: iced::Border::default(),
+                        },
+                        picked_split: widget::pane_grid::Line {
+                            color: iced::Color::TRANSPARENT,
+                            width: 0.0,
+                        },
+                        hovered_split: widget::pane_grid::Line {
+                            color: iced::Color::TRANSPARENT,
+                            width: 0.0,
+                        },
+                    })
+                    .on_resize(5, |t| EditPresetsMessage::PanesResize(t.ratio).into())
                 ]
                 .spacing(4);
 
-                if *drag_and_drop_hovered {
-                    widget::stack!(
-                        p_main,
-                        widget::center(widget::button(
-                            widget::text("Drag and drop mod files to add them").size(20)
-                        ))
+                let drag_overlay = drag_and_drop_hovered.then(|| {
+                    widget::center(widget::button(
+                        widget::text("Drag and drop mod files to add them").size(20),
+                    ))
+                });
+                // Shown when Export found an existing file at the target path.
+                let prompt_overlay = overwrite_prompt.as_deref().map(|path| {
+                    widget::center(
+                        widget::container(column![
+                            widget::text(format!("A file already exists:\n{path}")).size(14),
+                            row![
+                                overwrite_button("Overwrite", OverwriteAction::Overwrite),
+                                overwrite_button("Rename", OverwriteAction::Rename),
+                                overwrite_button("Cancel", OverwriteAction::Cancel),
+                            ]
+                            .spacing(8),
+                        ]
+                        .spacing(10))
+                        .padding(15)
+                        .style(|th: &LauncherTheme| {
+                            th.style_container_sharp_box(0.0, Color::ExtraDark)
+                        }),
                     )
-                    .into()
-                } else {
-                    p_main.into()
+                });
+
+                match (prompt_overlay, drag_overlay) {
+                    (Some(p), Some(d)) => widget::stack!(p_main, p, d).into(),
+                    (Some(p), None) => widget::stack!(p_main, p).into(),
+                    (None, Some(d)) => widget::stack!(p_main, d).into(),
+                    (None, None) => p_main.into(),
                 }
             }
         }
@@ -281,13 +372,10 @@ fn select_all_button(
     .padding([3, 10])
 }
 
-/// Browser-style tab bar for the left column. Tabs whose backing folder isn't
-/// selected on the `.minecraft` side are struck through and greyed, but still
-/// clickable (their checkboxes are the ones that get disabled).
 fn presets_tabs(active: PresetsTab, selected: &HashSet<String>) -> Element<'static> {
     let tab = |label: &'static str, t: PresetsTab, folder: &'static str| {
         let enabled = selected.contains(folder);
-        // iced 0.13 Text has no strikethrough; overlay a combining slash per char.
+
         let display: String = if enabled {
             label.to_owned()
         } else {
@@ -301,12 +389,10 @@ fn presets_tabs(active: PresetsTab, selected: &HashSet<String>) -> Element<'stat
         widget::button(label_widget)
             .padding([5, 10])
             .style(move |th: &LauncherTheme, s| {
-                if !enabled {
-                    th.style_button(s, StyleButton::FlatExtraDarkDead)
-                } else if t == active {
-                    th.style_button(s, StyleButton::Flat)
+                if enabled && t == active {
+                    th.style_button(s, StyleButton::Round)
                 } else {
-                    th.style_button(s, StyleButton::FlatDark)
+                    th.style_button(s, StyleButton::RoundDark)
                 }
             })
             .on_press(EditPresetsMessage::SetLeftTab(t).into())
@@ -378,21 +464,26 @@ fn top_bar() -> widget::Container<'static, Message, LauncherTheme> {
     .padding([5, 10])
 }
 
-/// Small header button toggling the Mods / Resource Packs / Shaders tabs
-/// between a vertical list and the grid layout. Both keep their icons.
-fn view_style_toggle() -> Element<'static> {
+
+fn view_style_toggle(dir: bool, grid: bool) -> Element<'static> {
     tooltip(
-        widget::button(icons::sort_s(12))
-            .padding([3, 8])
-            .on_press(EditPresetsMessage::ToggleViewStyle.into()),
+        widget::button(if grid {
+            icons::lines_s(12)
+        } else {
+            icons::sort_s(12)
+        })
+        .padding([3, 8])
+        .on_press(if dir {
+            EditPresetsMessage::ToggleDirViewStyle.into()
+        } else {
+            EditPresetsMessage::ToggleViewStyle.into()
+        }),
         widget::text("Switch between list and grid view").size(14),
         widget::tooltip::Position::Bottom,
     )
     .into()
 }
 
-/// One flat selection row: an icon, a checkbox with the entry's name.
-/// When `enabled` is false the checkbox is greyed out and not interactive.
 fn dir_entry_view<'a>(
     node: &'a DirEntryNode,
     selected: &HashSet<String>,
@@ -435,10 +526,23 @@ fn dir_entry_view<'a>(
         .into()
 }
 
-/// Red used to outline required-but-empty fields; same red the log view uses
-/// for errors.
+
 fn error_red() -> iced::Color {
     iced::Color::from_rgb8(0xe3, 0x44, 0x59)
+}
+
+
+fn input_style(
+    highlight: bool,
+) -> impl Fn(&LauncherTheme, widget::text_input::Status) -> widget::text_input::Style {
+    move |th, status| {
+        let mut style = th.style_text_input(status);
+        if highlight {
+            style.border.color = error_red();
+            style.border.width = 2.0;
+        }
+        style
+    }
 }
 
 fn field<'a>(
@@ -452,22 +556,50 @@ fn field<'a>(
         widget::text(label).size(12).style(tsubtitle),
         widget::text_input(placeholder, value)
             .on_input(move |v| -> Message { EditPresetsMessage::FieldChanged(which, v).into() })
-            .style(move |th: &LauncherTheme, status| {
-                let mut style = th.style_text_input(status);
-                if highlight {
-                    style.border.color = error_red();
-                    style.border.width = 2.0;
-                }
-                style
-            }),
+            .style(input_style(highlight)),
     ]
     .spacing(2)
     .into()
 }
 
+fn export_path_field(f: &ExportFields, highlight: bool) -> Element<'_> {
+    column![
+        widget::text("Export path").size(12).style(tsubtitle),
+        row![
+            widget::text_input("Folder to export the modpack into", &f.export_path)
+                .on_input(|v| -> Message {
+                    EditPresetsMessage::FieldChanged(ExportField::ExportPath, v).into()
+                })
+                .style(input_style(highlight))
+                .width(Length::Fill),
+            button_with_icon(icons::folder_s(12), "Browse", 12)
+                .padding([5, 10])
+                .on_press(EditPresetsMessage::BrowseExportPath.into()),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(2)
+    .into()
+}
+
+fn ql_box_style(th: &LauncherTheme) -> widget::container::Style {
+    widget::container::Style {
+        border: th.get_border(Color::Mid),
+        ..Default::default()
+    }
+}
+
+fn overwrite_button(
+    label: &'static str,
+    action: OverwriteAction,
+) -> widget::Button<'static, Message, LauncherTheme> {
+    widget::button(widget::text(label).size(13))
+        .padding([5, 10])
+        .on_press(EditPresetsMessage::ExportOverwrite(action).into())
+}
+
 fn get_export_fields(format: ExportFormat, f: &ExportFields, show_missing: bool) -> Element<'_> {
-    // Which fields get the red outline: only after the build button was
-    // pressed while they were empty, and only while they actually are.
     let missing = if show_missing {
         f.missing_required(format)
     } else {
@@ -484,6 +616,7 @@ fn get_export_fields(format: ExportFormat, f: &ExportFields, show_missing: bool)
                 ExportField::Name,
                 highlight(ExportField::Name),
             ),
+            export_path_field(f, highlight(ExportField::ExportPath)),
         ]
     };
 

@@ -1,17 +1,16 @@
 use iced::Task;
+use iced::widget::pane_grid;
 use ql_core::{
     Instance, IntoStringError,
     file_utils::{DirItem, read_filenames_from_dir},
 };
-use ql_mod_manager::{
-    presets::SOFT_EXCEPTIONS,
-    store::{ModId, ModIndex, SelectedMod},
-};
+use ql_mod_manager::store::{ModId, ModIndex, SelectedMod};
 use std::collections::HashSet;
 
 use crate::state::{
     DirEntryNode, EditPresetsMessage, ExportField, ExportFields, ExportFormat, InfoMessage,
-    Launcher, MenuEditPresets, Message, PresetsTab, PresetsViewStyle, SelectedState, State,
+    Launcher, MenuEditPresets, Message, OverwriteAction, PresetsTab, PresetsViewStyle, SelectedState,
+    State,
 };
 
 macro_rules! iflet_manage_preset {
@@ -92,6 +91,11 @@ impl Launcher {
                         // The modpack name doubles as the export file name, so
                         // strip characters that are illegal in file names.
                         ExportField::Name => fields.name = sanitize_pack_name(&value),
+                        // A path can't be sanitized into validity; only strip
+                        // control characters (NUL & co.) that no OS accepts.
+                        ExportField::ExportPath => {
+                            fields.export_path = value.chars().filter(|c| !c.is_control()).collect()
+                        }
                         ExportField::Version => fields.version = value,
                         ExportField::Summary => fields.summary = value,
                         ExportField::Author => fields.author = value,
@@ -102,12 +106,47 @@ impl Launcher {
                     }
                 });
             }
+            EditPresetsMessage::BrowseExportPath => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Choose export folder")
+                            .pick_folder()
+                            .await
+                            .map(|dir| dir.path().to_string_lossy().into_owned())
+                    },
+                    |path| match path {
+                        Some(p) => {
+                            EditPresetsMessage::FieldChanged(ExportField::ExportPath, p).into()
+                        }
+                        None => Message::Nothing,
+                    },
+                );
+            }
+            EditPresetsMessage::PanesResize(ratio) => {
+                iflet_manage_preset!(self, panes, panes_split, {
+                    if let Some(split) = *panes_split {
+                        panes.resize(split, ratio.clamp(0.2, 0.8));
+                    }
+                });
+            }
+            EditPresetsMessage::ExportOverwrite(action) => {
+                return self.export_overwrite(action);
+            }
             EditPresetsMessage::SetLeftTab(tab) => {
                 iflet_manage_preset!(self, left_tab, { *left_tab = tab; });
             }
             EditPresetsMessage::ToggleViewStyle => {
                 iflet_manage_preset!(self, view_style, {
                     *view_style = match *view_style {
+                        PresetsViewStyle::List => PresetsViewStyle::Grid,
+                        PresetsViewStyle::Grid => PresetsViewStyle::List,
+                    };
+                });
+            }
+            EditPresetsMessage::ToggleDirViewStyle => {
+                iflet_manage_preset!(self, dir_view_style, {
+                    *dir_view_style = match *dir_view_style {
                         PresetsViewStyle::List => PresetsViewStyle::Grid,
                         PresetsViewStyle::Grid => PresetsViewStyle::List,
                     };
@@ -179,128 +218,67 @@ impl Launcher {
                 Err(err) => self.set_error(err),
             },
             EditPresetsMessage::Generate => {
-                iflet_manage_preset!(
-                    self,
+                // The Export button never disables itself; clicking it while
+                // required fields are empty flags those fields with a red
+                // outline instead of exporting.
+                if let State::ManagePresets(MenuEditPresets::Selecting {
                     format,
                     fields,
                     show_missing_required,
-                    mods_selected,
-                    mc_dir_entries,
-                    mc_dir_selected,
-                    {
-                        // The Export button never disables itself; clicking it
-                        // while required fields are empty flags those fields
-                        // with a red outline instead of exporting.
-                        if !fields.missing_required(*format).is_empty() {
-                            *show_missing_required = true;
-                            return Task::none();
-                        }
-
-                        let instance = self.selected_instance.clone().unwrap();
-                        let format = *format;
-                        let fields = fields.clone();
-                        let pack_name = fields.name.clone();
-                        let mods_selected = mods_selected.clone();
-                        let files = resolve_selected_files(mc_dir_entries, &mc_dir_selected);
-
-                        self.state =
-                            State::ManagePresets(MenuEditPresets::Loading("Building Preset..."));
-
-                        if format == ExportFormat::QuantumLauncher {
-                            return Task::perform(
-                                // TODO: Add metadata for preset generating
-                                async move {
-                                    ql_packager::generate(instance, mods_selected, files, None)
-                                        .await
-                                        .map(|preset| (pack_name, preset))
-                                },
-                                |n| EditPresetsMessage::GenerateEnd(n.strerr()).into(),
-                            );
-                        }
-
-                        return Task::perform(
-                            async move {
-                                let Some(dir) = rfd::AsyncFileDialog::new()
-                                    .set_title("Choose export folder")
-                                    .pick_folder()
-                                    .await
-                                else {
-                                    return Ok(());
-                                };
-                                let out = dir.path().to_string_lossy().into_owned();
-                                let full = full_paths(&instance, &files);
-                                let mod_ids: HashSet<ModId> = mods_selected
-                                    .iter()
-                                    .filter_map(|m| match m {
-                                        SelectedMod::Downloaded { id, .. } => Some(id.clone()),
-                                        SelectedMod::Local { .. } => None,
-                                    })
-                                    .collect();
-
-                                let res = match format {
-                                    ExportFormat::Modrinth => {
-                                        ql_packager::export_modrinth_modpack(
-                                            out,
-                                            fields.name,
-                                            fields.version,
-                                            fields.summary,
-                                            mod_ids,
-                                            full,
-                                            instance,
-                                        )
-                                        .await
-                                    }
-                                    ExportFormat::Curseforge => {
-                                        ql_packager::export_curseforge_modpack(
-                                            fields.author,
-                                            fields.name,
-                                            fields.version,
-                                            mod_ids,
-                                            out,
-                                            full,
-                                            fields.icon_url,
-                                            instance,
-                                        )
-                                        .await
-                                    }
-                                    ExportFormat::MultiMC => {
-                                        let mut content = full;
-                                        content
-                                            .extend(mod_file_paths(&instance, &mod_ids).await?);
-                                        ql_packager::export_multimc_modpack(
-                                            out,
-                                            fields.name,
-                                            fields.summary,
-                                            content,
-                                            instance,
-                                            (!fields.jvm_args.is_empty())
-                                                .then(|| fields.jvm_args.clone()),
-                                            (!fields.max_mem_alloc.is_empty())
-                                                .then(|| fields.max_mem_alloc.clone()),
-                                            // The backend infers the LWJGL uid
-                                            // from this version's major digit.
-                                            (!fields.lwjgl_version.is_empty())
-                                                .then(|| fields.lwjgl_version.clone()),
-                                        )
-                                        .await
-                                    }
-                                    ExportFormat::QuantumLauncher => unreachable!(),
-                                };
-                                res.map_err(|e| e.to_string())
-                            },
-                            |n| EditPresetsMessage::ModpackGenerateEnd(n).into(),
-                        );
+                    ..
+                }) = &mut self.state
+                {
+                    if !fields.missing_required(*format).is_empty() {
+                        *show_missing_required = true;
+                        return Task::none();
                     }
+                }
+                let Some(ExportContext {
+                    format,
+                    fields,
+                    mods_selected,
+                    files,
+                    instance,
+                }) = self.export_context()
+                else {
+                    return Task::none();
+                };
+
+                // A missing export dir is created by the task itself; an
+                // existing target file needs an explicit Overwrite/Rename.
+                let out = fields.export_path.trim();
+                let target = std::path::Path::new(out)
+                    .join(format!("{}.{}", fields.name, export_ext(format)));
+                if target.exists() {
+                    iflet_manage_preset!(self, overwrite_prompt, {
+                        *overwrite_prompt = Some(target.to_string_lossy().into_owned());
+                    });
+                    return Task::none();
+                }
+                // Stale prompt from an earlier attempt: the new target is free.
+                iflet_manage_preset!(self, overwrite_prompt, {
+                    *overwrite_prompt = None;
+                });
+
+                self.state =
+                    State::ManagePresets(MenuEditPresets::Loading("Building Preset..."));
+                return Launcher::modpack_export_task(
+                    format, fields, mods_selected, instance, files, None,
                 );
             }
-            EditPresetsMessage::GenerateEnd(result) => {
-                match result.map(|(name, preset)| self.build_end(name, preset)) {
-                    Ok(task) => return task,
-                    Err(err) => self.set_error(err),
+            EditPresetsMessage::GenerateEnd(result) => match result {
+                Ok(()) => {
+                    // TODO(B2): persist ExportFields into the instance config
+                    // (`preset_export`) so the next export preloads them.
+                    return self
+                        .go_to_edit_mods_menu(Some(InfoMessage::success("Created Preset")));
                 }
-            }
+                Err(err) => self.set_error(err),
+            },
             EditPresetsMessage::ModpackGenerateEnd(result) => match result {
                 Ok(()) => {
+                    // TODO(B2): persist ExportFields into the instance config
+                    // (`preset_export`) so the next export preloads them.
                     return self
                         .go_to_edit_mods_menu(Some(InfoMessage::success("Exported modpack")));
                 }
@@ -365,11 +343,9 @@ impl Launcher {
                     *mc_dir_selected_state = SelectedState::None;
                 }
                 SelectedState::Some | SelectedState::None => {
-                    *mc_dir_selected = mc_dir_entries
-                        .iter()
-                        .filter(|n| !SOFT_EXCEPTIONS.contains(&n.name.as_str()))
-                        .map(|n| n.path.clone())
-                        .collect();
+                    // Select everything visible; SOFT_EXCEPTIONS is only a
+                    // sort hint (junk sorted last), not a selection filter.
+                    *mc_dir_selected = mc_dir_entries.iter().map(|n| n.path.clone()).collect();
                     *mc_dir_selected_state = SelectedState::All;
                 }
             }
@@ -390,6 +366,17 @@ impl Launcher {
         let instance = self.selected_instance.clone().unwrap();
         let name = instance.name.to_string();
 
+        // Two side-by-side panels with a draggable splitter (grab margin 5
+        // in the view), mirroring the main menu's sidebar split.
+        let (mut panes, pane) = pane_grid::State::new(true);
+        let panes_split = if let Some((_, split)) =
+            panes.split(pane_grid::Axis::Vertical, pane, false)
+        {
+            Some(split)
+        } else {
+            None
+        };
+
         let menu = MenuEditPresets::Selecting {
             mods_selected,
             mods_selected_state: SelectedState::All,
@@ -401,7 +388,13 @@ impl Launcher {
             format: ExportFormat::QuantumLauncher,
             left_tab: crate::state::PresetsTab::Mods,
             view_style: PresetsViewStyle::default(),
+            dir_view_style: PresetsViewStyle::default(),
             show_missing_required: false,
+            panes,
+            panes_split,
+            overwrite_prompt: None,
+            // TODO(B2): preload name/version/summary/export_path from
+            // `InstanceConfigJson::preset_export` once that field lands.
             fields: ExportFields {
                 name: sanitize_pack_name(&name),
                 version: "1.0.0".to_owned(),
@@ -411,6 +404,8 @@ impl Launcher {
                 jvm_args: String::new(),
                 max_mem_alloc: String::new(),
                 lwjgl_version: String::new(),
+                // Default output dir: the instance's own `.minecraft`.
+                export_path: instance.get_dot_minecraft_path().to_string_lossy().into_owned(),
             },
         };
 
@@ -427,33 +422,193 @@ impl Launcher {
         )
     }
 
-    fn build_end(&mut self, pack_name: String, preset: Vec<u8>) -> Task<Message> {
-        // The modpack name is the file name; fall back to a generic one if it
-        // ended up empty (e.g. it consisted only of illegal characters).
-        let file_name = if pack_name.is_empty() {
-            "my_preset.qmp".to_owned()
-        } else {
-            format!("{pack_name}.qmp")
+    /// Snapshots the current export fields/selection; `None` if the export
+    /// menu isn't active or no instance is selected.
+    fn export_context(&self) -> Option<ExportContext> {
+        let State::ManagePresets(MenuEditPresets::Selecting {
+            format,
+            fields,
+            mods_selected,
+            mc_dir_entries,
+            mc_dir_selected,
+            ..
+        }) = &self.state
+        else {
+            return None;
+        };
+        Some(ExportContext {
+            format: *format,
+            fields: fields.clone(),
+            mods_selected: mods_selected.clone(),
+            files: resolve_selected_files(mc_dir_entries, mc_dir_selected),
+            instance: self.selected_instance.clone()?,
+        })
+    }
+
+    fn export_overwrite(&mut self, action: OverwriteAction) -> Task<Message> {
+        if action == OverwriteAction::Cancel {
+            iflet_manage_preset!(self, overwrite_prompt, {
+                *overwrite_prompt = None;
+            });
+            return Task::none();
+        }
+
+        // The prompt overlays still-editable fields: re-check them in case the
+        // name or path was cleared while it was open.
+        if let State::ManagePresets(MenuEditPresets::Selecting {
+            format,
+            fields,
+            show_missing_required,
+            overwrite_prompt,
+            ..
+        }) = &mut self.state
+        {
+            if !fields.missing_required(*format).is_empty() {
+                *show_missing_required = true;
+                *overwrite_prompt = None;
+                return Task::none();
+            }
+        }
+
+        let Some(ExportContext {
+            format,
+            fields,
+            mods_selected,
+            files,
+            instance,
+        }) = self.export_context()
+        else {
+            return Task::none();
         };
 
-        let save = Task::perform(
+        // Rename writes under the next free `<name> (N).<ext>`; Overwrite
+        // keeps the plain name (the backend's default output file).
+        let file_name = (action == OverwriteAction::Rename).then(|| {
+            unique_pack_name(fields.export_path.trim(), &fields.name, export_ext(format))
+        });
+        if file_name.is_some() && format != ExportFormat::QuantumLauncher {
+            // TODO(B1): ql_packager's export fns need the file_name override
+            // param; until it lands, zip exports can't honor Rename without
+            // clobbering the existing file.
+            self.set_error(
+                "Renaming exported packs needs the ql_packager file-name override (B1), which hasn't landed yet.",
+            );
+            return Task::none();
+        }
+
+        iflet_manage_preset!(self, overwrite_prompt, {
+            *overwrite_prompt = None;
+        });
+        self.state = State::ManagePresets(MenuEditPresets::Loading("Building Preset..."));
+        Launcher::modpack_export_task(format, fields, mods_selected, instance, files, file_name)
+    }
+
+    /// Builds the export task shared by `Generate` and the overwrite prompt:
+    /// creates the export dir if missing, then writes the pack. `file_name`
+    /// overrides the output file name (Rename); `None` uses the modpack name.
+    fn modpack_export_task(
+        format: ExportFormat,
+        fields: ExportFields,
+        mods_selected: HashSet<SelectedMod>,
+        instance: Instance,
+        files: Vec<String>,
+        file_name: Option<String>,
+    ) -> Task<Message> {
+        if format == ExportFormat::QuantumLauncher {
+            return Task::perform(
+                // TODO: Add metadata for preset generating
+                async move {
+                    let out = fields.export_path.trim().to_owned();
+                    tokio::fs::create_dir_all(&out)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let preset = ql_packager::generate(instance, mods_selected, files, None)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let file_name = file_name.unwrap_or_else(|| {
+                        if fields.name.is_empty() {
+                            "my_preset.qmp".to_owned()
+                        } else {
+                            format!("{}.qmp", fields.name)
+                        }
+                    });
+                    tokio::fs::write(std::path::Path::new(&out).join(file_name), preset)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                |n| EditPresetsMessage::GenerateEnd(n.strerr()).into(),
+            );
+        }
+
+        Task::perform(
             async move {
-                if let Some(file) = rfd::AsyncFileDialog::new()
-                    .add_filter("QuantumLauncher Preset", &["qmp"])
-                    .set_file_name(file_name)
-                    .set_title("Save your QuantumLauncher Preset")
-                    .save_file()
+                let out = fields.export_path.trim().to_owned();
+                tokio::fs::create_dir_all(&out)
                     .await
-                {
-                    _ = tokio::fs::write(&file.path(), preset).await;
-                }
+                    .map_err(|e| e.to_string())?;
+                let full = full_paths(&instance, &files);
+                let mod_ids: HashSet<ModId> = mods_selected
+                    .iter()
+                    .filter_map(|m| match m {
+                        SelectedMod::Downloaded { id, .. } => Some(id.clone()),
+                        SelectedMod::Local { .. } => None,
+                    })
+                    .collect();
+
+                // TODO(B1): pass `file_name` as the output-file override to
+                // the three export fns once that param exists.
+                let res = match format {
+                    ExportFormat::Modrinth => {
+                        ql_packager::export_modrinth_modpack(
+                            out,
+                            fields.name,
+                            fields.version,
+                            fields.summary,
+                            mod_ids,
+                            full,
+                            instance,
+                        )
+                        .await
+                    }
+                    ExportFormat::Curseforge => {
+                        ql_packager::export_curseforge_modpack(
+                            fields.author,
+                            fields.name,
+                            fields.version,
+                            mod_ids,
+                            out,
+                            full,
+                            fields.icon_url,
+                            instance,
+                        )
+                        .await
+                    }
+                    ExportFormat::MultiMC => {
+                        let mut content = full;
+                        content.extend(mod_file_paths(&instance, &mod_ids).await?);
+                        ql_packager::export_multimc_modpack(
+                            out,
+                            fields.name,
+                            fields.summary,
+                            content,
+                            instance,
+                            (!fields.jvm_args.is_empty())
+                                .then(|| fields.jvm_args.clone()),
+                            (!fields.max_mem_alloc.is_empty())
+                                .then(|| fields.max_mem_alloc.clone()),
+                            // The backend infers the LWJGL uid from this
+                            // version's major digit.
+                            (!fields.lwjgl_version.is_empty())
+                                .then(|| fields.lwjgl_version.clone()),
+                        )
+                        .await
+                    }
+                    ExportFormat::QuantumLauncher => unreachable!(),
+                };
+                res.map_err(|e| e.to_string())
             },
-            |_| Message::Nothing,
-        );
-        Task::batch([
-            self.go_to_edit_mods_menu(Some(InfoMessage::success("Created Preset"))),
-            save,
-        ])
+            |n| EditPresetsMessage::ModpackGenerateEnd(n).into(),
+        )
     }
 }
 
@@ -470,6 +625,41 @@ fn sanitize_pack_name(name: &str) -> String {
                 && !c.is_control()
         })
         .collect()
+}
+
+/// Owned snapshot of everything an export needs, cloned out of the Selecting
+/// state so the async task can own it without holding the state borrow.
+struct ExportContext {
+    format: ExportFormat,
+    fields: ExportFields,
+    mods_selected: HashSet<SelectedMod>,
+    files: Vec<String>,
+    instance: Instance,
+}
+
+fn export_ext(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::QuantumLauncher => "qmp",
+        ExportFormat::Modrinth => "mrpack",
+        ExportFormat::Curseforge | ExportFormat::MultiMC => "zip",
+    }
+}
+
+/// First free output file name in `dir`: `<name>.<ext>`, then
+/// `<name> (1).<ext>`, `<name> (2).<ext>`, ...
+fn unique_pack_name(dir: &str, name: &str, ext: &str) -> String {
+    let mut i = 0;
+    loop {
+        let candidate = if i == 0 {
+            format!("{name}.{ext}")
+        } else {
+            format!("{name} ({i}).{ext}")
+        };
+        i += 1;
+        if !std::path::Path::new(dir).join(candidate.as_str()).exists() {
+            return candidate;
+        }
+    }
 }
 
 fn find_node<'a>(nodes: &'a [DirEntryNode], path: &str) -> Option<&'a DirEntryNode> {

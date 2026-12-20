@@ -436,14 +436,24 @@ impl widget::rule::Catalog for LauncherTheme {
 impl widget::combo_box::Catalog for LauncherTheme {}
 
 impl widget::pane_grid::Catalog for LauncherTheme {
-    type Class<'a> = ();
+    type Class<'a> = widget::pane_grid::StyleFn<'a, LauncherTheme>;
 
-    fn default<'a>() -> <Self as widget::pane_grid::Catalog>::Class<'a> {}
+    fn default<'a>() -> <Self as widget::pane_grid::Catalog>::Class<'a> {
+        Box::new(Self::style_pane_grid)
+    }
 
     fn style(
         &self,
-        (): &<Self as widget::pane_grid::Catalog>::Class<'_>,
+        style: &<Self as widget::pane_grid::Catalog>::Class<'_>,
     ) -> widget::pane_grid::Style {
+        style(self)
+    }
+}
+
+impl LauncherTheme {
+    /// Default pane grid style: hover highlights + split lines (used by the
+    /// main menu sidebar split). Views can override it via `.style(...)`.
+    pub fn style_pane_grid(&self) -> widget::pane_grid::Style {
         widget::pane_grid::Style {
             hovered_region: widget::pane_grid::Highlight {
                 background: self.get_bg(Color::ExtraDark),
