@@ -51,6 +51,10 @@ impl JavaListJson {
 
     pub fn get_url(&self, version: JavaVersion) -> Option<String> {
         let java_list = self.get_platform()?;
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if let JavaVersion::Java8 = version {
+            return None;
+        }
         let fetched = read_ver_from_list(version, java_list)?;
         Some(fetched.manifest.url.clone())
     }

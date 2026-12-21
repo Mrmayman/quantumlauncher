@@ -448,10 +448,10 @@ fn migration(version: &str) -> Result<(), String> {
 
     // Mojang sneakily updated their Java 8 to fix certs.
     // Let's redownload it.
-    let fix_certs =
-        version <= ver(0, 4, 2) && (cfg!(target_os = "windows") || cfg!(target_os = "macos"));
+    let delete_java_8 = (version <= ver(0, 4, 2) && cfg!(target_os = "windows"))
+        || (version <= ver(0, 5, 1) && cfg!(target_os = "macos") && cfg!(target_arch = "x86_64"));
 
-    if fix_certs {
+    if delete_java_8 {
         let java_dir = LAUNCHER_DIR.join("java_installs/java_8");
         if java_dir.is_dir() {
             std::fs::remove_dir_all(&java_dir)
