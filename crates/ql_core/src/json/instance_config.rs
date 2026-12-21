@@ -97,6 +97,11 @@ pub struct InstanceConfigJson {
     /// Mainly only used for debugging purposes.
     pub main_class_override: Option<String>,
 
+    /// Last modpack export fields, preloaded into the export menu the next
+    /// time it opens.
+    // Since: v0.5.2
+    pub preset_export: Option<PresetExportState>,
+
     #[serde(flatten)]
     _extra: HashMap<String, serde_json::Value>,
 }
@@ -127,6 +132,7 @@ impl InstanceConfigJson {
 
             version_info: Some(version_info),
             main_class_override: None,
+            preset_export: None,
             _extra: HashMap::new(),
         }
     }
@@ -432,6 +438,16 @@ impl CustomJarConfig {
             _extra: HashMap::new(),
         }
     }
+}
+
+/// Fields from the last modpack export, preloaded into the export menu the
+/// next time it opens.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct PresetExportState {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub export_dir: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -15,7 +15,7 @@ use ql_core::{
     Instance, InstanceKind, LaunchedProcess, ListEntry, Loader,
     file_utils::DirItem,
     jarmod::JarMods,
-    json::instance_config::{MainClassMode, PreLaunchPrefixMode},
+    json::instance_config::{MainClassMode, PresetExportState, PreLaunchPrefixMode},
     read_log::Diagnostic,
 };
 use ql_instances::auth::{
@@ -221,7 +221,7 @@ pub enum ExportFormat {
 pub enum ExportField {
     Name,
     Version,
-    Summary,
+    Description,
     Author,
     IconUrl,
     JvmArgs,
@@ -234,7 +234,7 @@ pub enum ExportField {
 pub struct ExportFields {
     pub name: String,
     pub version: String,
-    pub summary: String,
+    pub description: String,
     pub author: String,
     pub icon_url: String,
     pub jvm_args: String,
@@ -284,6 +284,10 @@ pub enum EditPresetsMessage {
     TabSelectAll(PresetsTab),
     FormatSelected(ExportFormat),
     FieldChanged(ExportField, String),
+    /// Case-insensitive name filter for the mods/folder tabs list.
+    SearchChanged(String),
+    /// Case-insensitive name filter for the `.minecraft` folder list.
+    DirSearchChanged(String),
     /// Opens the system folder picker to choose the export directory.
     BrowseExportPath,
     /// Moves the splitter between the two side panels.
@@ -296,7 +300,7 @@ pub enum EditPresetsMessage {
     /// Switch the `.minecraft` folder panel between list and grid.
     ToggleDirViewStyle,
 
-    LoadedDir(Res<Vec<DirEntryNode>>),
+    LoadedDir(Res<(Vec<DirEntryNode>, Option<PresetExportState>)>),
 
     Generate,
     /// `Ok(())` once the `.qmp` file has been written to the export directory.

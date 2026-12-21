@@ -47,6 +47,8 @@ impl MenuEditPresets {
                 left_tab,
                 view_style,
                 dir_view_style,
+                search,
+                dir_search,
                 show_missing_required,
                 panes,
                 panes_split: _,
@@ -57,20 +59,23 @@ impl MenuEditPresets {
                     widget::text!("{len} selected")
                         .size(12)
                         .style(tsubtitle)
-                        .width(Length::Fill)
-                        .align_x(Alignment::End)
                 };
 
                 let build_mods_panel = || -> Element<'_> {
                     let mods_list: Element<'_> = match *view_style {
                         PresetsViewStyle::Grid => {
-                            entry_list(mods_entries, |entry| get_mod_entry(mods_selected, images, entry))
-                                .into()
+                            entry_list(
+                                mods_entries,
+                                |entry| name_matches(entry.name(), search),
+                                |entry| get_mod_entry(mods_selected, images, entry),
+                            )
+                            .into()
                         }
                         PresetsViewStyle::List => widget::scrollable(
                             widget::column(
                                 mods_entries
                                     .iter()
+                                    .filter(|entry| name_matches(entry.name(), search))
                                     .map(|entry| get_mod_entry(mods_selected, images, entry)),
                             )
                             .padding(10)
@@ -86,6 +91,7 @@ impl MenuEditPresets {
                             select_all_button(*mods_selected_state, false)
                                 .on_press(EditPresetsMessage::ModSelectAll.into()),
                             selected_text(mods_selected.len()),
+                            search_input(false, search),
                             view_style_toggle(false, *view_style == PresetsViewStyle::Grid),
                         ]
                         .spacing(10)
@@ -123,6 +129,7 @@ impl MenuEditPresets {
                                     widget::column(
                                         children
                                             .iter()
+                                            .filter(|c| name_matches(&c.name, search))
                                             .map(|c| dir_entry_view(c, mc_dir_selected, enabled)),
                                     )
                                     .padding(10)
@@ -132,14 +139,16 @@ impl MenuEditPresets {
                                 .height(Length::Fill)
                                 .into(),
                                 PresetsViewStyle::Grid => {
-                                    entry_list(&children, move |c| {
-                                        dir_entry_view(c, mc_dir_selected, enabled)
-                                    })
+                                    entry_list(
+                                        &children,
+                                        |c| name_matches(&c.name, search),
+                                        move |c| dir_entry_view(c, mc_dir_selected, enabled),
+                                    )
                                     .into()
                                 }
                             };
 
-                            let mut header: Vec<Element<'static>> = vec![
+                            let mut header: Vec<Element<'_>> = vec![
                                 select_all_button(
                                     SelectedState::compute(count, children.len()),
                                     false,
@@ -147,6 +156,7 @@ impl MenuEditPresets {
                                 .on_press(EditPresetsMessage::TabSelectAll(*left_tab).into())
                                 .into(),
                                 selected_text(count).into(),
+                                search_input(false, search).into(),
                             ];
                             header.push(view_style_toggle(false, *view_style == PresetsViewStyle::Grid));
 
@@ -176,6 +186,7 @@ impl MenuEditPresets {
                             widget::column(
                                 mc_dir_entries
                                     .iter()
+                                    .filter(|n| name_matches(&n.name, dir_search))
                                     .map(|n| dir_entry_view(n, mc_dir_selected, true)),
                             )
                             .padding(10)
@@ -185,8 +196,12 @@ impl MenuEditPresets {
                         .height(Length::Fill)
                         .into(),
                         PresetsViewStyle::Grid => {
-                            entry_list(mc_dir_entries, |n| dir_entry_view(n, mc_dir_selected, true))
-                                .into()
+                            entry_list(
+                                mc_dir_entries,
+                                |n| name_matches(&n.name, dir_search),
+                                |n| dir_entry_view(n, mc_dir_selected, true),
+                            )
+                            .into()
                         }
                     };
 
@@ -198,6 +213,7 @@ impl MenuEditPresets {
                             select_all_button(*mc_dir_selected_state, false)
                                 .on_press(EditPresetsMessage::DirSelectAll.into()),
                             selected_text(mc_dir_selected.len()),
+                            search_input(true, dir_search),
                             view_style_toggle(true, *dir_view_style == PresetsViewStyle::Grid),
                         ]
                         .spacing(8)
@@ -317,35 +333,42 @@ impl MenuEditPresets {
 
 fn entry_list<'a, T>(
     entries: &'a [T],
+    matches: impl Fn(&'a T) -> bool + 'a,
     draw: impl Fn(&'a T) -> Element<'a> + 'a,
 ) -> widget::Responsive<'a, Message, LauncherTheme> {
     widget::responsive(move |size| {
         let chunk_size = (size.width / 225.0).floor().max(1.0) as usize;
         widget::scrollable(
-            widget::column(entries.chunks(chunk_size).map(|chunk| {
-                column![
-                    widget::row(chunk.iter().map(|entry| {
-                        widget::stack!(row![draw(entry), widget::Space::with_width(5)])
-                            .push_maybe((chunk_size > 1).then(|| {
-                                // Horizontal Separator
-                                row![
-                                    widget::horizontal_space(),
-                                    widget::vertical_rule(1).style(barthin),
-                                    widget::Space::with_width(1),
-                                ]
+            widget::column(
+                entries
+                    .iter()
+                    .filter(|entry| matches(entry))
+                    .collect::<Vec<_>>()
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        column![
+                            widget::row(chunk.iter().map(|entry| {
+                                widget::stack!(row![draw(entry), widget::Space::with_width(5)])
+                                    .push_maybe((chunk_size > 1).then(|| {
+                                        // Horizontal Separator
+                                        row![
+                                            widget::horizontal_space(),
+                                            widget::vertical_rule(1).style(barthin),
+                                            widget::Space::with_width(1),
+                                        ]
+                                    }))
+                                    .into()
                             }))
-                            .into()
-                        // widget::container("").width(250).into()
-                    }))
-                    .spacing(10)
-                    .width(Length::Fill)
-                    .align_y(Alignment::Center),
-                    // Vertical Separator
-                    widget::horizontal_rule(1).style(barthin)
-                ]
-                .spacing(5)
-                .into()
-            }))
+                            .spacing(10)
+                            .width(Length::Fill)
+                            .align_y(Alignment::Center),
+                            // Vertical Separator
+                            widget::horizontal_rule(1).style(barthin)
+                        ]
+                        .spacing(5)
+                        .into()
+                    })
+            )
             .padding(10)
             .spacing(5),
         )
@@ -353,6 +376,24 @@ fn entry_list<'a, T>(
         .height(Length::Fill)
         .into()
     })
+}
+
+/// Case-insensitive substring match used by both panels' search bars.
+fn name_matches(name: &str, search: &str) -> bool {
+    let search = search.trim();
+    search.is_empty() || name.to_lowercase().contains(&search.to_lowercase())
+}
+
+fn search_input(dir: bool, value: &str) -> widget::TextInput<'_, Message, LauncherTheme> {
+    widget::text_input("Search", value)
+        .on_input(move |v| -> Message {
+            if dir {
+                EditPresetsMessage::DirSearchChanged(v).into()
+            } else {
+                EditPresetsMessage::SearchChanged(v).into()
+            }
+        })
+        .width(Length::Fill)
 }
 
 fn select_all_button(
@@ -630,7 +671,7 @@ fn get_export_fields(format: ExportFormat, f: &ExportFields, show_missing: bool)
                 ExportField::Version,
                 highlight(ExportField::Version),
             ))
-            .push(field("Summary", "Short description", &f.summary, ExportField::Summary, false)),
+            .push(field("Description", "Short description", &f.description, ExportField::Description, false)),
         ExportFormat::Curseforge => common()
             .push(field(
                 "Version",
@@ -642,7 +683,7 @@ fn get_export_fields(format: ExportFormat, f: &ExportFields, show_missing: bool)
             .push(field("Author", "Your name", &f.author, ExportField::Author, false))
             .push(field("Icon URL", "https://...", &f.icon_url, ExportField::IconUrl, false)),
         ExportFormat::MultiMC => common()
-            .push(field("Summary", "Short description", &f.summary, ExportField::Summary, false))
+            .push(field("Description", "Short description", &f.description, ExportField::Description, false))
             .push(field(
                 "JVM arguments",
                 "-Xmx2G",

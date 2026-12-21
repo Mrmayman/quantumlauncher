@@ -30,12 +30,13 @@ pub struct InstanceCfg {
 pub async fn export_multimc_modpack(
     modpack_path: String,
     modpack_name: String,
-    modpack_summary: String,
+    modpack_description: String,
     content: Vec<String>, // MUST BE FULL PATH!! | This is all files including mods and resources packs ect.!!
     instance: Instance,
     jvm_args: Option<String>,
     max_mem_alloc: Option<String>,
-    lwjgl_version: Option<String>
+    lwjgl_version: Option<String>,
+    file_name: Option<String>,
 ) -> Result<(), ModpackExportError> {
 
     let lwjgl: Option<String> = match lwjgl_version.as_deref().and_then(|v| v.chars().next()) {
@@ -62,10 +63,10 @@ pub async fn export_multimc_modpack(
         .ok_or(ModpackExportError::MissingLoaderVersionInfo)?;
 
     let mmc_pack = create_mmc_pack(minecraft_version.to_string(), loader_id, loader_version, lwjgl, lwjgl_version)?;
-    let instance_cfg = create_instance_cfg("OneSix".to_string(), modpack_name.clone(), modpack_summary, jvm_args, max_mem_alloc);
+    let instance_cfg = create_instance_cfg("OneSix".to_string(), modpack_name.clone(), modpack_description, jvm_args, max_mem_alloc);
 
     let zip_path = PathBuf::from(&modpack_path)
-        .join(format!("{}.zip", modpack_name))
+        .join(file_name.unwrap_or(format!("{}.zip", modpack_name)))
         .to_string_lossy()
         .to_string();
 
@@ -129,14 +130,14 @@ fn create_mmc_pack(
 fn create_instance_cfg(
     instance_type: String,
     modpack_name: String,
-    summary: String,
+    description: String,
     jvm_args: Option<String>,
     max_mem_alloc: Option<String>
 ) -> String {
 
     let mut instance_cfg = format!(
         "InstanceType={}\nname={}\nnotes={}\n",
-        instance_type, modpack_name, summary
+        instance_type, modpack_name, description
     );
 
     if let Some(args) = jvm_args {

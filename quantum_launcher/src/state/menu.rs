@@ -685,6 +685,10 @@ pub enum MenuEditPresets {
         /// from `view_style`.
         dir_view_style: PresetsViewStyle,
 
+        /// Name filters for the two panels' lists.
+        search: String,
+        dir_search: String,
+
         /// Set when Export was pressed while required fields were empty;
         /// makes those fields show a red outline.
         show_missing_required: bool,

@@ -20,7 +20,8 @@ pub struct ModrinthModpackManifest {
     #[serde(rename = "versionId")]
     version_id: String,
     name: String,
-    summary: String,
+    #[serde(rename = "summary")]
+    description: String,
     files: Vec<ModrinthFileEntry>,
     dependencies: Value,
 }
@@ -38,10 +39,11 @@ pub async fn export_modrinth_modpack(
     modpack_path: String,
     modpack_name: String,
     modpack_version: String,
-    modpack_summary: String,
+    modpack_description: String,
     mod_ids: HashSet<ModId>,
     overrides: Vec<String>, // MUST BE FULL PATH!!
     instance: Instance,
+    file_name: Option<String>,
     ) -> Result<(), ModpackExportError> {
     let index = ModIndex::load(&instance).await?;
 
@@ -111,7 +113,7 @@ pub async fn export_modrinth_modpack(
         1,
         modpack_name.clone(),
         modpack_version,
-        modpack_summary,
+        modpack_description,
         loader_id.to_string(),
         loader_version,
         minecraft_version.to_string(),
@@ -126,7 +128,7 @@ pub async fn export_modrinth_modpack(
     )?;
 
     let zip_path = PathBuf::from(&modpack_path)
-        .join(format!("{}.mrpack", modpack_name))
+        .join(file_name.unwrap_or(format!("{}.mrpack", modpack_name)))
         .to_string_lossy()
         .to_string();
 
@@ -143,7 +145,7 @@ fn create_modrinth_index_json(
     format_version: u8,
     name: String,
     version_id: String,
-    summary: String,
+    description: String,
     loader_id: String,
     loader_version: String,
     minecraft_version: String,
@@ -184,7 +186,7 @@ fn create_modrinth_index_json(
         game: "minecraft".to_string(),
         version_id,
         name,
-        summary,
+        description,
         files,
         dependencies: Value::Object(dependencies),
     };

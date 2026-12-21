@@ -59,6 +59,7 @@ pub async fn export_curseforge_modpack(
     overrides: Vec<String>, // MUST BE FULL PATH!!
     icon_url: String,
     instance: Instance,
+    file_name: Option<String>,
 )-> Result<(), ModpackExportError> {
     let index = ModIndex::load(&instance).await?;
 
@@ -113,7 +114,7 @@ pub async fn export_curseforge_modpack(
         create_override_mods_full_path(override_filenames, &mods_folder_path);
 
     let zip_path = PathBuf::from(&modpack_path)
-        .join(format!("{}.zip", modpack_name))
+        .join(file_name.unwrap_or(format!("{}.zip", modpack_name)))
         .to_string_lossy()
         .to_string();
 

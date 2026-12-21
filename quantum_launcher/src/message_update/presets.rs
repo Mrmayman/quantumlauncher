@@ -1,8 +1,9 @@
 use iced::Task;
 use iced::widget::pane_grid;
 use ql_core::{
-    Instance, IntoStringError,
+    Instance, InstanceConfigJson, IntoStringError,
     file_utils::{DirItem, read_filenames_from_dir},
+    json::instance_config::PresetExportState,
 };
 use ql_mod_manager::store::{ModId, ModIndex, SelectedMod};
 use std::collections::HashSet;
@@ -12,6 +13,10 @@ use crate::state::{
     Launcher, MenuEditPresets, Message, OverwriteAction, PresetsTab, PresetsViewStyle, SelectedState,
     State,
 };
+
+/// Minimum width a panel keeps while dragging the splitter, so the header
+/// rows (select all, count, search, toggle) don't squish.
+const MIN_PANEL_WIDTH: f32 = 500.0;
 
 macro_rules! iflet_manage_preset {
     ($self:ident, $($field:ident),+, { $($code:tt)* }) => {
@@ -88,16 +93,13 @@ impl Launcher {
             EditPresetsMessage::FieldChanged(which, value) => {
                 iflet_manage_preset!(self, fields, {
                     match which {
-                        // The modpack name doubles as the export file name, so
                         // strip characters that are illegal in file names.
                         ExportField::Name => fields.name = sanitize_pack_name(&value),
-                        // A path can't be sanitized into validity; only strip
-                        // control characters (NUL & co.) that no OS accepts.
                         ExportField::ExportPath => {
                             fields.export_path = value.chars().filter(|c| !c.is_control()).collect()
                         }
                         ExportField::Version => fields.version = value,
-                        ExportField::Summary => fields.summary = value,
+                        ExportField::Description => fields.description = value,
                         ExportField::Author => fields.author = value,
                         ExportField::IconUrl => fields.icon_url = value,
                         ExportField::JvmArgs => fields.jvm_args = value,
@@ -126,12 +128,25 @@ impl Launcher {
             EditPresetsMessage::PanesResize(ratio) => {
                 iflet_manage_preset!(self, panes, panes_split, {
                     if let Some(split) = *panes_split {
-                        panes.resize(split, ratio.clamp(0.2, 0.8));
+                        // Keep both panels at least MIN_PANEL_WIDTH wide; the
+                        // header rows (select all, count, search, toggle)
+                        // squish below that. When the window is too narrow
+                        // for two minimum-width panels, fall back to an even
+                        // split instead of an inverted clamp range.
+                        let width = self.window_state.size.0;
+                        let min = (MIN_PANEL_WIDTH / width).min(0.5);
+                        panes.resize(split, ratio.clamp(min, 1.0 - min));
                     }
                 });
             }
             EditPresetsMessage::ExportOverwrite(action) => {
                 return self.export_overwrite(action);
+            }
+            EditPresetsMessage::SearchChanged(value) => {
+                iflet_manage_preset!(self, search, { *search = value; });
+            }
+            EditPresetsMessage::DirSearchChanged(value) => {
+                iflet_manage_preset!(self, dir_search, { *dir_search = value; });
             }
             EditPresetsMessage::SetLeftTab(tab) => {
                 iflet_manage_preset!(self, left_tab, { *left_tab = tab; });
@@ -194,12 +209,13 @@ impl Launcher {
             },
 
             EditPresetsMessage::LoadedDir(res) => match res {
-                Ok(nodes) => {
+                Ok((nodes, preset_export)) => {
                     iflet_manage_preset!(
                         self,
                         mc_dir_entries,
                         mc_dir_selected,
                         mc_dir_selected_state,
+                        fields,
                         {
                             *mc_dir_entries = nodes;
                             // Default selection: only the folders that usually matter.
@@ -212,6 +228,21 @@ impl Launcher {
                                 .collect();
                             *mc_dir_selected_state =
                                 SelectedState::compute(mc_dir_selected.len(), mc_dir_entries.len());
+                            // Preload the last export's fields when present.
+                            if let Some(p) = preset_export {
+                                if !p.name.trim().is_empty() {
+                                    fields.name = sanitize_pack_name(&p.name);
+                                }
+                                if !p.version.trim().is_empty() {
+                                    fields.version = p.version;
+                                }
+                                if !p.description.trim().is_empty() {
+                                    fields.description = p.description;
+                                }
+                                if !p.export_dir.trim().is_empty() {
+                                    fields.export_path = p.export_dir;
+                                }
+                            }
                         }
                     )
                 }
@@ -268,8 +299,6 @@ impl Launcher {
             }
             EditPresetsMessage::GenerateEnd(result) => match result {
                 Ok(()) => {
-                    // TODO(B2): persist ExportFields into the instance config
-                    // (`preset_export`) so the next export preloads them.
                     return self
                         .go_to_edit_mods_menu(Some(InfoMessage::success("Created Preset")));
                 }
@@ -277,8 +306,6 @@ impl Launcher {
             },
             EditPresetsMessage::ModpackGenerateEnd(result) => match result {
                 Ok(()) => {
-                    // TODO(B2): persist ExportFields into the instance config
-                    // (`preset_export`) so the next export preloads them.
                     return self
                         .go_to_edit_mods_menu(Some(InfoMessage::success("Exported modpack")));
                 }
@@ -393,12 +420,12 @@ impl Launcher {
             panes,
             panes_split,
             overwrite_prompt: None,
-            // TODO(B2): preload name/version/summary/export_path from
-            // `InstanceConfigJson::preset_export` once that field lands.
+            search: String::new(),
+            dir_search: String::new(),
             fields: ExportFields {
                 name: sanitize_pack_name(&name),
                 version: "1.0.0".to_owned(),
-                summary: String::new(),
+                description: String::new(),
                 author: String::new(),
                 icon_url: String::new(),
                 jvm_args: String::new(),
@@ -416,7 +443,12 @@ impl Launcher {
                 let entries = ql_mod_manager::presets::get_mc_dir_contents(&instance)
                     .await
                     .map_err(|e| e.to_string())?;
-                Ok::<_, String>(build_nodes(&instance, entries).await)
+                // Best-effort preload of the last export's fields.
+                let preset_export = ql_core::InstanceConfigJson::read(&instance)
+                    .await
+                    .ok()
+                    .and_then(|c| c.preset_export);
+                Ok::<_, String>((build_nodes(&instance, entries).await, preset_export))
             },
             |n| EditPresetsMessage::LoadedDir(n).into(),
         )
@@ -486,15 +518,6 @@ impl Launcher {
         let file_name = (action == OverwriteAction::Rename).then(|| {
             unique_pack_name(fields.export_path.trim(), &fields.name, export_ext(format))
         });
-        if file_name.is_some() && format != ExportFormat::QuantumLauncher {
-            // TODO(B1): ql_packager's export fns need the file_name override
-            // param; until it lands, zip exports can't honor Rename without
-            // clobbering the existing file.
-            self.set_error(
-                "Renaming exported packs needs the ql_packager file-name override (B1), which hasn't landed yet.",
-            );
-            return Task::none();
-        }
 
         iflet_manage_preset!(self, overwrite_prompt, {
             *overwrite_prompt = None;
@@ -522,9 +545,14 @@ impl Launcher {
                     tokio::fs::create_dir_all(&out)
                         .await
                         .map_err(|e| e.to_string())?;
-                    let preset = ql_packager::generate(instance, mods_selected, files, None)
-                        .await
-                        .map_err(|e| e.to_string())?;
+                    let preset = ql_packager::generate(
+                        instance.clone(),
+                        mods_selected,
+                        files,
+                        None,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
                     let file_name = file_name.unwrap_or_else(|| {
                         if fields.name.is_empty() {
                             "my_preset.qmp".to_owned()
@@ -534,9 +562,11 @@ impl Launcher {
                     });
                     tokio::fs::write(std::path::Path::new(&out).join(file_name), preset)
                         .await
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    persist_preset_export(&fields, &instance).await?;
+                    Ok(())
                 },
-                |n| EditPresetsMessage::GenerateEnd(n.strerr()).into(),
+                |n: Result<(), String>| EditPresetsMessage::GenerateEnd(n.strerr()).into(),
             );
         }
 
@@ -555,18 +585,21 @@ impl Launcher {
                     })
                     .collect();
 
-                // TODO(B1): pass `file_name` as the output-file override to
-                // the three export fns once that param exists.
+                // fields and instance are moved into the export calls; keep
+                // copies for persisting after a successful export.
+                let save_fields = fields.clone();
+                let save_instance = instance.clone();
                 let res = match format {
                     ExportFormat::Modrinth => {
                         ql_packager::export_modrinth_modpack(
                             out,
                             fields.name,
                             fields.version,
-                            fields.summary,
+                            fields.description,
                             mod_ids,
                             full,
                             instance,
+                            file_name,
                         )
                         .await
                     }
@@ -580,6 +613,7 @@ impl Launcher {
                             full,
                             fields.icon_url,
                             instance,
+                            file_name,
                         )
                         .await
                     }
@@ -589,7 +623,7 @@ impl Launcher {
                         ql_packager::export_multimc_modpack(
                             out,
                             fields.name,
-                            fields.summary,
+                            fields.description,
                             content,
                             instance,
                             (!fields.jvm_args.is_empty())
@@ -600,14 +634,17 @@ impl Launcher {
                             // version's major digit.
                             (!fields.lwjgl_version.is_empty())
                                 .then(|| fields.lwjgl_version.clone()),
+                            file_name,
                         )
                         .await
                     }
                     ExportFormat::QuantumLauncher => unreachable!(),
                 };
-                res.map_err(|e| e.to_string())
+                res.map_err(|e| e.to_string())?;
+                persist_preset_export(&save_fields, &save_instance).await?;
+                Ok(())
             },
-            |n| EditPresetsMessage::ModpackGenerateEnd(n).into(),
+            |n: Result<(), String>| EditPresetsMessage::ModpackGenerateEnd(n).into(),
         )
     }
 }
@@ -643,6 +680,24 @@ fn export_ext(format: ExportFormat) -> &'static str {
         ExportFormat::Modrinth => "mrpack",
         ExportFormat::Curseforge | ExportFormat::MultiMC => "zip",
     }
+}
+
+/// Persists the export fields into the instance's config.json so the next
+/// export preloads them.
+async fn persist_preset_export(
+    fields: &ExportFields,
+    instance: &Instance,
+) -> Result<(), String> {
+    let mut config = InstanceConfigJson::read(instance)
+        .await
+        .map_err(|e| e.to_string())?;
+    config.preset_export = Some(PresetExportState {
+        name: fields.name.clone(),
+        version: fields.version.clone(),
+        description: fields.description.clone(),
+        export_dir: fields.export_path.clone(),
+    });
+    config.save(instance).await.map_err(|e| e.to_string())
 }
 
 /// First free output file name in `dir`: `<name>.<ext>`, then
