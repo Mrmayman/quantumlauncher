@@ -541,11 +541,11 @@ fn dir_entry_view<'a>(
 
     let icon: Element<'a> = if node.is_file {
         icons::file_s(14)
-            .style(|t: &LauncherTheme| t.style_text(Color::Light))
+            .style(move |t: &LauncherTheme| t.style_text(checked_color))
             .into()
     } else {
         icons::folder_s(14)
-            .style(|t: &LauncherTheme| t.style_text(Color::Light))
+            .style(move |t: &LauncherTheme| t.style_text(checked_color))
             .into()
     };
 
@@ -592,7 +592,7 @@ fn field<'a>(
     value: &'a str,
     which: ExportField,
     highlight: bool,
-) -> Element<'a> {
+) -> widget::Column<'a, Message, LauncherTheme> {
     column![
         widget::text(label).size(12).style(tsubtitle),
         widget::text_input(placeholder, value)
@@ -600,7 +600,6 @@ fn field<'a>(
             .style(input_style(highlight)),
     ]
     .spacing(2)
-    .into()
 }
 
 fn export_path_field(f: &ExportFields, highlight: bool) -> Element<'_> {
@@ -648,64 +647,70 @@ fn get_export_fields(format: ExportFormat, f: &ExportFields, show_missing: bool)
     };
     let highlight = |which: ExportField| missing.contains(&which);
 
-    let common = || {
-        column![
+    let name_field = field(
+        "Name",
+        "Modpack name",
+        &f.name,
+        ExportField::Name,
+        highlight(ExportField::Name),
+    );
+    let name_version_row: Element<'_> = match format {
+        ExportFormat::Modrinth | ExportFormat::Curseforge => row![
+            name_field.width(Length::FillPortion(4)),
             field(
-                "Name",
-                "Modpack name",
-                &f.name,
-                ExportField::Name,
-                highlight(ExportField::Name),
-            ),
-            export_path_field(f, highlight(ExportField::ExportPath)),
+                "Version",
+                "1.0.0",
+                &f.version,
+                ExportField::Version,
+                highlight(ExportField::Version),
+            )
+            .width(Length::FillPortion(1)),
         ]
+        .spacing(6)
+        .into(),
+        _ => name_field.into(),
     };
 
+    let path_field = export_path_field(f, highlight(ExportField::ExportPath));
+    let desc_field =
+        field("Description", "Short description", &f.description, ExportField::Description, false);
+
     match format {
-        ExportFormat::QuantumLauncher => common(),
-        ExportFormat::Modrinth => common()
-            .push(field(
-                "Version",
-                "1.0.0",
-                &f.version,
-                ExportField::Version,
-                highlight(ExportField::Version),
-            ))
-            .push(field("Description", "Short description", &f.description, ExportField::Description, false)),
-        ExportFormat::Curseforge => common()
-            .push(field(
-                "Version",
-                "1.0.0",
-                &f.version,
-                ExportField::Version,
-                highlight(ExportField::Version),
-            ))
-            .push(field("Author", "Your name", &f.author, ExportField::Author, false))
-            .push(field("Icon URL", "https://...", &f.icon_url, ExportField::IconUrl, false)),
-        ExportFormat::MultiMC => common()
-            .push(field("Description", "Short description", &f.description, ExportField::Description, false))
-            .push(field(
+        ExportFormat::QuantumLauncher => column![name_version_row, path_field],
+        ExportFormat::Modrinth => column![name_version_row, desc_field, path_field],
+        ExportFormat::Curseforge => column![
+            name_version_row,
+            field("Author", "Your name", &f.author, ExportField::Author, false),
+            field("Icon URL", "https://...", &f.icon_url, ExportField::IconUrl, false),
+            path_field,
+        ],
+        ExportFormat::MultiMC => column![
+            name_version_row,
+            desc_field,
+            field(
                 "JVM arguments",
                 "-Xmx2G",
                 &f.jvm_args,
                 ExportField::JvmArgs,
                 false,
-            ))
-            .push(field(
+            ),
+            field(
                 "Max memory (MiB)",
                 "2048",
                 &f.max_mem_alloc,
                 ExportField::MaxMemAlloc,
                 false,
-            ))
-            .push(column![
+            ),
+            column![
                 widget::text("LWJGL version").size(12).style(tsubtitle),
                 widget::text_input("3.3.1", &f.lwjgl_version)
                     .on_input(move |v| -> Message {
                         EditPresetsMessage::FieldChanged(ExportField::LwjglVersion, v).into()
                     }),
             ]
-            .spacing(2)),
+            .spacing(2),
+            path_field,
+        ],
     }
     .spacing(6)
     .padding([4, 10])
