@@ -538,6 +538,26 @@ static void ctx_get_values(id self, SEL _cmd, int *vals, long param) {
 }
 
 static void *ctx_cgl(id self, SEL _cmd) { return NULL; }
+static GLint ctx_cur_vs(id self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
+static void ctx_set_vs(id self, SEL _cmd, GLint vs) { (void)self; (void)_cmd; (void)vs; }
+static GLint pf_num_vs(id self, SEL _cmd) { (void)self; (void)_cmd; return 1; }
+static void *pf_cgl(id self, SEL _cmd) { (void)self; (void)_cmd; return NULL; }
+static void pf_get_values(id self, SEL _cmd, GLint *vals, uint32_t attrib, GLint vs) {
+  (void)_cmd; (void)vs;
+  if (!vals) return;
+  ZPF *pf = pf_of(self);
+  switch (attrib) {
+    case 8:   *vals = pf && pf->color ? pf->color : 24; break;
+    case 11:  *vals = pf && pf->alpha ? pf->alpha : 8; break;
+    case 12:  *vals = pf ? pf->depth : 24; break;
+    case 13:  *vals = pf ? pf->stencil : 0; break;
+    case 55:  *vals = 0; break;
+    case 56:  *vals = 0; break;
+    case 99:  *vals = pf ? pf->profile : 0x1000; break;
+    case 5: case 72: case 73: case 128: *vals = 1; break;
+    default:  *vals = 0; break;
+  }
+}
 
 static __thread int in_hook = 0;
 
@@ -578,6 +598,21 @@ DYLD_INTERPOSE(hook_CFBundleGetFunctionPointerForName, CFBundleGetFunctionPointe
 static CGLError hook_CGLDisable(CGLContextObj ctx, CGLContextEnable e) { return kCGLNoError; }
 DYLD_INTERPOSE(hook_CGLDisable, CGLDisable)
 
+static CGLError hook_CGLGetVirtualScreen(CGLContextObj ctx, GLint *screen) { if (screen) *screen = 0; return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLGetVirtualScreen, CGLGetVirtualScreen)
+static CGLError hook_CGLSetVirtualScreen(CGLContextObj ctx, GLint screen) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLSetVirtualScreen, CGLSetVirtualScreen)
+static CGLError hook_CGLLockContext(CGLContextObj ctx) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLLockContext, CGLLockContext)
+static CGLError hook_CGLUnlockContext(CGLContextObj ctx) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLUnlockContext, CGLUnlockContext)
+static CGLError hook_CGLSetParameter(CGLContextObj ctx, CGLContextParameter pname, const GLint *params) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLSetParameter, CGLSetParameter)
+static CGLError hook_CGLGetParameter(CGLContextObj ctx, CGLContextParameter pname, GLint *params) { if (params) *params = 0; return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLGetParameter, CGLGetParameter)
+static CGLError hook_CGLFlushDrawable(CGLContextObj ctx) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLFlushDrawable, CGLFlushDrawable)
+
 static void rep(Class c, SEL s, IMP imp, BOOL meta) {
   Method m = meta ? class_getClassMethod(c, s) : class_getInstanceMethod(c, s);
   if (!m) { fprintf(stderr, "[hook] method not found: %s\n", sel_getName(s)); return; }
@@ -609,6 +644,11 @@ __attribute__((constructor)) static void hook_init(void) {
   rep(cc, @selector(setValues:forParameter:), (IMP)ctx_set_values, NO);
   rep(cc, @selector(getValues:forParameter:), (IMP)ctx_get_values, NO);
   rep(cc, @selector(CGLContextObj), (IMP)ctx_cgl, NO);
+  rep(cc, @selector(currentVirtualScreen), (IMP)ctx_cur_vs, NO);
+  rep(cc, @selector(setCurrentVirtualScreen:), (IMP)ctx_set_vs, NO);
+  rep(pc, @selector(numberOfVirtualScreens), (IMP)pf_num_vs, NO);
+  rep(pc, @selector(CGLPixelFormatObj), (IMP)pf_cgl, NO);
+  rep(pc, @selector(getValues:forAttribute:forVirtualScreen:), (IMP)pf_get_values, NO);
   rep(cc, @selector(currentContext), (IMP)ctx_current, YES);
   rep(cc, @selector(clearCurrentContext), (IMP)ctx_clear_current, YES);
   DBG("installed");
