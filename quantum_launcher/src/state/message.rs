@@ -1,17 +1,21 @@
-use std::{collections::HashSet, path::PathBuf, process::ExitStatus};
+use std::{collections::HashSet, path::PathBuf, process::ExitStatus, sync::Arc};
 
 use crate::{
-    config::sidebar::{FolderId, SDragLocation, SidebarSelection},
+    config::{
+        discord_rpc::{PresenceStatusDisplayType, RpcText},
+        sidebar::{FolderId, SDragLocation, SidebarSelection},
+    },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll},
+    state::{DirEntryNode, InfoMessage, LaunchModal, MenuEditModsModal, PresetsTab, SidebarScroll},
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
+use filthy_rich::PresenceClient;
 use iced::widget::{self, scrollable::AbsoluteOffset};
 use ql_core::{
     Instance, InstanceKind, LaunchedProcess, ListEntry, Loader,
     file_utils::DirItem,
     jarmod::JarMods,
-    json::instance_config::{MainClassMode, PreLaunchPrefixMode},
+    json::instance_config::{MainClassMode, PresetExportState, PreLaunchPrefixMode},
     read_log::Diagnostic,
 };
 use ql_instances::auth::{
@@ -52,7 +56,7 @@ pub enum CreateInstanceMessage {
     ScreenOpen(InstanceKind),
     SidebarResize(f32),
 
-    VersionsLoaded(Res<(Vec<ListEntry>, String)>),
+    VersionsLoaded(Res<(Vec<ListEntry>, Arc<str>)>),
     VersionSelected(ListEntry),
     NameInput(String),
     ChangeAssetToggle(bool),
@@ -205,6 +209,68 @@ pub enum InstallOptifineMessage {
     End(Res),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    QuantumLauncher,
+    Modrinth,
+    Curseforge,
+    MultiMC,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportField {
+    Name,
+    Version,
+    Description,
+    Author,
+    IconUrl,
+    JvmArgs,
+    MaxMemAlloc,
+    LwjglVersion,
+    ExportPath,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportFields {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    pub icon_url: String,
+    pub jvm_args: String,
+    pub max_mem_alloc: String,
+    pub lwjgl_version: String,
+    /// Directory the pack is written into; picked up front via Browse or a
+    /// persisted value, never at export time.
+    pub export_path: String,
+}
+
+impl ExportFields {
+    /// The fields that must be filled in before a preset can be built.
+    ///
+    /// The modpack name doubles as the export file name and the export path
+    /// is where it lands, so both are always required. Modrinth and
+    /// CurseForge also need a version, since it goes into their pack
+    /// manifests. Everything else is optional metadata.
+    pub fn missing_required(&self, format: ExportFormat) -> Vec<ExportField> {
+        let mut missing = Vec::new();
+
+        if self.name.trim().is_empty() {
+            missing.push(ExportField::Name);
+        }
+        if self.export_path.trim().is_empty() {
+            missing.push(ExportField::ExportPath);
+        }
+        if matches!(format, ExportFormat::Modrinth | ExportFormat::Curseforge)
+            && self.version.trim().is_empty()
+        {
+            missing.push(ExportField::Version);
+        }
+
+        missing
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum EditPresetsMessage {
     Open,
@@ -213,14 +279,46 @@ pub enum EditPresetsMessage {
     ModToggleLocal(String, bool),
     ModSelectAll,
 
-    DirToggle(String, bool),
+    EntryToggle(String, bool),
     DirSelectAll,
+    TabSelectAll(PresetsTab),
+    FormatSelected(ExportFormat),
+    FieldChanged(ExportField, String),
+    /// Case-insensitive name filter for the mods/folder tabs list.
+    SearchChanged(String),
+    /// Case-insensitive name filter for the `.minecraft` folder list.
+    DirSearchChanged(String),
+    /// Opens the system folder picker to choose the export directory.
+    BrowseExportPath,
+    /// Moves the splitter between the two side panels.
+    PanesResize(f32),
+    /// Answer to the overwrite prompt shown when the export target exists.
+    ExportOverwrite(OverwriteAction),
+    SetLeftTab(PresetsTab),
+    /// Switch the Mods / Resource Packs / Shaders tabs between list and grid.
+    ToggleViewStyle,
+    /// Switch the `.minecraft` folder panel between list and grid.
+    ToggleDirViewStyle,
 
-    LoadedDir(Res<Vec<DirItem>>),
+    LoadedDir(Res<(Vec<DirEntryNode>, Option<PresetExportState>)>),
 
     Generate,
-    GenerateEnd(Res<Vec<u8>>),
+    /// `Ok(())` once the `.qmp` file has been written to the export directory.
+    GenerateEnd(Res<()>),
+    ModpackGenerateEnd(Res<()>),
     ImportComplete(Res<CurseforgeNotAllowed>),
+}
+
+/// Answer to the overwrite prompt shown when the chosen export target
+/// already exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverwriteAction {
+    /// Replace the existing file.
+    Overwrite,
+    /// Write to the next free `<name> (N).<ext>` instead.
+    Rename,
+    /// Abort the export.
+    Cancel,
 }
 
 #[derive(Debug, Clone)]
@@ -282,7 +380,7 @@ pub enum AccountMessage {
 
 #[derive(Debug, Clone)]
 pub enum LauncherSettingsMessage {
-    Open,
+    Open(LauncherSettingsTab),
     LoadedSystemTheme(Res<dark_light::Mode>),
     ThemePicked(LauncherThemeLightness),
     ColorSchemePicked(LauncherThemeColor),
@@ -292,9 +390,9 @@ pub enum LauncherSettingsMessage {
     UiIdleFps(f64),
     ClearJavaInstalls,
     ClearJavaInstallsConfirm,
-    ChangeTab(LauncherSettingsTab),
     DefaultMinecraftWidthChanged(String),
     DefaultMinecraftHeightChanged(String),
+    Rpc(RpcMessage),
 
     ToggleAntialiasing(bool),
     ToggleWindowSize(bool),
@@ -306,6 +404,48 @@ pub enum LauncherSettingsMessage {
 
     GlobalJavaArgs(ListMessage),
     GlobalPreLaunchPrefix(ListMessage),
+}
+
+#[derive(Debug, Clone)]
+pub enum RpcMessage {
+    RunStarted(Option<PresenceClient>),
+    Toggle(bool),
+    DefaultChanged(RpcInnerMessage),
+    TogglePresenceOnGameEvent(bool),
+    StatusDisplayTypePicked(PresenceStatusDisplayType),
+    SetName(String),
+    ToggleCompeting(bool),
+    GameOpen(RpcInnerMessage),
+    GameExit(RpcInnerMessage),
+    SetPresenceNow,
+    ResetPresence,
+}
+
+#[derive(Debug, Clone)]
+pub enum RpcInnerMessage {
+    TopText(String),
+    TopTextURL(String),
+    BottomText(String),
+    BottomTextURL(String),
+}
+
+impl RpcText {
+    pub fn apply(&mut self, msg: RpcInnerMessage) {
+        match msg {
+            RpcInnerMessage::TopText(text) => {
+                self.top_text = (!text.is_empty()).then_some(text);
+            }
+            RpcInnerMessage::TopTextURL(text) => {
+                self.top_text_url = (!text.is_empty()).then_some(text);
+            }
+            RpcInnerMessage::BottomText(text) => {
+                self.bottom_text = (!text.is_empty()).then_some(text);
+            }
+            RpcInnerMessage::BottomTextURL(text) => {
+                self.bottom_text_url = (!text.is_empty()).then_some(text);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -422,6 +562,14 @@ pub enum ModDescriptionMessage {
 }
 
 #[derive(Debug, Clone)]
+pub enum LaunchMessage {
+    Start,
+    End(Res<LaunchedProcess>),
+    Kill,
+    GameExited(Res<(ExitStatus, Instance, Option<Diagnostic>)>),
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     Nothing,
     Error(String),
@@ -431,6 +579,7 @@ pub enum Message {
     WelcomeContinueToTheme,
     WelcomeContinueToAuth,
 
+    Launch(LaunchMessage),
     Account(AccountMessage),
     CreateInstance(CreateInstanceMessage),
     EditInstance(EditInstanceMessage),
@@ -439,7 +588,6 @@ pub enum Message {
     GameLog(GameLogMessage),
     Window(WindowMessage),
     Shortcut(ShortcutMessage),
-
     ManageMods(ManageModsMessage),
     ManageJarMods(ManageJarModsMessage),
     InstallMods(InstallModsMessage),
@@ -456,10 +604,6 @@ pub enum Message {
         message: Option<InfoMessage>,
         clear_selection: bool,
     },
-    LaunchStart,
-    LaunchEnd(Res<LaunchedProcess>),
-    LaunchKill,
-    LaunchGameExited(Res<(ExitStatus, Instance, Option<Diagnostic>)>),
 
     DeleteInstanceMenu,
     DeleteInstance,
@@ -524,6 +668,7 @@ macro_rules! from_m {
     };
 }
 
+from_m!(Launch, LaunchMessage);
 from_m!(MainMenu, MainMenuMessage);
 from_m!(Sidebar, SidebarMessage);
 from_m!(ManageMods, ManageModsMessage);
@@ -543,3 +688,15 @@ from_m!(GameLog, GameLogMessage);
 from_m!(Window, WindowMessage);
 from_m!(Shortcut, ShortcutMessage);
 from_m!(ModDescription, ModDescriptionMessage);
+
+impl From<RpcMessage> for LauncherSettingsMessage {
+    fn from(value: RpcMessage) -> Self {
+        Self::Rpc(value)
+    }
+}
+
+impl From<RpcMessage> for Message {
+    fn from(value: RpcMessage) -> Self {
+        Self::LauncherSettings(value.into())
+    }
+}

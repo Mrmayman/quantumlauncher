@@ -274,45 +274,18 @@ impl widget::scrollable::Catalog for LauncherTheme {
 }
 
 impl widget::text_input::Catalog for LauncherTheme {
-    type Class<'a> = ();
+    type Class<'a> = widget::text_input::StyleFn<'a, LauncherTheme>;
 
-    fn default<'a>() -> <Self as widget::text_input::Catalog>::Class<'a> {}
+    fn default<'a>() -> <Self as widget::text_input::Catalog>::Class<'a> {
+        Box::new(|n: &LauncherTheme, status| n.style_text_input(status))
+    }
 
-    fn style(&self, (): &(), status: widget::text_input::Status) -> widget::text_input::Style {
-        match status {
-            widget::text_input::Status::Active => widget::text_input::Style {
-                background: self.get_bg(Color::ExtraDark),
-                border: self.get_border(Color::SecondDark),
-                icon: self.get(Color::Light),
-                placeholder: self.get(Color::Mid),
-                value: self.get(Color::White),
-                selection: self.get(Color::Mid),
-            },
-            widget::text_input::Status::Hovered => widget::text_input::Style {
-                background: self.get_bg(Color::ExtraDark),
-                border: self.get_border(Color::Mid),
-                icon: self.get(Color::Light),
-                placeholder: self.get(Color::Mid),
-                value: self.get(Color::White),
-                selection: self.get(Color::Mid),
-            },
-            widget::text_input::Status::Focused => widget::text_input::Style {
-                background: self.get_bg(Color::Dark),
-                border: self.get_border(Color::Mid),
-                icon: self.get(Color::Light),
-                placeholder: self.get(Color::Mid),
-                value: self.get(Color::White),
-                selection: self.get(Color::Mid),
-            },
-            widget::text_input::Status::Disabled => widget::text_input::Style {
-                background: self.get_bg(Color::ExtraDark),
-                border: self.get_border(Color::Dark),
-                icon: self.get(Color::Light),
-                placeholder: self.get(Color::Mid),
-                value: self.get(Color::White),
-                selection: self.get(Color::Mid),
-            },
-        }
+    fn style(
+        &self,
+        style_fn: &<Self as widget::text_input::Catalog>::Class<'_>,
+        status: widget::text_input::Status,
+    ) -> widget::text_input::Style {
+        style_fn(self, status)
     }
 }
 
@@ -463,14 +436,24 @@ impl widget::rule::Catalog for LauncherTheme {
 impl widget::combo_box::Catalog for LauncherTheme {}
 
 impl widget::pane_grid::Catalog for LauncherTheme {
-    type Class<'a> = ();
+    type Class<'a> = widget::pane_grid::StyleFn<'a, LauncherTheme>;
 
-    fn default<'a>() -> <Self as widget::pane_grid::Catalog>::Class<'a> {}
+    fn default<'a>() -> <Self as widget::pane_grid::Catalog>::Class<'a> {
+        Box::new(Self::style_pane_grid)
+    }
 
     fn style(
         &self,
-        (): &<Self as widget::pane_grid::Catalog>::Class<'_>,
+        style: &<Self as widget::pane_grid::Catalog>::Class<'_>,
     ) -> widget::pane_grid::Style {
+        style(self)
+    }
+}
+
+impl LauncherTheme {
+    /// Default pane grid style: hover highlights + split lines (used by the
+    /// main menu sidebar split). Views can override it via `.style(...)`.
+    pub fn style_pane_grid(&self) -> widget::pane_grid::Style {
         widget::pane_grid::Style {
             hovered_region: widget::pane_grid::Highlight {
                 background: self.get_bg(Color::ExtraDark),
