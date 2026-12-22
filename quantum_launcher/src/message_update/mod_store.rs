@@ -223,6 +223,11 @@ impl Launcher {
                     return menu.search_store(is_server, 0);
                 }
             }
+            InstallModsMessage::CategoriesCollapse(slug) => {
+                if let State::ModsDownload(menu) = &mut self.state {
+                    menu.categories.toggle_collapsed(&slug);
+                }
+            }
 
             InstallModsMessage::CategoriesUseAll(b) => {
                 if let State::ModsDownload(menu) = &mut self.state {

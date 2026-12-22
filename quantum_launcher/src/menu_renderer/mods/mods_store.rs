@@ -21,6 +21,7 @@ use crate::{
 };
 
 const MOD_HEIGHT: u16 = 55;
+const SIDE_PANEL_WIDTH: u16 = 220;
 
 impl MenuModsDownload {
     /// Renders the main store page, with the search bar,
@@ -159,7 +160,7 @@ impl MenuModsDownload {
                     .spacing(5)
                     .padding(10),
             )
-            .width(180)
+            .width(SIDE_PANEL_WIDTH)
             .height(Length::Fill)
             .style(LauncherTheme::style_scrollable_flat_extra_dark);
         }
@@ -185,7 +186,7 @@ impl MenuModsDownload {
             .spacing(5)
             .padding(10),
         )
-        .width(180)
+        .width(SIDE_PANEL_WIDTH)
         .height(Length::Fill)
         .style(LauncherTheme::style_scrollable_flat_extra_dark)
     }
@@ -290,7 +291,9 @@ impl ModCategoryState {
                 let dots = ".".repeat((tick_timer % 3) + 1);
                 widget::text!("Loading{dots}").into()
             }
-            Ok(n) => widget::column(n.iter().map(|n| self.view_category(n).into())).into(),
+            Ok(n) => widget::column(n.iter().map(|n| self.view_category(n).into()))
+                .spacing(3)
+                .into(),
             Err(err) => widget::text(err).size(12).style(tsubtitle).into(),
         };
 
@@ -327,29 +330,56 @@ impl ModCategoryState {
     }
 
     fn view_category<'a>(&'a self, category: &'a Category) -> Column<'a> {
-        widget::Column::new()
-            .push_maybe(category.is_usable.then(|| {
-                widget::checkbox(&category.name, self.selected.contains(&category.slug))
-                    .on_toggle(|_| {
-                        InstallModsMessage::CategoriesToggle(category.slug.clone()).into()
-                    })
-                    .size(12)
-                    .text_size(14)
-                    .style(|n: &LauncherTheme, s| n.style_checkbox(s, Some(Color::SecondLight)))
-            }))
-            .push_maybe((!category.is_usable).then(|| widget::text(&category.name).size(14)))
-            .push(widget::stack!(
+        let has_children = !category.children.is_empty();
+        let collapsed = self.is_collapsed(&category.slug);
+
+        let label: Element<'a> = if category.is_usable {
+            widget::checkbox(&category.name, self.selected.contains(&category.slug))
+                .on_toggle(|_| InstallModsMessage::CategoriesToggle(category.slug.clone()).into())
+                .size(12)
+                .text_size(13)
+                .style(|n: &LauncherTheme, s| n.style_checkbox(s, Some(Color::SecondLight)))
+                .into()
+        } else {
+            widget::text(&category.name).size(13).into()
+        };
+
+        let header: Element<'a> = if has_children {
+            row![
+                widget::button(if collapsed {
+                    icons::arrow_down_s(10)
+                } else {
+                    icons::arrow_up_s(10)
+                })
+                .padding([2, 5])
+                .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatExtraDark))
+                .on_press(InstallModsMessage::CategoriesCollapse(category.slug.clone()).into()),
+                label,
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            label
+        };
+
+        let mut col = column![header].spacing(4);
+        if has_children && !collapsed {
+            col = col.push(widget::stack!(
                 row![
-                    widget::Space::with_width(10),
+                    widget::Space::with_width(12),
                     widget::column(
                         category
                             .children
                             .iter()
                             .map(|n| self.view_category(n).into())
                     )
+                    .spacing(3)
                 ],
-                widget::vertical_rule(1).style(barthin)
-            ))
+                widget::vertical_rule(2).style(barthin)
+            ));
+        }
+        col
     }
 }
 

@@ -792,6 +792,7 @@ impl MenuModsDownload {
 pub struct ModCategoryState {
     pub categories: Result<Vec<Category>, String>,
     pub selected: HashSet<String>,
+    pub collapsed_categories: HashSet<String>,
     /// Whether to search for mods containing *all*
     /// the categories, instead of just any of them.
     ///
@@ -804,6 +805,7 @@ impl Default for ModCategoryState {
         Self {
             categories: Ok(Vec::new()),
             selected: HashSet::new(),
+            collapsed_categories: HashSet::new(),
             use_all: true,
         }
     }
@@ -813,6 +815,7 @@ impl ModCategoryState {
     pub fn reset(&mut self) {
         self.categories = Ok(Vec::new());
         self.selected.clear();
+        self.collapsed_categories.clear();
     }
 
     pub fn toggle(&mut self, slug: &str) {
@@ -821,6 +824,18 @@ impl ModCategoryState {
         } else {
             self.selected.insert(slug.to_string());
         }
+    }
+
+    pub fn toggle_collapsed(&mut self, slug: &str) {
+        if self.collapsed_categories.contains(slug) {
+            self.collapsed_categories.remove(slug);
+        } else {
+            self.collapsed_categories.insert(slug.to_owned());
+        }
+    }
+
+    pub fn is_collapsed(&self, slug: &str) -> bool {
+        self.collapsed_categories.contains(slug)
     }
 }
 

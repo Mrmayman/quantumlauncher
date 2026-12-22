@@ -205,6 +205,7 @@ pub enum InstallModsMessage {
 
     CategoriesLoaded(Res<Vec<Category>>),
     CategoriesToggle(String),
+    CategoriesCollapse(String),
     CategoriesUseAll(bool),
 
     ForceOpenSource(bool),
