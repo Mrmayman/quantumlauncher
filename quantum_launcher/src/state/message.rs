@@ -6,7 +6,10 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll},
+    state::{
+        CreateInstanceFabricVersionsKey, CreateInstanceTab, InfoMessage, LaunchModal,
+        MenuEditModsModal, SidebarScroll,
+    },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
@@ -61,6 +64,14 @@ pub enum CreateInstanceMessage {
     NameInput(String),
     ChangeAssetToggle(bool),
     ChangeKind(InstanceKind),
+    ChangeLoader(Loader),
+    TabChanged(CreateInstanceTab),
+    FabricVersionSelected(String),
+    FabricBackendChanged(fabric::BackendType),
+    FabricVersionsLoaded {
+        key: CreateInstanceFabricVersionsKey,
+        result: Res<fabric::FabricVersionList>,
+    },
 
     SearchInput(String),
     SearchSubmit,
@@ -591,6 +602,7 @@ from_m!(ManageJarMods, ManageJarModsMessage);
 from_m!(InstallMods, InstallModsMessage);
 from_m!(InstallOptifine, InstallOptifineMessage);
 from_m!(InstallFabric, InstallFabricMessage);
+from_m!(InstallPaper, InstallPaperMessage);
 from_m!(EditPresets, EditPresetsMessage);
 from_m!(ExportMods, ExportModsTextMessage);
 from_m!(RecommendedMods, RecommendedModMessage);

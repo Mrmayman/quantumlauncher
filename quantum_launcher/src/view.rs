@@ -111,10 +111,8 @@ impl Launcher {
                 self.window_state.size.1,
             ),
             State::Create(menu) => {
-                let kind = if let MenuCreateInstance::Choosing(MenuCreateInstanceChoosing {
-                    kind,
-                    ..
-                }) = menu
+                let kind = if let MenuCreateInstance::Choosing(menu) = menu
+                    && let MenuCreateInstanceChoosing { kind, .. } = &**menu
                 {
                     *kind
                 } else {

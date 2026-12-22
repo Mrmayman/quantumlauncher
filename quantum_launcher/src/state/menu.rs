@@ -21,7 +21,7 @@ use iced::{
     widget::{self, scrollable::AbsoluteOffset},
 };
 use ql_core::{
-    DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry,
+    DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry, Loader,
     OptifineUniqueVersion,
     file_utils::DirItem,
     flags::log_verbose,
@@ -595,9 +595,68 @@ pub struct MenuEditJarMods {
 }
 
 pub enum MenuCreateInstance {
-    Choosing(MenuCreateInstanceChoosing),
-    DownloadingInstance(ProgressBar<DownloadProgress>, InstanceKind),
+    Choosing(Box<MenuCreateInstanceChoosing>),
+    DownloadingInstance(
+        ProgressBar<DownloadProgress>,
+        InstanceKind,
+        CreateInstanceLoader,
+    ),
     ImportingInstance(ProgressBar<GenericProgress>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateInstanceTab {
+    Details,
+    Advanced,
+}
+
+impl std::fmt::Display for CreateInstanceTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Details => "Details",
+            Self::Advanced => "Advanced",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateInstanceFabricVersionsKey {
+    pub version: String,
+    pub is_quilt: bool,
+    pub kind: InstanceKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum CreateInstanceFabricVersions {
+    NotLoaded,
+    Loading {
+        key: CreateInstanceFabricVersionsKey,
+    },
+    Loaded {
+        key: CreateInstanceFabricVersionsKey,
+        list: loaders::fabric::FabricVersionList,
+    },
+    Error {
+        key: CreateInstanceFabricVersionsKey,
+        err: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateInstanceLoader {
+    pub loader: Loader,
+    pub fabric_version: Option<String>,
+    pub fabric_backend: loaders::fabric::BackendType,
+}
+
+impl Default for CreateInstanceLoader {
+    fn default() -> Self {
+        Self {
+            loader: Loader::Vanilla,
+            fabric_version: None,
+            fabric_backend: loaders::fabric::BackendType::Fabric,
+        }
+    }
 }
 
 pub struct MenuCreateInstanceChoosing {
@@ -607,6 +666,7 @@ pub struct MenuCreateInstanceChoosing {
     pub kind: InstanceKind,
     pub search_box: String,
     pub selected_categories: HashSet<ql_core::ListEntryKind>,
+    pub tab: CreateInstanceTab,
     // Sidebar resizing:
     pub sidebar_grid_state: widget::pane_grid::State<bool>,
     pub sidebar_split: Option<widget::pane_grid::Split>,
@@ -614,6 +674,8 @@ pub struct MenuCreateInstanceChoosing {
     pub selected_version: ListEntry,
     pub instance_name: String,
     pub download_assets: bool,
+    pub loader: CreateInstanceLoader,
+    pub fabric_versions: CreateInstanceFabricVersions,
 }
 
 pub enum MenuInstallFabric {
@@ -627,6 +689,10 @@ pub enum MenuInstallFabric {
         fabric_versions: loaders::fabric::FabricVersionList,
         progress: Option<ProgressBar<GenericProgress>>,
     },
+    Installing {
+        backend: loaders::fabric::BackendType,
+        progress: ProgressBar<GenericProgress>,
+    },
     Unsupported(bool),
 }
 
@@ -635,7 +701,8 @@ impl MenuInstallFabric {
         match self {
             MenuInstallFabric::Loading { is_quilt, .. }
             | MenuInstallFabric::Unsupported(is_quilt) => *is_quilt,
-            MenuInstallFabric::Loaded { backend, .. } => backend.is_quilt(),
+            MenuInstallFabric::Loaded { backend, .. }
+            | MenuInstallFabric::Installing { backend, .. } => backend.is_quilt(),
         }
     }
 }

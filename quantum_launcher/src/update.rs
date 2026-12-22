@@ -58,9 +58,9 @@ impl Launcher {
                 }
             }
 
-            Message::UninstallLoaderEnd(Err(err))
-            | Message::InstallForgeEnd(Err(err))
-            | Message::CoreListLoaded(Err(err)) => self.set_error(err),
+            Message::UninstallLoaderEnd(Err(err)) | Message::CoreListLoaded(Err(err)) => {
+                self.set_error(err);
+            }
 
             Message::WelcomeContinueToTheme => {
                 self.state = State::Welcome(MenuWelcome::P2Theme);
@@ -185,9 +185,8 @@ impl Launcher {
             Message::InstallForge(kind) => {
                 return self.install_forge(kind);
             }
-            Message::InstallForgeEnd(Ok(())) => {
-                return self
-                    .go_to_edit_mods_menu(Some(InfoMessage::success("Installed Forge/NeoForge")));
+            Message::InstallForgeEnd(result) => {
+                return self.finish_loader_install(result, "Installed Forge/NeoForge");
             }
             Message::UninstallLoaderEnd(Ok(())) => {
                 return self.go_to_edit_mods_menu(Some(InfoMessage::success("Uninstalled loader")));

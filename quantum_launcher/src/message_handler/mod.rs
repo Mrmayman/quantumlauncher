@@ -112,6 +112,7 @@ impl Launcher {
     }
 
     pub fn go_to_edit_mods_menu(&mut self, msg: Option<InfoMessage>) -> Task<Message> {
+        self.loader_install_from_create = false;
         async fn inner(
             this: &mut Launcher,
             info_message: Option<InfoMessage>,

@@ -22,6 +22,7 @@ use crate::{
 
 mod create;
 mod edit_instance;
+mod fabric;
 mod launch;
 mod log;
 mod login;

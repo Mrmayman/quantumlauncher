@@ -317,7 +317,11 @@ impl Launcher {
         let (sender, receiver) = std::sync::mpsc::channel();
         let bar = ProgressBar::with_recv(receiver);
         let instance = self.instance().clone();
-        self.state = State::Create(MenuCreateInstance::DownloadingInstance(bar, instance.kind));
+        self.state = State::Create(MenuCreateInstance::DownloadingInstance(
+            bar,
+            instance.kind,
+            crate::state::CreateInstanceLoader::default(),
+        ));
 
         Task::perform(
             ql_instances::repeat_stage(instance, stage, Some(sender)),

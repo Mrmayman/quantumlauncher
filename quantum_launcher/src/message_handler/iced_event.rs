@@ -221,10 +221,10 @@ impl Launcher {
             {
                 return Task::done(LaunchMessage::Kill.into());
             }
-        } else if let State::Create(MenuCreateInstance::Choosing(MenuCreateInstanceChoosing {
-            list: Ok(Some(_)),
-            ..
-        })) = &self.state
+        } else if let State::Create(MenuCreateInstance::Choosing(menu)) = &self.state
+            && let MenuCreateInstanceChoosing {
+                list: Ok(Some(_)), ..
+            } = &**menu
         {
             if let Key::Named(Named::Enter) = key
                 && modifiers.command()

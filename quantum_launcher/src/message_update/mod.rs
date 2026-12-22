@@ -29,15 +29,36 @@ pub use discord_rpc::PresenceConnectionState;
 pub const MSG_RESIZE: &str = "Resize your window to apply the changes.";
 
 impl Launcher {
+    pub fn finish_loader_install(
+        &mut self,
+        result: Result<(), String>,
+        success_msg: &str,
+    ) -> Task<Message> {
+        let from_create = std::mem::take(&mut self.loader_install_from_create);
+        if let Err(err) = result {
+            self.set_error(err);
+            return Task::none();
+        }
+        let msg = Some(InfoMessage::success(success_msg));
+        if from_create {
+            self.go_to_main_menu(msg)
+        } else {
+            self.go_to_edit_mods_menu(msg)
+        }
+    }
+
     pub fn update_install_fabric(&mut self, message: InstallFabricMessage) -> Task<Message> {
         match message {
-            InstallFabricMessage::End(result) => match result {
-                Ok(()) => {
-                    return self
-                        .go_to_edit_mods_menu(Some(InfoMessage::success("Installed Fabric")));
-                }
-                Err(err) => self.set_error(err),
-            },
+            InstallFabricMessage::End(result) => {
+                let msg = if let State::InstallFabric(menu) = &self.state
+                    && menu.is_quilt()
+                {
+                    "Installed Quilt"
+                } else {
+                    "Installed Fabric"
+                };
+                return self.finish_loader_install(result, msg);
+            }
             InstallFabricMessage::VersionSelected(selection) => {
                 if let State::InstallFabric(MenuInstallFabric::Loaded { fabric_version, .. }) =
                     &mut self.state
@@ -180,12 +201,7 @@ impl Launcher {
                 }
             }
             InstallOptifineMessage::End(result) => {
-                if let Err(err) = result {
-                    self.set_error(err);
-                } else {
-                    return self
-                        .go_to_edit_mods_menu(Some(InfoMessage::success("Installed Optifine")));
-                }
+                return self.finish_loader_install(result, "Installed Optifine");
             }
         }
         Task::none()
@@ -329,12 +345,7 @@ impl Launcher {
                 );
             }
             InstallPaperMessage::End(res) => {
-                if let Err(err) = res {
-                    self.set_error(err);
-                } else {
-                    return self
-                        .go_to_edit_mods_menu(Some(InfoMessage::success("Installed Paper")));
-                }
+                return self.finish_loader_install(res, "Installed Paper");
             }
         }
         Task::none()

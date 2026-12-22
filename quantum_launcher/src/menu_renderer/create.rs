@@ -1,19 +1,23 @@
 use std::collections::HashSet;
 
 use iced::{
-    Alignment, Length,
+    Alignment, Length, Padding,
     widget::{self, column, row, tooltip::Position},
 };
-use ql_core::{InstanceKind, ListEntryKind};
+use ql_core::{InstanceKind, ListEntryKind, Loader};
 
 use crate::{
     cli::{EXPERIMENTAL_MMC_IMPORT, EXPERIMENTAL_SERVERS},
     icons,
     menu_renderer::{
-        Column, Element, FONT_DEFAULT_BOLD, back_to_launch_screen, button_with_icon, dots,
-        launch::import_description, shortcut_ctrl, sidebar_button, tooltip, tsubtitle,
+        Column, Element, FONT_DEFAULT_BOLD, back_to_launch_screen, barthin, button_with_icon,
+        checkered_list, dots, fabric::version_picker, launch::import_description, shortcut_ctrl,
+        sidebar_button, tooltip, tsubtitle,
     },
-    state::{CreateInstanceMessage, MenuCreateInstance, MenuCreateInstanceChoosing, Message},
+    state::{
+        CreateInstanceFabricVersions, CreateInstanceMessage, CreateInstanceTab, MenuCreateInstance,
+        MenuCreateInstanceChoosing, Message,
+    },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
 
@@ -21,7 +25,7 @@ impl MenuCreateInstance {
     pub fn view(&self, existing_instances: Option<&[String]>, timer: usize) -> Element<'_> {
         match self {
             MenuCreateInstance::Choosing(menu) => menu.view(existing_instances, timer).into(),
-            MenuCreateInstance::DownloadingInstance(progress, kind) => column![
+            MenuCreateInstance::DownloadingInstance(progress, kind, loader) => column![
                 widget::text!(
                     "Downloading {}...",
                     match kind {
@@ -32,6 +36,12 @@ impl MenuCreateInstance {
                 .size(20),
                 progress.view()
             ]
+            .push_maybe(
+                loader
+                    .loader
+                    .not_vanilla()
+                    .map(|n| widget::text!("To install: {n}").size(14)),
+            )
             .padding(10)
             .spacing(5)
             .into(),
@@ -185,6 +195,77 @@ impl MenuCreateInstanceChoosing {
     }
 
     fn get_main_page(&self, existing_instances: Option<&[String]>) -> Element<'_> {
+        let tab_body = match self.tab {
+            CreateInstanceTab::Details => self.get_details_tab(existing_instances),
+            CreateInstanceTab::Advanced => self.get_advanced_tab(),
+        };
+
+        let mut page = column![
+            self.get_tab_selector(),
+            widget::horizontal_rule(1).style(barthin),
+            tab_body,
+        ];
+
+        if self.tab == CreateInstanceTab::Details {
+            page = page
+                .push(widget::horizontal_rule(1).style(barthin))
+                .push(Self::get_version_filters(&self.selected_categories));
+        }
+
+        widget::container(page)
+            .style(|t: &LauncherTheme| t.style_container_bg(0.0, None))
+            .into()
+    }
+
+    fn get_tab_selector(&self) -> Element<'_> {
+        let tab_bar = row![widget::Space::with_width(5)]
+            .extend(
+                [CreateInstanceTab::Details, CreateInstanceTab::Advanced]
+                    .into_iter()
+                    .map(|n| self.render_tab_button(n)),
+            )
+            .width(Length::Fill)
+            .align_y(Alignment::End)
+            .wrap();
+
+        widget::container(tab_bar)
+            .width(Length::Fill)
+            .style(|n: &LauncherTheme| {
+                n.style_container_bg_semiround(
+                    [false, true, false, false],
+                    Some((Color::ExtraDark, 1.0)),
+                )
+            })
+            .into()
+    }
+
+    fn render_tab_button(&self, tab: CreateInstanceTab) -> Element<'_> {
+        let padding = Padding {
+            top: 4.0,
+            right: 10.0,
+            bottom: 7.0,
+            left: 10.0,
+        };
+
+        let txt = widget::text(tab.to_string())
+            .size(12)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::End);
+
+        widget::button(txt)
+            .style(move |n: &LauncherTheme, status| {
+                n.style_button(status, StyleButton::SemiExtraDark([false; 4]))
+            })
+            .on_press_maybe(
+                (self.tab != tab).then_some(CreateInstanceMessage::TabChanged(tab).into()),
+            )
+            .height(28.0)
+            .padding(padding)
+            .into()
+    }
+
+    fn get_details_tab(&self, existing_instances: Option<&[String]>) -> Element<'_> {
         let already_exists = existing_instances.is_some_and(|n| {
             n.contains(&self.instance_name)
                 || (self.instance_name.is_empty() && n.contains(&self.selected_version.name))
@@ -192,7 +273,46 @@ impl MenuCreateInstanceChoosing {
 
         let mmc_import = EXPERIMENTAL_MMC_IMPORT.read().unwrap();
 
-        let menu = column![
+        let loader_pill = |loader: Loader| -> widget::Button<'static, Message, LauncherTheme> {
+            let is_selected = self.loader.loader == loader;
+            let label = if loader.is_vanilla() {
+                "None".to_owned()
+            } else {
+                loader.to_string()
+            };
+            widget::button(widget::text(label).size(12))
+                .padding([3, 7])
+                .style(move |t: &LauncherTheme, s| {
+                    let mut style = t.style_button(
+                        s,
+                        if is_selected {
+                            StyleButton::Round
+                        } else {
+                            StyleButton::RoundDark
+                        },
+                    );
+                    if is_selected {
+                        style.border.color = t.get(Color::Mid);
+                        style.border.width = 1.0;
+                    }
+                    style
+                })
+                .on_press(CreateInstanceMessage::ChangeLoader(loader).into())
+        };
+
+        let mut loaders = vec![
+            Loader::Vanilla,
+            Loader::Fabric,
+            Loader::Quilt,
+            Loader::Forge,
+            Loader::NeoForge,
+        ];
+        match self.kind {
+            InstanceKind::Client => loaders.push(Loader::OptiFine),
+            InstanceKind::Server => loaders.push(Loader::Paper),
+        }
+
+        column![
             row![
                 widget::rich_text!(widget::span(format!("Create {}", match self.kind {
                     InstanceKind::Client => "Instance",
@@ -214,22 +334,20 @@ impl MenuCreateInstanceChoosing {
                     InstanceKind::Client => widget::text_input(&self.selected_version.name, &self.instance_name),
                 }.size(14)
                 .on_input(|n| CreateInstanceMessage::NameInput(n).into())
-
             ].spacing(10).align_y(Alignment::Center),
-        ]
-        .push_maybe(matches!(self.kind, InstanceKind::Client).then(|| tooltip(
             row![
-                widget::Space::with_width(5),
-                widget::checkbox("Download assets?", self.download_assets).text_size(12).size(10).spacing(5).on_toggle(|t| Message::CreateInstance(CreateInstanceMessage::ChangeAssetToggle(t)))
-            ],
-            widget::text("If disabled, creating instance will be MUCH faster\nbut no sound or music will play").size(12),
-            Position::FollowCursor
-        )))
-        .push(
+                widget::text("Loader:").size(14),
+                row(loaders.into_iter().map(|n| loader_pill(n).into()))
+                    .spacing(5)
+                    .align_y(Alignment::Center)
+                    .wrap()
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
             widget::text("To sideload custom JARs, create an instance with a similar version, then go to Edit->Custom Jar File")
                 .size(12)
                 .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
-        )
+        ]
         .push_maybe({
             let real_platform = if cfg!(target_arch = "x86") { "x86_64" } else { "aarch64" };
             cfg!(target_pointer_width = "32").then_some(column![
@@ -243,17 +361,86 @@ impl MenuCreateInstanceChoosing {
             widget::horizontal_space(),
             get_create_button(already_exists),
         ])
-        .spacing(8).padding(16);
-
-        widget::container(column![
-            menu,
-            widget::horizontal_rule(1)
-                .style(|t: &LauncherTheme| t.style_rule(Color::SecondDark, 1)),
-            Self::get_version_filters(&self.selected_categories)
-        ])
-        .padding(5)
-        .style(|t: &LauncherTheme| t.style_container_bg(0.0, None))
+        .spacing(8)
+        .padding(16)
         .into()
+    }
+
+    fn get_advanced_tab(&self) -> Element<'_> {
+        let mut items: Vec<Element<'_>> = Vec::new();
+
+        if matches!(self.kind, InstanceKind::Client) {
+            items.push(
+                column![
+                    widget::checkbox("Download assets?", self.download_assets)
+                        .text_size(14)
+                        .size(14)
+                        .on_toggle(|t| Message::CreateInstance(
+                            CreateInstanceMessage::ChangeAssetToggle(t)
+                        )),
+                    widget::text(
+                        "If disabled, creating instance will be MUCH faster\nbut no sound or music will play"
+                    )
+                    .size(12)
+                    .style(tsubtitle),
+                ]
+                .spacing(5)
+                .into(),
+            );
+        }
+
+        if matches!(self.loader.loader, Loader::Fabric | Loader::Quilt) {
+            items.push(self.get_fabric_options());
+        }
+
+        if items.is_empty() {
+            items.push(
+                widget::text("No advanced options available.")
+                    .size(14)
+                    .style(tsubtitle)
+                    .into(),
+            );
+        }
+
+        widget::scrollable(checkered_list(items))
+            .spacing(1)
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn get_fabric_options(&self) -> Element<'_> {
+        let is_quilt = matches!(self.loader.loader, Loader::Quilt);
+        let loader_name = if is_quilt { "Quilt" } else { "Fabric" };
+
+        let CreateInstanceFabricVersions::Loaded { list, .. } = &self.fabric_versions else {
+            let text = match &self.fabric_versions {
+                CreateInstanceFabricVersions::Error { err, .. } => {
+                    format!("Failed to load {loader_name} versions:\n{err}")
+                }
+                _ => format!("Loading {loader_name} versions..."),
+            };
+            return column![widget::text(text).size(14)].into();
+        };
+
+        if list.is_unsupported() {
+            return column![
+                widget::text!("{loader_name} is unsupported for this Minecraft version.").size(14)
+            ]
+            .into();
+        }
+
+        let picker = version_picker(
+            list,
+            self.loader.fabric_backend,
+            self.loader.fabric_version.as_deref(),
+            None,
+            |b| CreateInstanceMessage::FabricBackendChanged(b).into(),
+            |n| CreateInstanceMessage::FabricVersionSelected(n.loader.version).into(),
+        );
+
+        column![widget::text!("{loader_name} Version").size(16), picker]
+            .spacing(5)
+            .into()
     }
 
     fn get_version_filters(selected_categories: &HashSet<ListEntryKind>) -> Column<'static> {
