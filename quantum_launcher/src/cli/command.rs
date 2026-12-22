@@ -1,6 +1,6 @@
 use owo_colors::{OwoColorize, Style};
 use ql_core::{
-    Instance, InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntry, Loader,
+    Instance, InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntry, ListEntryKind, Loader,
     OptifineUniqueVersion, clean, eeprintln, err, info,
     json::{InstanceConfigJson, VersionDetails},
 };
@@ -15,7 +15,7 @@ use crate::{
 
 use super::PrintCmd;
 
-pub fn list_available_versions(kind: InstanceKind) {
+pub fn list_available_versions(kind: InstanceKind, filter: &[ListEntryKind]) {
     use std::io::Write;
 
     eeprintln!("Listing downloadable versions...");
@@ -32,6 +32,9 @@ pub fn list_available_versions(kind: InstanceKind) {
 
     let mut stdout = std::io::stdout().lock();
     for version in versions {
+        if !filter.is_empty() && !filter.contains(&version.kind) {
+            continue;
+        }
         match kind {
             InstanceKind::Client => {}
             InstanceKind::Server => {

@@ -134,6 +134,8 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
             &[
                 (-1, "Caching"),
                 (0, "Network requests use HTTP caching, with controls to clear or disable the cache."),
+                (-1, "CLI"),
+                (0, "Added version type filtering to `list-available-versions` (e.g. `--type release,snapshot`)"),
             ],
             None,
         ),
