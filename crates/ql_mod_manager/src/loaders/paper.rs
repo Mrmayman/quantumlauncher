@@ -41,7 +41,7 @@ impl From<Option<PaperVersion>> for PaperVer {
 }
 
 impl PaperVer {
-    pub async fn get(&self, version: &str) -> Result<PaperVersion, PaperInstallerError> {
+    async fn get(&self, version: &str) -> Result<PaperVersion, PaperInstallerError> {
         if let PaperVer::Full(n) = self {
             return Ok(n.clone());
         }
@@ -67,7 +67,7 @@ pub async fn install(instance_name: String, version: PaperVer) -> Result<(), Pap
     let server_dir = LAUNCHER_DIR.join("servers").join(&instance_name);
     let json = VersionDetails::load_from_path(&server_dir).await?;
 
-    let version = version.get(json.get_id()).await?;
+    let version = version.get(&json.get_id()).await?;
 
     pt!("Downloading jar");
     let jar_path = server_dir.join("paper_server.jar");
@@ -111,8 +111,8 @@ pub async fn get_list_of_versions(
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct PaperVersion {
-    pub id: isize,
-    pub downloads: PaperDownloads,
+    id: isize,
+    downloads: PaperDownloads,
 }
 
 impl Display for PaperVersion {
@@ -124,7 +124,7 @@ impl Display for PaperVersion {
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct PaperDownloads {
     #[serde(rename = "server:default")]
-    pub server: PaperDownloadsInner,
+    server: PaperDownloadsInner,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]

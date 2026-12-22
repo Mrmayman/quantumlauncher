@@ -32,6 +32,11 @@ use crate::{IntoIoError, JsonDownloadError, download, error::IoError};
 #[allow(clippy::doc_markdown)]
 pub static LAUNCHER_DIR: LazyLock<PathBuf> = LazyLock::new(|| get_launcher_dir().unwrap());
 
+/// The path to the QuantumLauncher cache folder.
+#[allow(clippy::doc_markdown)]
+pub static LAUNCHER_CACHE_DIR: LazyLock<PathBuf> =
+    LazyLock::new(|| get_launcher_cache_dir().unwrap());
+
 /// Returns the path to the QuantumLauncher root folder.
 ///
 /// This uses the current dir or executable location (portable mode)
@@ -47,7 +52,9 @@ pub static LAUNCHER_DIR: LazyLock<PathBuf> = LazyLock::new(|| get_launcher_dir()
 #[allow(clippy::doc_markdown)]
 pub fn get_launcher_dir() -> Result<PathBuf, IoError> {
     let launcher_directory = if let Ok(n) = std::env::var("QL_DIR").or(std::env::var("QLDIR")) {
-        canonicalize_s(&n)
+        let path = PathBuf::from(n);
+        std::fs::create_dir_all(&path).path(&path)?;
+        canonicalize_s(&path)
     } else if let Some(n) = check_qlportable_file() {
         canonicalize_s(&n.path)
     } else {
@@ -58,6 +65,30 @@ pub fn get_launcher_dir() -> Result<PathBuf, IoError> {
 
     std::fs::create_dir_all(&launcher_directory).path(&launcher_directory)?;
     Ok(launcher_directory)
+}
+
+/// Returns the path to the cache directory for downloadables for QuantumLauncher.
+///
+/// This uses `dirs::cache_dir()` as the highest-priority choice:
+/// - `$XDG_CACHE_HOME/QuantumLauncher` or `$HOME/.cache/QuantumLauncher` on Linux
+/// - `$HOME/Library/Caches/QuantumLauncher` on macOS
+/// - `{FOLDERID_LocalAppData}\QuantumLauncher` on Windows
+///
+/// If unavailable, this resorts to:
+/// - `$LAUNCHER_DIR/downloads/cache`
+///
+/// # Errors
+/// - if data dir is not found
+/// - if you're on an unsupported platform (other than Windows, Linux, macOS, Redox, any linux-like unix)
+/// - if the cache directory could not be created (permissions issue)
+pub fn get_launcher_cache_dir() -> Result<PathBuf, IoError> {
+    let cache_dir = dirs::cache_dir()
+        .map(|n| n.join("QuantumLauncher"))
+        .filter(|n| *n != *LAUNCHER_DIR) // Don't want to accidentally put cache in our root dir
+        .unwrap_or_else(|| LAUNCHER_DIR.join("downloads/cache"));
+
+    std::fs::create_dir_all(&cache_dir).path(&cache_dir)?;
+    Ok(cache_dir)
 }
 
 struct QlDirInfo {
@@ -121,7 +152,8 @@ fn check_qlportable_file() -> Option<QlDirInfo> {
 
         let mut join_dir = !flags.contains("top");
 
-        let path = if let (Some(stripped), Some(home)) = (path.strip_prefix("~"), dirs::home_dir())
+        let path = if let Some(stripped) = path.strip_prefix("~")
+            && let Some(home) = dirs::home_dir()
         {
             home.join(stripped)
         } else if path == "." {
@@ -237,15 +269,19 @@ const NETWORK_ERROR_MSG: &str = r"
 
 #[derive(Debug, Error)]
 pub enum RequestError {
+    #[error("Download Error (middleware): {0}")]
+    MiddlewareError(#[from] reqwest_middleware::Error),
     #[error("Download Error (code {code}){NETWORK_ERROR_MSG}Url: {url}")]
     DownloadError {
         code: reqwest::StatusCode,
         url: reqwest::Url,
     },
-    #[error("Network Request Error{NETWORK_ERROR_MSG}{0}")]
+    #[error("Network Request Error{NETWORK_ERROR_MSG}{0}\n\n{0:?}")]
     ReqwestError(#[from] reqwest::Error),
     #[error("Download Error (invalid header value){NETWORK_ERROR_MSG}")]
     InvalidHeaderValue(#[from] InvalidHeaderValue),
+    #[error("{0}")]
+    Message(String),
 }
 
 impl RequestError {
@@ -259,6 +295,8 @@ impl RequestError {
             RequestError::InvalidHeaderValue(_) => {
                 "Download Error: invalid header value".to_owned()
             }
+            RequestError::MiddlewareError(error) => format!("Download error (middleware): {error}"),
+            RequestError::Message(msg) => msg.clone(),
         }
     }
 }
@@ -453,10 +491,10 @@ pub async fn find_item_in_dir<F: FnMut(&Path, &str) -> bool>(
     let mut entries = tokio::fs::read_dir(parent_dir).await.path(parent_dir)?;
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        if let Some(file_name) = path.file_name().and_then(OsStr::to_str) {
-            if f(&path, file_name) {
-                return Ok(Some(path));
-            }
+        if let Some(file_name) = path.file_name().and_then(OsStr::to_str)
+            && f(&path, file_name)
+        {
+            return Ok(Some(path));
         }
     }
     Ok(None)
@@ -474,12 +512,30 @@ pub async fn extract_zip_archive<
     extract_to: P,
     strip_toplevel: bool,
 ) -> Result<(), zip::result::ZipError> {
+    extract_zip_archive_filtered(reader, extract_to, strip_toplevel, |_| true).await
+}
+
+/// Extract a ZIP archive to a directory
+///
+/// If `strip_toplevel` is true, this removes the common root directory
+/// (matches old `zip-extract` behavior).
+pub async fn extract_zip_archive_filtered<
+    R: std::io::Read + std::io::Seek + Send + 'static,
+    P: AsRef<Path>,
+>(
+    reader: R,
+    extract_to: P,
+    strip_toplevel: bool,
+    filter: impl Fn(&Path) -> bool + Send + 'static,
+) -> Result<(), zip::result::ZipError> {
     let mut archive = ZipArchive::new(reader)?;
     let extract_to = canonicalize_a(extract_to).await;
 
     if strip_toplevel {
         tokio::task::spawn_blocking(move || {
-            archive.extract_unwrapped_root_dir(extract_to, zip::read::root_dir_common_filter)
+            archive.extract_unwrapped_root_dir(extract_to, |p| {
+                zip::read::root_dir_common_filter(p) && filter(p)
+            })
         })
         .await
     } else {
@@ -621,7 +677,9 @@ pub fn extract_tar_gz(archive: &[u8], output_dir: &Path) -> std::io::Result<()> 
 
     // Get the first entry path to determine the top-level directory
     let mut entries = tar.entries()?;
-    let top_level_dir = if let (Some(entry), None) = (entries.next(), entries.next()) {
+    let top_level_dir = if let Some(entry) = entries.next()
+        && let None = entries.next()
+    {
         entry?
             .path()?
             .components()

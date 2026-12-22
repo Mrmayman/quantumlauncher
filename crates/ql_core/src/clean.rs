@@ -1,35 +1,36 @@
-use std::{collections::HashSet, fs::Metadata, path::Path};
+use std::{
+    collections::HashSet,
+    fs::Metadata,
+    path::{Path, PathBuf},
+};
 
 use fs::DirEntry;
 use tokio::fs;
 
 use crate::{
-    IntoIoError, IntoJsonError, IoError, JsonFileError, LAUNCHER_DIR,
-    file_utils::{exists, get_launcher_dir},
+    InstanceKind, IntoIoError, IntoJsonError, IoError, JsonFileError, LAUNCHER_CACHE_DIR,
+    LAUNCHER_DIR,
+    file_utils::exists,
     info,
-    json::{AssetIndex, VersionDetails},
+    json::{AssetIndex, FabricJSON, VersionDetails},
     pt,
 };
 
 const SIZE_LIMIT_BYTES: u64 = 100 * 1024 * 1024; // 100 MB
 
-/// Cleans the contents of a directory (by last accessed)
+/// Cleans the contents of a directory (by last modified)
 /// if it's larger than 100 MB.
 ///
 /// # Arguments
-/// - `dir_name`: Path relative to the root of the launcher dir.
-///   For example, to clean `QuantumLauncher/downloads/cache/`
-///   you pass in `downloads/cache`.
+/// - `dir`: An absolute path.
 ///
 /// # Errors
-/// If:
-/// - Launcher dir couldn't be determined
-/// - `dir_name` is pointing at a file
-/// - User lacks permissions
-pub async fn dir(dir_name: &str) -> Result<(), IoError> {
-    let launcher_dir = get_launcher_dir()?;
-    let dir = launcher_dir.join(dir_name);
-    if dir == launcher_dir || dir_name.trim().is_empty() {
+/// Returns an error if:
+/// - `dir` is invalid or cannot be created/accessed
+/// - `dir` points to a non-directory path
+/// - the user lacks permissions to create, scan, or delete entries in `dir`
+pub async fn dir(dir: PathBuf) -> Result<(), IoError> {
+    if dir == LAUNCHER_DIR.to_path_buf() {
         return Ok(());
     }
     if !exists(&dir).await {
@@ -56,9 +57,14 @@ pub async fn dir(dir_name: &str) -> Result<(), IoError> {
 }
 
 fn file_time(metadata: &Metadata) -> std::time::SystemTime {
+    // Modification time is a far more reliable "last used" signal than
+    // access time. Access-time updates are disabled or delayed on many
+    // setups (`noatime`/`relatime` on Linux, NTFS last-access updates off
+    // on Windows), and merely reading a log in the launcher would otherwise
+    // make it look fresh. Logs are append-only, so mtime tracks the last write.
     metadata
-        .accessed()
-        .or_else(|_| metadata.modified())
+        .modified()
+        .or_else(|_| metadata.accessed())
         .or_else(|_| metadata.created())
         .unwrap_or(std::time::SystemTime::now())
 }
@@ -91,6 +97,50 @@ async fn delete_files(mut total_size: u64, files: &[(DirEntry, Metadata)]) -> Re
         }
     }
     Ok(cleaned_amount)
+}
+
+/// Clears the cache directory.
+///
+/// This will completely remove all cache since they are pretty much disposable.
+pub async fn clear_cache_dir() -> Result<u64, IoError> {
+    let cache_dir = LAUNCHER_CACHE_DIR.to_path_buf();
+    if !exists(&cache_dir).await {
+        return Ok(0);
+    }
+    let size = size_of_dir(&cache_dir).await?;
+    fs::remove_dir_all(&cache_dir).await.path(&cache_dir)?;
+    fs::create_dir_all(&cache_dir).await.path(&cache_dir)?;
+
+    Ok(size)
+}
+
+pub async fn size_of_path(p: &Path) -> Result<u64, IoError> {
+    let metadata = p.metadata().path(p)?;
+    if metadata.is_file() {
+        return Ok(metadata.len());
+    }
+    if metadata.is_symlink() {
+        return Ok(0);
+    }
+
+    size_of_dir(p).await
+}
+
+pub async fn size_of_dir(p: &Path) -> Result<u64, IoError> {
+    let mut size = 0;
+    let mut entries = fs::read_dir(p).await.path(p)?;
+
+    while let Some(entry) = entries.next_entry().await.path(p)? {
+        let p = entry.path();
+        let file_type = entry.file_type().await.path(&p)?;
+        if file_type.is_dir() {
+            size += Box::pin(size_of_dir(&p)).await?;
+        } else if file_type.is_file() {
+            size += entry.metadata().await.path(p)?.len();
+        }
+    }
+
+    Ok(size)
 }
 
 /// Cleans the assets directory by deleting unused files.
@@ -199,4 +249,140 @@ async fn get_used_indexes() -> Result<Vec<String>, JsonFileError> {
     }
 
     Ok(used_files)
+}
+
+/// Cleans the launcher-wide libraries directory by deleting library files
+/// that are not used by any instance.
+///
+/// Libraries referenced by an existing client or server instance are never
+/// deleted, so launching an instance won't have to redownload them.
+///
+/// # Returns
+/// The number of bytes freed.
+///
+/// # Errors
+/// - User lacks permissions
+/// - File/directory/JSON structure is invalid
+pub async fn libraries_dir() -> Result<u64, JsonFileError> {
+    let libraries_dir = crate::libraries::get_libraries_dir();
+    if !exists(&libraries_dir).await {
+        return Ok(0);
+    }
+
+    let used = get_used_libraries().await?;
+    let cleaned_size = clean_unused_libraries(&libraries_dir, &libraries_dir, &used).await?;
+
+    Ok(cleaned_size)
+}
+
+/// Collects the library paths (relative to the libraries directory) that are
+/// referenced by any client or server instance.
+async fn get_used_libraries() -> Result<HashSet<PathBuf>, JsonFileError> {
+    let mut used = HashSet::new();
+
+    for kind in [InstanceKind::Client, InstanceKind::Server] {
+        let root = kind.get_root_directory();
+        if !exists(&root).await {
+            continue;
+        }
+
+        let mut instances = fs::read_dir(&root).await.dir(&root)?;
+        while let Some(instance) = instances.next_entry().await.dir(&root)? {
+            let instance_dir = instance.path();
+            if !instance.file_type().await.path(&instance_dir)?.is_dir() {
+                continue;
+            }
+
+            // Vanilla libraries are listed in details.json.
+            let details_path = instance_dir.join("details.json");
+            if let Ok(json) = fs::read_to_string(&details_path).await
+                && let Ok(details) = serde_json::from_str::<VersionDetails>(&json)
+            {
+                for library in &details.libraries {
+                    if let Some(artifact) = library.get_artifact() {
+                        used.insert(PathBuf::from(artifact.get_path()));
+                    }
+                }
+            }
+
+            // Fabric libraries are listed in fabric.json.
+            let fabric_path = instance_dir.join("fabric.json");
+            if let Ok(json) = fs::read_to_string(&fabric_path).await
+                && let Ok(fabric) = serde_json::from_str::<FabricJSON>(&json)
+            {
+                for library in &fabric.libraries {
+                    used.insert(PathBuf::from(library.get_path()));
+                }
+            }
+        }
+    }
+
+    Ok(used)
+}
+
+/// Recursively deletes library files that are not in `used`, then removes any
+/// directories that became empty. Returns the number of bytes freed.
+async fn clean_unused_libraries(
+    root: &Path,
+    dir: &Path,
+    used: &HashSet<PathBuf>,
+) -> Result<u64, IoError> {
+    let mut cleaned_size = 0;
+    let mut entries = fs::read_dir(dir).await.dir(dir)?;
+
+    while let Some(entry) = entries.next_entry().await.dir(dir)? {
+        let path = entry.path();
+        let file_type = entry.file_type().await.path(&path)?;
+
+        if file_type.is_dir() {
+            cleaned_size += Box::pin(clean_unused_libraries(root, &path, used)).await?;
+            if is_dir_empty(&path).await? {
+                fs::remove_dir(&path).await.path(&path)?;
+            }
+        } else if file_type.is_file() {
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            if !used.contains(relative) {
+                let metadata = entry.metadata().await.path(&path)?;
+                fs::remove_file(&path).await.path(&path)?;
+                cleaned_size += metadata.len();
+            }
+        }
+    }
+
+    Ok(cleaned_size)
+}
+
+async fn is_dir_empty(dir: &Path) -> Result<bool, IoError> {
+    let mut entries = fs::read_dir(dir).await.dir(dir)?;
+    Ok(entries.next_entry().await.dir(dir)?.is_none())
+}
+
+/// Runs all non-destructive cleanups: unused assets, unused libraries, old
+/// logs and the download cache.
+///
+/// Individual failures are logged and skipped, so one cleanup can't prevent
+/// the others from running.
+///
+/// # Returns
+/// The total number of bytes freed.
+pub async fn all() -> u64 {
+    let mut cleaned = 0;
+
+    match assets_dir().await {
+        Ok(n) => cleaned += n,
+        Err(err) => crate::err!("While cleaning assets: {err}"),
+    }
+    match libraries_dir().await {
+        Ok(n) => cleaned += n,
+        Err(err) => crate::err!("While cleaning libraries: {err}"),
+    }
+    if let Err(err) = dir(LAUNCHER_DIR.join("logs")).await {
+        crate::err!("While cleaning logs: {err}");
+    }
+    match clear_cache_dir().await {
+        Ok(n) => cleaned += n,
+        Err(err) => crate::err!("While cleaning cache: {err}"),
+    }
+
+    cleaned
 }

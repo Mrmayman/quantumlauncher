@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    sync::{atomic::AtomicI32, mpsc::Sender},
+    sync::{Arc, atomic::AtomicI32, mpsc::Sender},
     time::Instant,
 };
 
@@ -46,37 +46,37 @@ impl ModQuery {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Mod {
-    pub name: String,
+    pub name: Arc<str>,
     pub slug: String,
     pub summary: String,
     #[serde(rename = "downloadCount")]
-    pub download_count: usize,
+    download_count: usize,
     pub logo: Option<Logo>,
     pub id: i32,
     #[serde(rename = "latestFilesIndexes")]
-    pub latest_files_indexes: Vec<CurseforgeFileIdx>,
+    latest_files_indexes: Vec<CurseforgeFileIdx>,
     #[serde(rename = "classId")]
     pub class_id: i32,
-    pub screenshots: Vec<CfScreenshot>,
-    pub links: CfLinks,
+    screenshots: Vec<CfScreenshot>,
+    links: CfLinks,
     // latestFiles: Vec<CurseforgeFile>,
 }
 
 impl Mod {
     async fn get_file<T: std::fmt::Display>(
         &self,
-        title: String,
+        title: Arc<str>,
         id: T,
         version: String,
         loader: Option<&str>,
         query_type: QueryType,
     ) -> Result<(CurseforgeFileQuery, i32), ModError> {
         let Some(file) = (if let QueryType::Mods | QueryType::ModPacks = query_type {
-            if let (Some(loader), true) = (
-                loader,
-                self.iter_files(version.clone())
-                    .any(|n| n.modLoader.is_some()),
-            ) {
+            if let Some(loader) = loader
+                && self
+                    .iter_files(version.clone())
+                    .any(|n| n.modLoader.is_some())
+            {
                 self.iter_files(version.clone())
                     .find(|n| {
                         if let Some(l) = n.modLoader.map(|n| n.to_string()) {
@@ -136,34 +136,34 @@ impl From<CfScreenshot> for GalleryItem {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CfLinks {
-    website_url: Option<String>,
-    wiki_url: Option<String>,
-    issues_url: Option<String>,
-    source_url: Option<String>,
+    website: Option<String>,
+    wiki: Option<String>,
+    issues: Option<String>,
+    source: Option<String>,
 }
 
 impl CfLinks {
-    pub fn build_urls(&self) -> Vec<(UrlKind, String)> {
+    fn build_urls(&self) -> Vec<(UrlKind, String)> {
         let mut urls = Vec::new();
-        if let Some(website_url) = &self.website_url {
-            if !website_url.is_empty() {
-                urls.push((UrlKind::Website, website_url.clone()));
-            }
+        if let Some(website_url) = &self.website
+            && !website_url.is_empty()
+        {
+            urls.push((UrlKind::Website, website_url.clone()));
         }
-        if let Some(wiki_url) = &self.wiki_url {
-            if !wiki_url.is_empty() {
-                urls.push((UrlKind::Wiki, wiki_url.clone()));
-            }
+        if let Some(wiki_url) = &self.wiki
+            && !wiki_url.is_empty()
+        {
+            urls.push((UrlKind::Wiki, wiki_url.clone()));
         }
-        if let Some(issues_url) = &self.issues_url {
-            if !issues_url.is_empty() {
-                urls.push((UrlKind::Issues, issues_url.clone()));
-            }
+        if let Some(issues_url) = &self.issues
+            && !issues_url.is_empty()
+        {
+            urls.push((UrlKind::Issues, issues_url.clone()));
         }
-        if let Some(source_url) = &self.source_url {
-            if !source_url.is_empty() {
-                urls.push((UrlKind::Source, source_url.clone()));
-            }
+        if let Some(source_url) = &self.source
+            && !source_url.is_empty()
+        {
+            urls.push((UrlKind::Source, source_url.clone()));
         }
         urls
     }
@@ -201,8 +201,8 @@ pub struct CurseforgeFile {
     pub fileName: String,
     pub downloadUrl: Option<String>,
     pub gameVersions: Vec<String>,
-    pub dependencies: Vec<Dependency>,
-    pub fileDate: String,
+    dependencies: Vec<Dependency>,
+    pub fileDate: DateTime<chrono::FixedOffset>,
     pub displayName: String,
     pub fileLength: u64,
 }
@@ -210,7 +210,7 @@ pub struct CurseforgeFile {
 #[derive(Deserialize, Clone, Debug)]
 #[allow(non_snake_case)]
 pub struct Dependency {
-    pub modId: usize,
+    modId: usize,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -224,7 +224,7 @@ pub struct CFSearchResult {
 }
 
 impl CFSearchResult {
-    pub async fn get_from_ids(ids: &[String]) -> Result<Self, ModError> {
+    pub async fn get_from_ids(ids: &[Arc<str>]) -> Result<Self, ModError> {
         if ids.is_empty() {
             return Ok(Self { data: Vec::new() });
         }
@@ -324,7 +324,7 @@ impl Backend for CurseforgeBackend {
                     description: n.summary,
                     downloads: n.download_count,
                     slug: n.slug,
-                    internal_id: n.id.to_string(),
+                    internal_id: Arc::from(n.id.to_string()),
                     project_type: query_type_str.to_owned(),
                     icon_url: n.logo.map(|n| n.url),
                     backend: StoreBackendType::Curseforge,
@@ -350,7 +350,10 @@ impl Backend for CurseforgeBackend {
         let description = send_request(&format!("mods/{id}/description"), &map).await?;
         let description: Resp2 = serde_json::from_str(&description).json(description)?;
 
-        Ok((ModId::Curseforge(id.to_string()), description.data))
+        Ok((
+            ModId::Curseforge(Arc::from(id.to_string())),
+            description.data,
+        ))
     }
 
     async fn get_latest_version_date(
@@ -373,9 +376,7 @@ impl Backend for CurseforgeBackend {
             )
             .await?;
 
-        let download_version_time = DateTime::parse_from_rfc3339(&file_query.data.fileDate)?;
-
-        Ok((download_version_time, file_query.data.displayName))
+        Ok((file_query.data.fileDate, file_query.data.displayName))
     }
 
     async fn download(
@@ -395,7 +396,7 @@ impl Backend for CurseforgeBackend {
     }
 
     async fn download_bulk(
-        ids: &[String],
+        ids: &[Arc<str>],
         instance: &ql_core::Instance,
         ignore_incompatible: bool,
         set_manually_installed: bool,
@@ -425,22 +426,21 @@ impl Backend for CurseforgeBackend {
 
             let result = downloader.download(id, None).await;
 
-            if let Err(ModError::NoCompatibleVersionFound(name)) = &result {
-                if ignore_incompatible {
-                    pt!("No compatible version found for mod {name} ({id}), skipping...");
-                    continue;
-                }
+            if let Err(ModError::NoCompatibleVersionFound(name)) = &result
+                && ignore_incompatible
+            {
+                pt!("No compatible version found for mod {name} ({id}), skipping...");
+                continue;
             }
             result?;
 
-            if set_manually_installed {
-                if let Some(config) = downloader
+            if set_manually_installed
+                && let Some(config) = downloader
                     .index
                     .mods
                     .get_mut(&ModId::Curseforge(id.clone()))
-                {
-                    config.manually_installed = true;
-                }
+            {
+                config.manually_installed = true;
             }
         }
 
@@ -494,7 +494,7 @@ impl Backend for CurseforgeBackend {
             description: query.data.summary,
             downloads: query.data.download_count,
             slug: query.data.slug,
-            internal_id: query.data.id.to_string(),
+            internal_id: Arc::from(query.data.id.to_string()),
             project_type: get_query_type(query.data.class_id)
                 .await
                 .unwrap_or(QueryType::Mods)
@@ -512,7 +512,7 @@ impl Backend for CurseforgeBackend {
         })
     }
 
-    async fn get_info_bulk(ids: &[String]) -> Result<Vec<SearchMod>, ModError> {
+    async fn get_info_bulk(ids: &[Arc<str>]) -> Result<Vec<SearchMod>, ModError> {
         let queries = CFSearchResult::get_from_ids(ids).await?;
         let mut out = Vec::with_capacity(queries.data.len());
         for query in queries.data {
@@ -521,7 +521,7 @@ impl Backend for CurseforgeBackend {
                 description: query.summary,
                 downloads: query.download_count,
                 slug: query.slug,
-                internal_id: query.id.to_string(),
+                internal_id: Arc::from(query.id.to_string()),
                 project_type: get_query_type(query.class_id)
                     .await
                     .unwrap_or(QueryType::Mods)

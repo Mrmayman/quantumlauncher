@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use iced::widget::{self, image::Handle};
+use iced::widget::{self, column, image::Handle};
 
 mod changelog;
 mod welcome;
@@ -13,9 +13,23 @@ pub static IMG_LOGO: LazyLock<Handle> = LazyLock::new(|| {
     Handle::from_bytes(include_bytes!("../../../../assets/icon/ql_logo.png").as_slice())
 });
 
+pub static IMG_MOD_STORE: LazyLock<Handle> = LazyLock::new(|| {
+    Handle::from_bytes(include_bytes!("../../../../assets/screenshots/mod_store.png").as_slice())
+});
+
+pub static IMG_MOD_DESCRIPTION: LazyLock<Handle> = LazyLock::new(|| {
+    Handle::from_bytes(
+        include_bytes!("../../../../assets/screenshots/mod_description.png").as_slice(),
+    )
+});
+
+pub static IMG_MOD_MANAGE: LazyLock<Handle> = LazyLock::new(|| {
+    Handle::from_bytes(include_bytes!("../../../../assets/screenshots/mod_manage.png").as_slice())
+});
+
 pub fn x86_warning() -> widget::Container<'static, Message, LauncherTheme> {
     widget::container(
-        widget::column![
+        column![
             widget::text(
                 "You downloaded the 32-bit version!\nYou may want the 64-bit version (x86_64)"
             )

@@ -12,8 +12,8 @@ use super::PackError;
 
 #[derive(Deserialize)]
 pub struct PackIndex {
-    pub name: String,
-    pub files: Vec<PackFile>,
+    name: String,
+    files: Vec<PackFile>,
 
     /// Info about which Minecraft version
     /// and Loader version is required. May contain:
@@ -23,20 +23,20 @@ pub struct PackIndex {
     /// - `neoforge`
     /// - `fabric-loader`
     /// - `quilt-loader`
-    pub dependencies: HashMap<String, String>,
+    dependencies: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
 pub struct PackFile {
-    pub path: String,
-    pub env: PackEnv,
-    pub downloads: Vec<String>,
+    path: String,
+    env: PackEnv,
+    downloads: Vec<String>,
 }
 
 #[derive(Deserialize)]
 pub struct PackEnv {
-    pub client: String,
-    pub server: String,
+    client: String,
+    server: String,
 }
 
 pub async fn install(
@@ -47,13 +47,13 @@ pub async fn install(
     index: &PackIndex,
     sender: Option<&Sender<GenericProgress>>,
 ) -> Result<(), PackError> {
-    if let Some(version) = index.dependencies.get("minecraft") {
-        if json.get_id() != *version {
-            return Err(PackError::GameVersion {
-                expect: version.clone(),
-                got: json.get_id().to_owned(),
-            });
-        }
+    if let Some(version) = index.dependencies.get("minecraft")
+        && json.get_id() != *version
+    {
+        return Err(PackError::GameVersion {
+            expect: version.clone(),
+            got: json.get_id().into_owned(),
+        });
     }
 
     pt!("Modrinth Modpack: {}", index.name);
@@ -61,7 +61,7 @@ pub async fn install(
         Loader::Forge => "forge",
         Loader::Fabric => "fabric-loader",
         Loader::Quilt => "quilt-loader",
-        Loader::Neoforge => "neoforge",
+        Loader::NeoForge => "neoforge",
         _ => {
             return Err(expect_got_modrinth(index, config));
         }

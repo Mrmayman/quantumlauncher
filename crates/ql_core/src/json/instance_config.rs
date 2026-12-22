@@ -1,13 +1,14 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     DEFAULT_RAM_MB_FOR_INSTANCE, Instance, InstanceKind, IntoIoError, IntoJsonError, JsonFileError,
-    Loader,
+    Loader, info,
 };
 
 /// Configuration for a specific instance.
@@ -61,12 +62,12 @@ pub struct InstanceConfigJson {
     // Since: v0.3.1
     pub is_classic_server: Option<bool>,
     /// Whether this is a server, not a client
-    pub is_server: Option<bool>,
+    is_server: Option<bool>,
 
     /// Close launcher after client starts, **deprecated**
     // Since: v0.4
     #[deprecated(since = "0.5.2", note = "Use launcher-wide settings instead")]
-    pub close_on_start: Option<bool>,
+    close_on_start: Option<bool>,
     // Since: v0.4.2
     pub global_settings: Option<GlobalSettings>,
 
@@ -92,7 +93,7 @@ pub struct InstanceConfigJson {
     pub custom_jar: Option<CustomJarConfig>,
     /// Information related to the currently-installed
     /// version of the game
-    pub version_info: Option<VersionInfo>,
+    version_info: Option<VersionInfo>,
     /// An override for the main class when launching the game.
     /// Mainly only used for debugging purposes.
     pub main_class_override: Option<String>,
@@ -250,6 +251,32 @@ impl InstanceConfigJson {
         }
     }
 
+    /// Applies formatted environment variables from instance settings to the command.
+    pub fn apply_env_vars(&self, cmd: &mut tokio::process::Command) {
+        let env_vars: Vec<String> = self
+            .global_settings
+            .as_ref()
+            .and_then(|n| n.env_vars.as_ref())
+            .map_or_default(|vars| {
+                vars.iter()
+                    .map(|n| n.trim().to_owned())
+                    .filter(|n| !n.is_empty())
+                    .collect()
+            });
+
+        if env_vars.is_empty() {
+            return;
+        }
+        info!("Environment variables: {env_vars:?}");
+        for env_var in env_vars {
+            if let Some((key, value)) = env_var.split_once('=')
+                && !key.trim().is_empty()
+            {
+                cmd.env(key.trim(), value);
+            }
+        }
+    }
+
     #[must_use]
     pub fn c_global_settings(&mut self) -> &mut GlobalSettings {
         self.global_settings.get_or_insert_default()
@@ -274,12 +301,12 @@ impl InstanceConfigJson {
             if path.is_empty() {
                 return None;
             }
-            if path.starts_with("~/") || path.starts_with("~\\") {
-                if let Some(home_dir) = dirs::home_dir() {
-                    let without_tilde = &path[2..];
-                    let full_path = home_dir.join(without_tilde);
-                    return Some(full_path);
-                }
+            if (path.starts_with("~/") || path.starts_with("~\\"))
+                && let Some(home_dir) = dirs::home_dir()
+            {
+                let without_tilde = &path[2..];
+                let full_path = home_dir.join(without_tilde);
+                return Some(full_path);
             }
             Some(PathBuf::from(path))
         }
@@ -306,7 +333,7 @@ pub struct ModTypeInfo {
     /// If an unofficial implementation of the loader
     /// was used, which one (eg: Legacy Fabric).
     pub backend_implementation: Option<String>,
-    pub optifine_jar: Option<String>,
+    pub optifine_jar: Option<Arc<str>>,
 
     #[serde(flatten)]
     _extra: HashMap<String, serde_json::Value>,
@@ -350,6 +377,10 @@ pub struct GlobalSettings {
     /// to the launch command (e.g., "prime-run" for NVIDIA GPU usage on Linux).
     // Since: v0.5.0
     pub pre_launch_prefix: Option<Vec<String>>,
+    /// This is an optional list of environment variables to set
+    /// when launching the instance (e.g., "KEY=VALUE").
+    // Since: v0.5.2
+    pub env_vars: Option<Vec<String>>,
 
     #[serde(flatten)]
     _extra: HashMap<String, serde_json::Value>,
@@ -357,7 +388,7 @@ pub struct GlobalSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionInfo {
-    pub is_special_lwjgl3: bool,
+    is_special_lwjgl3: bool,
     #[serde(flatten)]
     _extra: HashMap<String, serde_json::Value>,
 }
@@ -389,12 +420,6 @@ pub enum PreLaunchPrefixMode {
 }
 
 impl PreLaunchPrefixMode {
-    pub const ALL: &'static [Self] = &[
-        Self::CombineGlobalLocal,
-        Self::CombineLocalGlobal,
-        Self::Disable,
-    ];
-
     #[must_use]
     pub const fn get_description(self) -> &'static str {
         match self {

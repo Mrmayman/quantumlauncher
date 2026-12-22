@@ -3,7 +3,7 @@ use ql_core::Instance;
 
 use crate::{
     config::sidebar::{SidebarNode, SidebarNodeKind},
-    state::{Launcher, Message, State},
+    state::{LaunchModal, Launcher, Message, State},
 };
 
 pub enum InstSelectOperation {
@@ -31,11 +31,11 @@ pub struct SidebarWalker<'a> {
     shift_pressed: bool,
     op: InstSelectOperation,
 
-    pub state: WalkState,
+    state: WalkState,
 
     current_selected_idx: usize,
-    pub next_selected_idx: usize,
-    pub total_len: usize,
+    next_selected_idx: usize,
+    total_len: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,7 +46,7 @@ pub enum WalkState {
 }
 
 impl<'a> SidebarWalker<'a> {
-    pub fn new(
+    fn new(
         selected_instance: &'a mut Option<Instance>,
         shift_pressed: bool,
         op: InstSelectOperation,
@@ -62,7 +62,7 @@ impl<'a> SidebarWalker<'a> {
         }
     }
 
-    pub fn walk(&mut self, nodes: &mut [SidebarNode]) {
+    fn walk(&mut self, nodes: &mut [SidebarNode]) {
         if nodes.is_empty() {
             return;
         }
@@ -206,6 +206,49 @@ impl<'a> SidebarWalker<'a> {
 }
 
 impl Launcher {
+    pub fn select_search_instance(&mut self, up: bool) -> Task<Message> {
+        let Some(sidebar) = &self.config.sidebar else {
+            return Task::none();
+        };
+        let State::Launch(menu) = &mut self.state else {
+            return Task::none();
+        };
+        let query = match &menu.modal {
+            Some(LaunchModal::SSearch(query)) if !query.trim().is_empty() => {
+                query.trim().to_owned()
+            }
+            _ => return Task::none(),
+        };
+        let instances = sidebar.search_visible_instances(&query, &menu.sidebar_search_expanded);
+        if instances.is_empty() {
+            return Task::none();
+        }
+        let current = menu
+            .sidebar_search_highlight
+            .as_ref()
+            .and_then(|h| instances.iter().position(|n| n == h));
+        let next = match (current, up) {
+            (Some(i), true) => i.saturating_sub(1),
+            (Some(i), false) => (i + 1).min(instances.len() - 1),
+            (None, true) => instances.len() - 1,
+            (None, false) => 0,
+        };
+        menu.sidebar_search_highlight = Some(instances[next].clone());
+        let scroll_pos = if instances.len() > 1 {
+            ((next as f32 - 0.7) / (instances.len() as f32 - 1.0)).max(0.0)
+                * menu.sidebar_scroll.remaining
+        } else {
+            0.0
+        };
+        scrollable::scroll_to(
+            scrollable::Id::new("MenuLaunch:sidebar"),
+            scrollable::AbsoluteOffset {
+                x: 0.0,
+                y: scroll_pos,
+            },
+        )
+    }
+
     pub fn select_instance_recursive(&mut self, op: InstSelectOperation) -> Task<Message> {
         let Some(sidebar) = &mut self.config.sidebar else {
             return Task::none();

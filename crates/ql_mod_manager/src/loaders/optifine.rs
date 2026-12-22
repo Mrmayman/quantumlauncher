@@ -3,7 +3,7 @@ use std::{
     fmt::Display,
     path::{Path, PathBuf},
     process::Command,
-    sync::mpsc::Sender,
+    sync::{Arc, mpsc::Sender},
 };
 
 use ql_core::{
@@ -110,6 +110,7 @@ pub async fn install(
         Some(OptifineUniqueVersion::Forge) => {
             let dest = instance_path.join(".minecraft/mods");
             tokio::fs::create_dir_all(&dest).await.path(&dest)?;
+
             let filename = path_to_installer
                 .file_name()
                 .and_then(OsStr::to_str)
@@ -118,8 +119,9 @@ pub async fn install(
             tokio::fs::copy(&path_to_installer, &dest)
                 .await
                 .path(&path_to_installer)?;
-            config.mod_type_info.get_or_insert_default().optifine_jar = Some(filename.to_owned());
+            config.mod_type_info.get_or_insert_default().optifine_jar = Some(Arc::from(filename));
             config.save_to_dir(&instance_path).await?;
+
             return Ok(());
         }
         Some(_) => {
@@ -242,7 +244,8 @@ async fn download_libraries(
     for (i, library) in optifine_json
         .libraries
         .iter()
-        .filter_map(|lib| (!lib.name.starts_with("optifine")).then_some(&lib.name))
+        .map(|n| &n.name)
+        .filter(|n| !n.starts_with("optifine:"))
         .enumerate()
     {
         // l = com.mojang:netty:1.8.8
@@ -334,8 +337,8 @@ async fn create_details_json(instance_path: &Path) -> Result<(), OptifineError> 
 
     let new_details_path = instance_path
         .join(".minecraft/versions")
-        .join(details.get_id())
-        .join(format!("{}.json", details.get_id()));
+        .join(&details.id)
+        .join(format!("{}.json", details.id));
 
     let details_path = instance_path.join("details.json");
     tokio::fs::copy(&details_path, &new_details_path)

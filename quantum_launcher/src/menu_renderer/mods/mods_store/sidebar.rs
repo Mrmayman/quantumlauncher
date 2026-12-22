@@ -13,6 +13,7 @@ use crate::{
     stylesheet::{
         color::Color,
         styles::{LauncherTheme, lerp_color},
+        widgets::StyleButton,
     },
 };
 
@@ -57,15 +58,18 @@ impl MenuModsDownload {
         if list.is_empty() {
             return None;
         }
-        let operations = list
-            .values()
-            .filter(|(_, op)| matches!(op, ModOperation::Downloading))
-            .map(|(title, _)| {
-                const SIZE: u16 = 12;
-                widget::row![icons::download_s(SIZE), widget::text(title).size(SIZE)]
-                    .spacing(4)
-                    .into()
-            });
+        let operations = list.values().map(|(title, operation)| {
+            const SIZE: u16 = 12;
+            widget::row![
+                match operation {
+                    ModOperation::Downloading => icons::download_s(SIZE),
+                    ModOperation::Deleting => icons::bin_s(SIZE),
+                },
+                widget::text(&**title).size(SIZE)
+            ]
+            .spacing(4)
+            .into()
+        });
 
         Some(
             widget::container(
@@ -138,30 +142,58 @@ impl ModCategoryState {
     }
 
     fn view_category<'a>(&'a self, category: &'a Category) -> Column<'a> {
-        widget::Column::new()
-            .spacing(2)
-            .push_maybe(category.is_usable.then(|| {
-                widget::checkbox(&category.name, self.selected.contains(&category.slug))
-                    .on_toggle(|_| {
-                        InstallModsMessage::CategoriesToggle(category.slug.clone()).into()
-                    })
-                    .size(14)
-                    .text_size(14)
-                    .style(|n: &LauncherTheme, s| n.style_checkbox(s, Some(Color::Light)))
-            }))
-            .push_maybe((!category.is_usable).then(|| widget::text(&category.name).size(14)))
-            .push_maybe((!category.children.is_empty()).then(|| {
-                widget::stack!(
-                    widget::column(
-                        category
-                            .children
-                            .iter()
-                            .map(|n| self.view_category(n).into())
-                    )
-                    .spacing(2)
-                    .padding(iced::Padding::new(0.0).left(13.0).top(2.0).bottom(5.0)),
-                    widget::vertical_rule(1).style(barthin)
+        let has_children = !category.children.is_empty();
+        let collapsed = self.is_collapsed(&category.slug);
+
+        let label: Element<'a> = if category.is_usable {
+            widget::checkbox(&category.name, self.selected.contains(&category.slug))
+                .on_toggle(|_| InstallModsMessage::CategoriesToggle(category.slug.clone()).into())
+                .size(14)
+                .text_size(14)
+                .style(|n: &LauncherTheme, s| n.style_checkbox(s, Some(Color::Light)))
+                .into()
+        } else {
+            widget::text(&category.name).size(14).into()
+        };
+
+        let header: Element<'a> = if has_children {
+            row![
+                widget::button(if collapsed {
+                    icons::play_s(10)
+                } else {
+                    icons::arrow_down_s(10)
+                })
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 5.0,
+                    bottom: 2.0,
+                    left: 0.0
+                })
+                .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatExtraDark))
+                .on_press(InstallModsMessage::CategoriesCollapse(category.slug.clone()).into()),
+                label,
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            label
+        };
+
+        let mut col = column![header].spacing(2);
+        if has_children && !collapsed {
+            col = col.push(widget::stack!(
+                widget::column(
+                    category
+                        .children
+                        .iter()
+                        .map(|n| self.view_category(n).into())
                 )
-            }))
+                .spacing(2)
+                .padding(iced::Padding::new(0.0).left(13.0).top(2.0).bottom(5.0)),
+                widget::vertical_rule(1).style(barthin)
+            ));
+        }
+        col
     }
 }

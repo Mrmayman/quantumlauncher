@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use iced::{
     Alignment, Length,
     widget::{self, column, row},
@@ -29,7 +31,6 @@ impl MenuModsDownload {
     fn view_main<'a>(&'a self, images: &'a ImageState, tick_timer: usize) -> Element<'a> {
         column![
             self.get_top_bar(),
-            widget::horizontal_rule(1).style(barthin),
             row![
                 widget::container(self.get_side_panel(tick_timer))
                     .style(|_| widget::container::Style::default())
@@ -220,8 +221,8 @@ impl MenuModsDownload {
                 (q == QueryType::Shaders
                     && self.config.mod_type != Loader::OptiFine
                     // Iris Shaders Mod
-                    && !self.mod_index.mods.contains_key(&ModId::Modrinth("YL57xq9U".to_owned())) // Modrinth ID
-                    && !self.mod_index.mods.contains_key(&ModId::Curseforge("455508".to_owned()))) // CurseForge ID
+                    && !self.mod_index.mods.contains_key(&ModId::Modrinth(Arc::from("YL57xq9U"))) // Modrinth ID
+                    && !self.mod_index.mods.contains_key(&ModId::Curseforge(Arc::from("455508")))) // CurseForge ID
                 .then_some(
                     column![
                         widget::text(
@@ -295,7 +296,7 @@ impl MenuModsDownload {
                 row![
                     images.view(hit.icon_url.as_deref(), Some(32.0), Some(32.0)),
                     column![
-                        widget::text(&hit.title)
+                        widget::text(&*hit.title)
                             .wrapping(widget::text::Wrapping::None)
                             .shaping(widget::text::Shaping::Advanced)
                             .height(19),

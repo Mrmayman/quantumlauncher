@@ -2,8 +2,8 @@ use iced::{
     Alignment, Length,
     widget::{self, column, row, tooltip::Position},
 };
+use ql_auth::AccountType;
 use ql_core::Progress;
-use ql_instances::auth::AccountType;
 
 use crate::{
     config::LauncherConfig,
@@ -22,6 +22,7 @@ use crate::{
 
 mod create;
 mod edit_instance;
+mod fabric;
 mod launch;
 mod log;
 mod login;
@@ -39,6 +40,10 @@ pub const MATRIX: &str = "https://matrix.to/#/#quantumgroup:matrix.org";
 
 pub const FONT_MONO: iced::Font = iced::Font::with_name("JetBrains Mono");
 pub const FONT_DEFAULT: iced::Font = iced::Font::with_name("Inter");
+pub const FONT_DEFAULT_BOLD: iced::Font = iced::Font {
+    weight: iced::font::Weight::Bold,
+    ..FONT_DEFAULT
+};
 
 pub type Element<'a> = iced::Element<'a, Message, LauncherTheme>;
 pub type Column<'a> = widget::Column<'a, Message, LauncherTheme>;
@@ -52,7 +57,7 @@ const PADDING_NOT_BOTTOM: iced::Padding = iced::Padding {
 
 const CTXI_SIZE: u16 = 10;
 
-fn ctx_button<'a>(
+fn ctx_button_icon<'a>(
     icon: widget::Text<'a, LauncherTheme>,
     e: &'a str,
 ) -> widget::Button<'a, Message, LauncherTheme> {
@@ -64,6 +69,28 @@ fn ctx_button<'a>(
     .width(Length::Fill)
     .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatDark))
     .padding(2)
+}
+
+fn ctx_button_empty(e: &str) -> widget::Button<'_, Message, LauncherTheme> {
+    let icon = icons::cross_s(CTXI_SIZE).style(|_| widget::text::Style {
+        color: Some(iced::Color::TRANSPARENT),
+    });
+
+    widget::button(
+        row![icon, widget::text(e).size(13)]
+            .align_y(Alignment::Center)
+            .spacing(10),
+    )
+    .width(Length::Fill)
+    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatDark))
+    .padding(2)
+}
+
+fn ctx_button(e: &str) -> widget::Button<'_, Message, LauncherTheme> {
+    widget::button(widget::text(e).size(13))
+        .width(Length::Fill)
+        .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatDark))
+        .padding(2)
 }
 
 fn view_info_message(
@@ -119,14 +146,15 @@ pub fn checkered_list<'a, Item: Into<Element<'a>>>(
             .width(Length::Fill)
             .padding(16)
             .style(move |t: &LauncherTheme| {
-                t.style_container_sharp_box(
-                    0.0,
-                    if i % 2 == 0 {
-                        Color::Dark
-                    } else {
-                        Color::ExtraDark
-                    },
-                )
+                let color = if i % 2 == 0 {
+                    Color::Dark
+                } else {
+                    Color::ExtraDark
+                };
+                widget::container::Style {
+                    background: Some(iced::Background::Color(t.get(color).scale_alpha(t.alpha))),
+                    ..Default::default()
+                }
             })
             .into()
     }))
@@ -201,7 +229,7 @@ pub fn tooltip<'a>(
 }
 
 pub fn back_button<'a>() -> widget::Button<'a, Message, LauncherTheme> {
-    button_with_icon(icons::back_s(14), "Back", 14)
+    button_with_icon(icons::back_s(13), "Back", 14)
 }
 
 pub fn ctxbox<'a>(inner: impl Into<Element<'a>>) -> widget::Container<'a, Message, LauncherTheme> {
@@ -210,6 +238,16 @@ pub fn ctxbox<'a>(inner: impl Into<Element<'a>>) -> widget::Container<'a, Messag
         .style(|t: &LauncherTheme| {
             t.style_container_round_box(BORDER_WIDTH, Color::Dark, BORDER_RADIUS)
         })
+}
+
+pub fn offsetbox<'a>(
+    base: impl Into<Element<'a>>,
+    inner: impl Into<Element<'a>>,
+    x: impl Into<Length>,
+    y: impl Into<Length>,
+    width: u16,
+) -> widget::Stack<'a, Message, LauncherTheme> {
+    widget::stack!(base.into(), offset(ctxbox(inner).width(width), x, y))
 }
 
 pub fn subbutton_with_icon<'a>(
@@ -237,7 +275,7 @@ pub fn button_with_icon<'a>(
             .align_y(Alignment::Center)
             .spacing(f32::from(size) / 1.6),
     )
-    .padding([7, 13])
+    .padding([6, 12])
 }
 
 #[allow(unreachable_code)]
@@ -253,14 +291,12 @@ fn sidebar_button<'a, A: PartialEq>(
     selected: &A,
     text: impl Into<Element<'a>>,
     message: Message,
-) -> Element<'a> {
+) -> widget::Button<'a, Message, LauncherTheme> {
     let is_selected = current == selected;
-    let button = widget::button(text)
+    widget::button(text)
         .on_press_maybe((!is_selected).then_some(message))
         .style(|n: &LauncherTheme, status| n.style_button(status, StyleButton::FlatExtraDark))
-        .width(Length::Fill);
-
-    underline_maybe(button, Color::SecondDark, !is_selected)
+        .width(Length::Fill)
 }
 
 fn tsubtitle(t: &LauncherTheme) -> widget::text::Style {
@@ -296,12 +332,11 @@ fn offset<'a>(
     e: impl Into<Element<'a>>,
     x: impl Into<Length>,
     y: impl Into<Length>,
-) -> Element<'a> {
+) -> widget::Row<'a, Message, LauncherTheme> {
     row![
         widget::Space::with_width(x),
         column![widget::Space::with_height(y), e.into()]
     ]
-    .into()
 }
 
 fn dots(tick_timer: usize) -> String {
@@ -398,16 +433,14 @@ impl MenuCurseforgeManualDownload {
 
             widget::scrollable(
                 widget::column(self.not_allowed.iter().map(|entry| {
-                    let url = format!(
-                        "https://www.curseforge.com/minecraft/{}/{}/download/{}",
-                        entry.project_type,
-                        entry.slug,
-                        entry.file_id
-                    );
-
                     row![
-                        widget::button(widget::text("Open link").size(14)).on_press(Message::CoreOpenLink(url)),
-                        widget::text(&entry.name)
+                        widget::button(widget::text("Open link").size(14)).on_press_with(|| Message::CoreOpenLink(format!(
+                            "https://www.curseforge.com/minecraft/{}/{}/download/{}",
+                            entry.project_type.to_curseforge_str(),
+                            entry.slug,
+                            entry.file_id
+                        ))),
+                        widget::text(&*entry.name)
                             .shaping(widget::text::Shaping::Advanced)
                     ]
                     .align_y(Alignment::Center)
@@ -421,16 +454,16 @@ impl MenuCurseforgeManualDownload {
 
             "Warning: Ignoring this may lead to crashes!",
             row![
-                widget::button(widget::text("+ Select above downloaded files").size(14)).on_press(ManageModsMessage::AddFile(self.delete_mods).into()),
+                widget::button(widget::text("+ Select above downloaded files").size(14)).on_press(ManageModsMessage::AddFile(self.delete_mods, ql_mod_manager::store::QueryType::ModPacks).into()),
                 widget::button(widget::text("Continue").size(14)).on_press(InstallModsMessage::Open.into()),
                 widget::checkbox("Delete files when done", self.delete_mods)
                     .text_size(14)
                     .on_toggle(|t| ManageModsMessage::CurseforgeManualToggleDelete(t).into())
             ].spacing(5).align_y(Alignment::Center).wrap()
         ]
-            .padding(10)
-            .spacing(10)
-            .into()
+        .padding(10)
+        .spacing(10)
+        .into()
     }
 }
 
@@ -452,6 +485,7 @@ impl MenuLicense {
                         text,
                         Message::LicenseChangeTab(*tab),
                     )
+                    .into()
                 }),
             ),
             widget::scrollable(
@@ -639,11 +673,11 @@ pub fn view_changelog(config: &LauncherConfig) -> Element<'static> {
         clear_selection: true,
     };
     widget::scrollable(
-        widget::column!(
+        column![
             button_with_icon(icons::back(), "Skip", 16).on_press(back_msg.clone()),
             changelog(config),
             button_with_icon(icons::back(), "Continue", 16).on_press(back_msg),
-        )
+        ]
         .padding(10)
         .spacing(10),
     )

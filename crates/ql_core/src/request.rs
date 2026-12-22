@@ -1,21 +1,70 @@
+use std::{
+    path::PathBuf,
+    sync::{LazyLock, OnceLock},
+};
+
 use futures::StreamExt;
-use reqwest::Response;
+use http_cache_reqwest::{CACacheManager, Cache, CacheMode, HttpCache, HttpCacheOptions};
+use reqwest::Client;
+use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use tokio_util::io::StreamReader;
 
 use crate::{
-    CLIENT, DownloadFileError, IntoIoError, IntoJsonError, JsonDownloadError, RequestError, retry,
+    DownloadFileError, IntoIoError, IntoJsonError, JsonDownloadError, LAUNCHER_CACHE_DIR,
+    RequestError, retry,
 };
 
 pub const QL_USER_AGENT: &str =
     "Mrmayman/quantumlauncher (https://mrmayman.github.io/quantumlauncher)";
 
+pub static CLIENT: OnceLock<ClientWithMiddleware> = OnceLock::new();
+pub static CLIENT_UNCACHED: LazyLock<Client> = LazyLock::new(Client::new);
+
+#[must_use]
+pub fn build_middleware(path: PathBuf, cache: bool) -> ClientWithMiddleware {
+    ClientBuilder::new(Client::new())
+        .with(Cache(HttpCache {
+            mode: if cache {
+                CacheMode::Default
+            } else {
+                CacheMode::NoStore
+            },
+            manager: CACacheManager::new(path, false),
+            options: HttpCacheOptions::default(),
+        }))
+        .build()
+}
+
+macro_rules! populate_agent {
+    ($self:ident, $get:ident) => {
+        match $self.user_agent {
+            UserAgentKind::None => {}
+            UserAgentKind::Ql => {
+                $get = $get.header("User-Agent", QL_USER_AGENT);
+            }
+            UserAgentKind::Spoofed => {
+                $get = $get.header(
+                    "User-Agent",
+                    "Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0",
+                );
+            }
+        }
+    };
+}
+
 #[must_use]
 pub struct DownloadRequest<'a> {
     url: &'a str,
     user_agent: UserAgentKind,
+    cached: bool,
 }
 
 impl DownloadRequest<'_> {
+    pub fn uncached(mut self) -> Self {
+        self.cached = false;
+        self
+    }
+
     pub fn user_agent_spoof(mut self) -> Self {
         self.user_agent = UserAgentKind::Spoofed;
         self
@@ -27,20 +76,17 @@ impl DownloadRequest<'_> {
     }
 
     async fn send(&self) -> Result<reqwest::Response, RequestError> {
-        let mut get = CLIENT.get(self.url);
-        match self.user_agent {
-            UserAgentKind::None => {}
-            UserAgentKind::Ql => {
-                get = get.header("User-Agent", QL_USER_AGENT);
-            }
-            UserAgentKind::Spoofed => {
-                get = get.header(
-                    "User-Agent",
-                    "Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0",
-                );
-            }
-        }
-        let response = get.send().await?;
+        let response = if self.cached {
+            let mut get = CLIENT
+                .get_or_init(|| build_middleware(LAUNCHER_CACHE_DIR.to_path_buf(), true))
+                .get(self.url);
+            populate_agent!(self, get);
+            get.send().await?
+        } else {
+            let mut get = CLIENT_UNCACHED.get(self.url);
+            populate_agent!(self, get);
+            get.send().await?
+        };
         check_for_success(&response)?;
         Ok(response)
     }
@@ -63,6 +109,9 @@ impl DownloadRequest<'_> {
 
     pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, JsonDownloadError> {
         let json_raw = self.string().await?;
+        if json_raw.is_empty() {
+            return Err(JsonDownloadError::EmptyResponse(self.url.to_owned()));
+        }
         Ok(serde_json::from_str(&json_raw).json(json_raw)?)
     }
 
@@ -86,10 +135,10 @@ impl DownloadRequest<'_> {
             let mut stream = StreamReader::new(stream);
 
             let path = path.as_ref();
-            if let Some(parent) = path.parent() {
-                if !parent.is_dir() {
-                    tokio::fs::create_dir_all(&parent).await.path(parent)?;
-                }
+            if let Some(parent) = path.parent()
+                && !parent.is_dir()
+            {
+                tokio::fs::create_dir_all(&parent).await.path(parent)?;
             }
 
             let mut file = tokio::fs::File::create(&path).await.path(path)?;
@@ -116,16 +165,17 @@ pub fn download(url: &str) -> DownloadRequest<'_> {
     DownloadRequest {
         url,
         user_agent: UserAgentKind::None,
+        cached: true,
     }
 }
 
-pub fn check_for_success(response: &Response) -> Result<(), RequestError> {
-    if response.status().is_success() {
+pub fn check_for_success(r: &reqwest::Response) -> Result<(), RequestError> {
+    if r.status().is_success() {
         Ok(())
     } else {
         Err(RequestError::DownloadError {
-            code: response.status(),
-            url: response.url().clone(),
+            code: r.status(),
+            url: r.url().clone(),
         })
     }
 }

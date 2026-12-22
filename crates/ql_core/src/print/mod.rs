@@ -8,40 +8,39 @@ use std::{
 use chrono::{Datelike, Timelike};
 use regex::Regex;
 
-use crate::{REDACT_SENSITIVE_INFO, eeprintln, file_utils};
+use crate::{LAUNCHER_DIR, eeprintln, flags::redact_sensitive_info};
 
 pub mod macros;
 
 /// Censor username for privacy
 pub static REDACTION_USERNAME: LazyLock<(Vec<String>, String)> = LazyLock::new(|| {
-    if let Some(home_dir) = dirs::home_dir() {
-        if let (Some(home_str), Some(username)) = (
+    if let Some(home_dir) = dirs::home_dir()
+        && let (Some(home_str), Some(username)) = (
             home_dir.to_str(),
             home_dir.file_name().and_then(|n| n.to_str()),
-        ) {
-            return (
-                vec![
-                    home_str.to_owned(),
-                    home_str.replace('\\', "/"),
-                    home_str.replace('\\', "\\\\"),
-                ],
-                username.to_owned(),
-            );
-        }
+        )
+    {
+        return (
+            vec![
+                home_str.to_owned(),
+                home_str.replace('\\', "/"),
+                home_str.replace('\\', "\\\\"),
+            ],
+            username.to_owned(),
+        );
     }
     (Vec::new(), String::new())
 });
 
 /// Automatically redact sensitive information from log messages.
 /// This is called by all logging macros to ensure no username/path exposure.
+#[must_use]
 pub fn auto_redact(message: &str) -> String {
     let mut redacted = message.to_string();
 
-    // If redacting turned off, just continue
-    if let Ok(should_redact) = REDACT_SENSITIVE_INFO.lock() {
-        if !*should_redact {
-            return redacted;
-        }
+    if !redact_sensitive_info() {
+        // If redacting turned off, just continue
+        return redacted;
     }
 
     let (home_dir, username) = &*REDACTION_USERNAME;
@@ -88,29 +87,29 @@ pub struct LoggingState {
     writer: Option<BufWriter<File>>,
     sender: Option<std::sync::mpsc::Sender<String>>,
     config: LogConfig,
-    pub text: Vec<(String, LogType)>,
+    text: Vec<(String, LogType)>,
 }
 
 impl LoggingState {
     #[must_use]
-    pub fn create() -> Option<RwLock<LoggingState>> {
-        Some(RwLock::new(Self::default()))
+    fn create() -> RwLock<LoggingState> {
+        RwLock::new(Self::default())
     }
 
-    pub fn write_to_memory(&mut self, s: &str, t: LogType) {
+    fn write_to_memory(&mut self, s: &str, t: LogType) {
         self.text.push((s.to_owned(), t));
     }
 
-    pub fn write_to_logfile(&mut self, s: &str, t: LogType) {
+    fn write_to_logfile(&mut self, s: &str, t: LogType) {
         self.write_to_memory(s, t);
 
         if self.sender.is_none() {
             let (sender, receiver) = std::sync::mpsc::channel::<String>();
 
-            if self.writer.is_none() {
-                if let Some(file) = get_logs_file() {
-                    self.writer = Some(BufWriter::new(file));
-                }
+            if self.writer.is_none()
+                && let Some(file) = get_logs_file()
+            {
+                self.writer = Some(BufWriter::new(file));
             }
 
             if let Some(writer) = self.writer.take() {
@@ -131,14 +130,14 @@ impl LoggingState {
             self.sender = Some(sender);
         }
 
-        if let Some(sender) = &self.sender {
-            if self.config.file {
-                _ = sender.send(s.to_owned());
-            }
+        if let Some(sender) = &self.sender
+            && self.config.file
+        {
+            _ = sender.send(s.to_owned());
         }
     }
 
-    pub fn finish(&self) {
+    fn finish(&self) {
         if let Some(writer) = &self.writer {
             _ = writer.get_ref().sync_all();
         }
@@ -152,7 +151,7 @@ pub fn set_config(c: LogConfig) {
 }
 
 fn get_logs_file() -> Option<File> {
-    let logs_dir = file_utils::get_launcher_dir().ok()?.join("logs");
+    let logs_dir = LAUNCHER_DIR.join("logs");
     std::fs::create_dir_all(&logs_dir).ok()?;
     let now = chrono::Local::now();
     let log_file_name = format!(
@@ -173,7 +172,8 @@ fn get_logs_file() -> Option<File> {
     Some(file)
 }
 
-pub static LOGGER: LazyLock<Option<RwLock<LoggingState>>> = LazyLock::new(LoggingState::create);
+pub static LOGGER: LazyLock<Option<RwLock<LoggingState>>> =
+    LazyLock::new(|| Some(LoggingState::create()));
 
 pub fn get() -> Vec<(String, LogType)> {
     LOGGER

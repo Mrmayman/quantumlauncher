@@ -1,6 +1,9 @@
-use crate::auth::AccountData;
 use error::GameLaunchError;
-use ql_core::{GenericProgress, Instance, LaunchedProcess, REDACT_SENSITIVE_INFO, err, info};
+use owo_colors::OwoColorize;
+use ql_auth::AccountData;
+use ql_core::{
+    GenericProgress, Instance, LaunchedProcess, err, flags::redact_sensitive_info, info,
+};
 use std::sync::{Arc, mpsc::Sender};
 use tokio::sync::Mutex;
 
@@ -18,6 +21,8 @@ use ql_core::json::GlobalSettings;
 /// Optional:
 /// - `java_install_progress_sender`: Sends progress updates if Java is being installed.
 ///   To track progress, connect a progress bar receiver and poll it frequently.
+/// - `library_progress_sender`: Sends progress updates when a missing library
+///   has to be redownloaded before launching.
 /// - `auth`: Account authentication data. Pass `None` for offline play.
 /// - `global_settings`: Global launcher-level settings that apply to instance
 ///   like window width/height, etc.
@@ -26,6 +31,7 @@ pub async fn launch(
     instance_name: Arc<str>,
     username: String,
     java_install_progress_sender: Option<Sender<GenericProgress>>,
+    library_progress_sender: Option<Sender<GenericProgress>>,
     auth: Option<AccountData>,
     global_settings: Option<GlobalSettings>,
     extra_java_args: Vec<String>,
@@ -41,6 +47,7 @@ pub async fn launch(
         instance_name.clone(),
         username,
         java_install_progress_sender,
+        library_progress_sender,
         global_settings,
         extra_java_args,
     )
@@ -86,7 +93,10 @@ pub async fn launch(
     );
     java_arguments.push(main_class);
 
-    info!("Java args: {java_arguments:?}\n");
+    info!(
+        "Java args: {}\n",
+        java_arguments.join(" ").to_string().bright_black()
+    );
 
     print_censored_args(auth.as_ref(), &mut game_arguments);
 
@@ -110,29 +120,32 @@ pub async fn launch(
 }
 
 fn print_censored_args(auth: Option<&AccountData>, game_arguments: &mut Vec<String>) {
-    let redact = *REDACT_SENSITIVE_INFO.lock().unwrap();
-    if redact {
-        censor(game_arguments, "--clientId", |args| {
-            censor(args, "--session", |args| {
-                censor(args, "--accessToken", |args| {
-                    censor(args, "--uuid", |args| {
-                        censor_string(
-                            args,
-                            &auth
-                                .as_ref()
-                                .and_then(|n| n.access_token.clone())
-                                .unwrap_or_default(),
-                            |args| {
-                                info!("Game args: {:?}\n", args);
-                            },
-                        );
-                    });
+    if !redact_sensitive_info() {
+        info!(
+            "Game args: {}\n",
+            game_arguments.join(" ").to_string().bright_black()
+        );
+        return;
+    }
+
+    censor(game_arguments, "--clientId", |args| {
+        censor(args, "--session", |args| {
+            censor(args, "--accessToken", |args| {
+                censor(args, "--uuid", |args| {
+                    censor_string(
+                        args,
+                        &auth
+                            .as_ref()
+                            .and_then(|n| n.access_token.clone())
+                            .unwrap_or_default(),
+                        |args| {
+                            info!("Game args: {}\n", args.join(" ").to_string().bright_black());
+                        },
+                    );
                 });
             });
         });
-    } else {
-        info!("Game args: {:?}\n", game_arguments);
-    }
+    });
 }
 
 fn censor<F: FnOnce(&mut Vec<String>)>(vec: &mut Vec<String>, argument: &str, code: F) {
@@ -148,7 +161,9 @@ fn censor<F: FnOnce(&mut Vec<String>)>(vec: &mut Vec<String>, argument: &str, co
 
         code(vec);
 
-        if let (Some(n), Some(old_id)) = (vec.get_mut(index + 1), old_id) {
+        if let Some(n) = vec.get_mut(index + 1)
+            && let Some(old_id) = old_id
+        {
             *n = old_id;
         }
     } else {

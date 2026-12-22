@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use ql_core::{IntoJsonError, request::QL_USER_AGENT};
 use serde::Deserialize;
@@ -26,13 +26,13 @@ pub async fn do_request(query: &Query, offset: usize) -> Result<Search, ModError
         vec![format!("versions:{}", query.version)],
     ];
 
-    if let QueryType::Mods | QueryType::ModPacks = query.kind {
-        if !query.loader.is_vanilla() {
-            filters.push(vec![format!(
-                "categories:'{}'",
-                query.loader.to_modrinth_str()
-            )]);
-        }
+    if let QueryType::Mods | QueryType::ModPacks = query.kind
+        && !query.loader.is_vanilla()
+    {
+        filters.push(vec![format!(
+            "categories:'{}'",
+            query.loader.to_modrinth_str()
+        )]);
     }
     if query.open_source {
         filters.push(vec!["open_source:true".to_owned()]);
@@ -96,8 +96,8 @@ pub struct Search {
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Entry {
-    pub title: String,
-    pub project_id: String,
+    pub title: Arc<str>,
+    pub project_id: Arc<str>,
     pub icon_url: Option<String>,
     pub description: String,
     pub downloads: usize,

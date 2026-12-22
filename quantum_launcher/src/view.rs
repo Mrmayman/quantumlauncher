@@ -1,6 +1,6 @@
 use iced::{
     Alignment, Length,
-    widget::{self, row},
+    widget::{self, column, row},
 };
 use ql_core::InstanceKind;
 
@@ -12,7 +12,9 @@ use crate::{
         Element, FONT_MONO, tooltip, view_account_login, view_changelog, view_confirm, view_error,
         view_log_upload_result,
     },
-    state::{Launcher, Message, State, WindowMessage},
+    state::{
+        Launcher, MenuCreateInstance, MenuCreateInstanceChoosing, Message, State, WindowMessage,
+    },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
 
@@ -59,14 +61,14 @@ impl Launcher {
     fn view_menu(&'_ self) -> Element<'_> {
         let menu = match &self.state {
             State::Launch(menu) => self.view_main_menu(menu),
-            State::AccountLoginProgress(progress) => widget::column![
+            State::AccountLoginProgress(progress) => column![
                 widget::text("Logging into Microsoft account").size(20),
                 progress.view()
             ]
             .spacing(10)
             .padding(10)
             .into(),
-            State::GenericMessage(msg) => widget::column![widget::text(msg)].padding(10).into(),
+            State::GenericMessage(msg) => column![widget::text(msg)].padding(10).into(),
             State::AccountLogin => view_account_login(),
             State::EditMods(menu) => menu.view(
                 self.instance(),
@@ -74,13 +76,18 @@ impl Launcher {
                 &self.images,
                 self.window_state.size.1,
             ),
-            State::Create(menu) => menu.view(
-                match self.selected_kind() {
-                    Some(InstanceKind::Server) => self.server_list.as_deref(),
-                    Some(InstanceKind::Client) | None => self.client_list.as_deref(),
-                },
-                self.tick_timer,
-            ),
+            State::Create(menu) => {
+                let kind = if let MenuCreateInstance::Choosing(menu) = menu
+                    && let MenuCreateInstanceChoosing { kind, .. } = &**menu
+                {
+                    *kind
+                } else {
+                    self.selected_instance
+                        .as_ref()
+                        .map_or(InstanceKind::Client, |n| n.kind)
+                };
+                menu.view(self.instances.list_get(kind), self.tick_timer)
+            }
             State::ConfirmAction {
                 msg1,
                 msg2,
@@ -89,33 +96,35 @@ impl Launcher {
             } => view_confirm(msg1, msg2, yes, no),
             State::Error { error } => view_error(error),
             State::InstallFabric(menu) => menu.view(self.instance(), self.tick_timer),
-            State::InstallJava => widget::column!(widget::text("Downloading Java").size(20))
+            State::InstallJava => column![widget::text("Downloading Java").size(20)]
                 .push_maybe(self.java_recv.as_ref().map(|n| n.view()))
                 .padding(10)
                 .spacing(10)
                 .into(),
             State::ModsDownload(menu) => menu.view(&self.images, self.tick_timer),
             State::ModDescription(menu) => menu.view(&self.images, self.tick_timer),
-            State::LauncherSettings(menu) => menu.view(&self.config, self.is_presence_running),
+            State::LauncherSettings(menu) => {
+                menu.view(&self.config, &self.discord_connection_state)
+            }
             State::InstallPaper(menu) => menu.view(self.tick_timer),
             State::ChangeLog => view_changelog(&self.config),
             State::Welcome(menu) => menu.view(&self.config),
             State::EditJarMods(menu) => menu.view(self.instance()),
             State::ImportModpack(progress) => {
-                widget::column![widget::text("Installing mods..."), progress.view()]
+                column![widget::text("Installing mods..."), progress.view()]
                     .padding(10)
                     .spacing(10)
                     .into()
             }
             State::LogUploadResult { url } => view_log_upload_result(url),
-            State::CreateShortcut(menu) => menu.view(&self.accounts_dropdown),
+            State::CreateShortcut(menu) => menu.view(self.accounts.ui_dropdown()),
             State::LoginAlternate(menu) => menu.view(self.tick_timer),
             State::ExportInstance(menu) => menu.view(self.tick_timer),
 
             State::LoginMS(menu) => menu.view(),
             State::CurseforgeManualDownload(menu) => menu.view(),
             State::License(menu) => menu.view(),
-            State::ExportMods(menu) => menu.view(),
+            State::ExportModsText(menu) => menu.view(),
             State::InstallForge(menu) => menu.view(),
             #[cfg(feature = "auto_update")]
             State::UpdateFound(menu) => menu.view(),
@@ -157,7 +166,7 @@ impl Launcher {
         .into()
     }
 
-    pub fn view_window_decorations(&self) -> widget::Row<'_, Message, LauncherTheme> {
+    fn view_window_decorations(&self) -> widget::Row<'_, Message, LauncherTheme> {
         const ICON_SIZE: u16 = 10;
 
         fn win_button(icon: widget::Text<'_, LauncherTheme>, m: Message) -> Element<'_> {
@@ -184,12 +193,11 @@ impl Launcher {
             self.config
                 .ui
                 .as_ref()
-                .map(|n| n.window_decorations)
-                .unwrap_or_default(),
+                .map_or_default(|n| n.window_decorations),
             UiWindowDecorations::Right
         );
 
-        let wcls_space = widget::mouse_area(widget::column![].height(Length::Fill).width(6.5))
+        let wcls_space = widget::mouse_area(column![].height(Length::Fill).width(6.5))
             .on_press(WindowMessage::ClickClose.into());
         let wcls = win_button(icons::close_s(ICON_SIZE), WindowMessage::ClickClose.into());
         let wmax = win_button(
@@ -254,13 +262,13 @@ fn log_view_toggler() -> widget::Row<'static, Message, LauncherTheme> {
         i: Interaction,
         d: Direction,
     ) -> widget::MouseArea<'static, Message, LauncherTheme> {
-        widget::mouse_area(widget::column![].width(w).height(h))
+        widget::mouse_area(column![].width(w).height(h))
             .interaction(i)
             .on_press(WindowMessage::Resized(d).into())
     }
 
     widget::stack!(
-        widget::column![widget::container(view).padding(1)].padding(2),
+        column![widget::container(view).padding(1)].padding(2),
         row![
             // Left
             widget::Column::new()
@@ -279,7 +287,7 @@ fn log_view_toggler() -> widget::Row<'static, Message, LauncherTheme> {
                     Interaction::ResizingDiagonallyUp,
                     Direction::SouthWest
                 )),
-            widget::column![
+            column![
                 m(
                     (Length::Fill, 10),
                     Interaction::ResizingVertically,

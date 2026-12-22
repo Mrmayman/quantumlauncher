@@ -8,6 +8,9 @@ use windows::{
 
 use crate::search::kill_proc;
 
+/// Nothing to clean up on this platform.
+pub fn cleanup() {}
+
 pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
     let all_windows = get_all_windows_with_pids();
     let wins: Vec<HWND> = all_windows

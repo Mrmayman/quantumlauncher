@@ -35,6 +35,10 @@ impl Launcher {
                                 .into_iter()
                                 .map(|n| (n.enabled_by_default, n))
                                 .collect(),
+                            filters: ql_mod_manager::store::recommended::Category::ALL
+                                .iter()
+                                .copied()
+                                .collect(),
                             config,
                         }
                     });
@@ -44,15 +48,26 @@ impl Launcher {
             RecommendedModMessage::Toggle(idx, toggle) => {
                 if let State::RecommendedMods(MenuRecommendedMods::Loaded { mods, .. }) =
                     &mut self.state
+                    && let Some((t, _)) = mods.get_mut(idx)
                 {
-                    if let Some((t, _)) = mods.get_mut(idx) {
-                        *t = toggle;
+                    *t = toggle;
+                }
+            }
+            RecommendedModMessage::ToggleFilter(category, t) => {
+                if let State::RecommendedMods(MenuRecommendedMods::Loaded { filters, .. }) =
+                    &mut self.state
+                {
+                    if t {
+                        filters.insert(category);
+                    } else if filters.len() > 1 {
+                        filters.remove(&category);
                     }
                 }
             }
             RecommendedModMessage::Download => {
-                if let State::RecommendedMods(MenuRecommendedMods::Loaded { mods, config }) =
-                    &mut self.state
+                if let State::RecommendedMods(MenuRecommendedMods::Loaded {
+                    mods, config, ..
+                }) = &mut self.state
                 {
                     let (sender, receiver) = std::sync::mpsc::channel();
 
@@ -95,7 +110,7 @@ impl Launcher {
 
     fn go_to_recommended_mods(&mut self) -> Task<Message> {
         let config = if let State::EditMods(menu) = &self.state {
-            menu.config.clone()
+            menu.file_data.config.clone()
         } else {
             match block_on(InstanceConfigJson::read(self.instance())) {
                 Ok(n) => n,
@@ -130,7 +145,7 @@ impl Launcher {
 }
 
 impl MenuRecommendedMods {
-    pub fn get_config(&self, instance: &Instance) -> Result<InstanceConfigJson, JsonFileError> {
+    fn get_config(&self, instance: &Instance) -> Result<InstanceConfigJson, JsonFileError> {
         if let MenuRecommendedMods::Loaded { config, .. }
         | MenuRecommendedMods::Loading { config, .. } = self
         {

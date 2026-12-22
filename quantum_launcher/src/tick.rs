@@ -1,21 +1,14 @@
-use std::{
-    cmp::Ordering,
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
-
-use iced::{Rectangle, Task, widget::text_editor};
+use iced::{Rectangle, Task};
 use ql_core::{
-    Instance, IntoIoError, IntoJsonError, IntoStringError, JsonFileError, constants::OS_NAME,
-    json::InstanceConfigJson,
+    Instance, IntoIoError, IntoJsonError, IntoStringError, JsonFileError, json::InstanceConfigJson,
 };
-use ql_mod_manager::store::{ModConfig, ModId, ModIndex};
+use ql_mod_manager::store::ModIndex;
 
 use crate::state::{
-    AutoSaveKind, EditInstanceMessage, GameProcess, InstallModsMessage, InstanceLog, LaunchModal,
-    LaunchTab, Launcher, LogState, ManageJarModsMessage, MenuCreateInstance, MenuEditMods,
-    MenuExportInstance, MenuInstallFabric, MenuInstallOptifine, MenuLaunch, MenuLoginMS,
-    MenuModsDownload, MenuRecommendedMods, Message, ModListEntry, State,
+    AutoSaveKind, EditInstanceMessage, InstallModsMessage, LaunchModal, LaunchTab, Launcher,
+    ManageJarModsMessage, ManageModsMessage, MenuCreateInstance, MenuEditMods, MenuExportInstance,
+    MenuInstallFabric, MenuInstallOptifine, MenuLaunch, MenuLoginMS, MenuModsDownload,
+    MenuRecommendedMods, Message, State,
 };
 use crate::{config::SIDEBAR_WIDTH, state::InfoMessage};
 
@@ -23,74 +16,60 @@ impl Launcher {
     pub fn tick(&mut self) -> Task<Message> {
         match &mut self.state {
             State::Launch(_) => {
-                if let Some(receiver) = &mut self.java_recv {
-                    if receiver.tick() {
-                        self.state = State::InstallJava;
-                        return Task::none();
-                    }
+                if let Some(receiver) = &mut self.java_recv
+                    && receiver.tick()
+                {
+                    self.state = State::InstallJava;
+                    return Task::none();
                 }
 
-                let mut commands = Vec::new();
+                if let Some(receiver) = &mut self.library_recv {
+                    receiver.tick();
+                }
 
-                let edit_config = if let State::Launch(MenuLaunch {
-                    edit_instance: Some(edit),
-                    tab: LaunchTab::Edit,
-                    ..
-                }) = &self.state
+                let mut tasks = Vec::new();
+
+                let edit_config = if let State::Launch(launch_menu) = &self.state
+                    && let Some(edit) = &launch_menu.edit_instance
+                    && launch_menu.tab == LaunchTab::Edit
                 {
                     Some(edit.config.clone())
                 } else {
                     None
                 };
 
-                if let Some(config) = edit_config {
-                    if self.autosave.insert(AutoSaveKind::InstanceConfig)
-                        || self.tick_timer % 5 == 0
-                    {
-                        self.autosave_instance_config(config, &mut commands);
-                    }
-                }
-
-                for (instance, process) in &mut self.processes {
-                    let log_state = if let State::Launch(menu) = &mut self.state {
-                        &mut menu.log_state
-                    } else {
-                        &mut None
-                    };
-                    Self::read_game_logs(
-                        process,
-                        instance,
-                        &mut self.logs,
-                        log_state,
-                        self.selected_instance.as_ref(),
-                    );
+                if let Some(config) = edit_config
+                    && (self.autosave.insert(AutoSaveKind::InstanceConfig)
+                        || self.tick_timer.is_multiple_of(5))
+                {
+                    self.autosave_instance_config(config, &mut tasks);
                 }
 
                 if let State::Launch(menu) = &self.state {
-                    self.tick_sidebar_auto_scroll(menu, &mut commands);
+                    self.tick_sidebar_auto_scroll(menu, &mut tasks);
                 }
                 self.autosave_launcher_config();
 
-                return Task::batch(commands);
+                return Task::batch(tasks);
             }
             State::Create(menu) => {
                 menu.tick();
                 self.autosave_launcher_config();
             }
             State::EditMods(menu) => {
-                let instance_selection = self.selected_instance.as_ref().unwrap();
-                let update_locally_installed_mods = menu.tick(instance_selection);
-                return update_locally_installed_mods;
+                let instance = self.selected_instance.as_ref().unwrap();
+                return menu.tick(instance);
             }
-            State::InstallFabric(menu) => {
-                if let MenuInstallFabric::Loaded {
+            State::InstallFabric(menu) => match menu {
+                MenuInstallFabric::Loaded {
                     progress: Some(progress),
                     ..
-                } = menu
-                {
+                }
+                | MenuInstallFabric::Installing { progress, .. } => {
                     progress.tick();
                 }
-            }
+                _ => {}
+            },
             State::InstallForge(menu) => {
                 menu.forge_progress.tick();
                 if menu.java_progress.tick() {
@@ -141,10 +120,10 @@ impl Launcher {
                     ..
                 } => {
                     optifine_install_progress.tick();
-                    if let Some(java_progress) = java_install_progress {
-                        if java_progress.tick() {
-                            *is_java_being_installed = true;
-                        }
+                    if let Some(java_progress) = java_install_progress
+                        && java_progress.tick()
+                    {
+                        *is_java_being_installed = true;
                     }
                 }
             },
@@ -183,26 +162,26 @@ impl Launcher {
             | State::InstallPaper(_)
             | State::CreateShortcut(_)
             | State::ModDescription(_)
-            | State::ExportMods(_) => {}
+            | State::ExportModsText(_) => {}
         }
 
         Task::none()
     }
 
     pub fn tick_interval(&self) -> u64 {
-        if let State::Launch(menu) = &self.state {
-            if let Some(LaunchModal::SDragging { .. }) = &menu.modal {
-                // Faster tick rate for smoother auto-scrolling
-                // while dragging in the sidebar
-                return 15;
-            }
+        if let State::Launch(menu) = &self.state
+            && let Some(LaunchModal::SDragging { .. }) = &menu.modal
+        {
+            // Faster tick rate for smoother auto-scrolling
+            // while dragging in the sidebar
+            return 15;
         }
 
         self.config.c_idle_fps()
     }
 
     /// Automatically scrolls the sidebar when dragging near the edges
-    fn tick_sidebar_auto_scroll(&self, menu: &MenuLaunch, commands: &mut Vec<Task<Message>>) {
+    fn tick_sidebar_auto_scroll(&self, menu: &MenuLaunch, tasks: &mut Vec<Task<Message>>) {
         const EDGE_THRESHOLD: f32 = 36.0;
         const MIN_SPEED: f32 = 2.0;
         const MAX_SPEED: f32 = 14.0;
@@ -259,7 +238,7 @@ impl Launcher {
             return;
         }
 
-        commands.push(iced::widget::scrollable::scroll_to(
+        tasks.push(iced::widget::scrollable::scroll_to(
             iced::widget::scrollable::Id::new("MenuLaunch:sidebar"),
             iced::widget::scrollable::AbsoluteOffset {
                 x: 0.0,
@@ -268,68 +247,21 @@ impl Launcher {
         ));
     }
 
-    pub fn autosave_launcher_config(&mut self) {
+    fn autosave_launcher_config(&mut self) {
         if self.autosave.insert(AutoSaveKind::LauncherConfig) {
             let launcher_config = self.config.clone();
             tokio::spawn(async move { launcher_config.save().await });
         }
     }
 
-    fn autosave_instance_config(
-        &self,
-        config: InstanceConfigJson,
-        commands: &mut Vec<Task<Message>>,
-    ) {
+    fn autosave_instance_config(&self, config: InstanceConfigJson, tasks: &mut Vec<Task<Message>>) {
         let Some(instance) = self.selected_instance.clone() else {
             return;
         };
         let cmd = Task::perform(Launcher::save_config(instance, config), |n| {
             EditInstanceMessage::ConfigSaved(n.strerr()).into()
         });
-        commands.push(cmd);
-    }
-
-    pub fn read_game_logs(
-        process: &GameProcess,
-        instance: &Instance,
-        logs: &mut HashMap<Instance, InstanceLog>,
-        log_state: &mut Option<LogState>,
-        selected_instance: Option<&Instance>,
-    ) {
-        let update_ui = selected_instance.is_some_and(|n| n == instance);
-
-        while let Some(message) = process.receiver.as_ref().and_then(|n| n.try_recv().ok()) {
-            let message = message.to_string();
-
-            logs.entry(instance.clone())
-                .or_insert_with(|| {
-                    let log_start = format!(
-                        "[00:00:00] [launcher/INFO] {} (OS: {OS_NAME})\n",
-                        if instance.is_server() {
-                            "Starting Minecraft server"
-                        } else {
-                            "Launching Minecraft"
-                        },
-                    );
-
-                    if update_ui {
-                        *log_state = Some(LogState {
-                            content: text_editor::Content::with_text(&log_start),
-                        });
-                    }
-                    InstanceLog {
-                        log: vec![log_start],
-                        has_crashed: false,
-                        command: String::new(),
-                    }
-                })
-                .log
-                .push(message.clone());
-
-            if update_ui {
-                update_log_render_state(log_state.as_mut(), message);
-            }
-        }
+        tasks.push(cmd);
     }
 
     async fn save_config(
@@ -351,7 +283,7 @@ impl Launcher {
 }
 
 impl MenuModsDownload {
-    pub fn tick(selected_instance: Instance) -> Task<Message> {
+    fn tick(selected_instance: Instance) -> Task<Message> {
         Task::perform(
             async move { ModIndex::load(&selected_instance).await },
             |n| InstallModsMessage::IndexUpdated(n.strerr()).into(),
@@ -359,92 +291,50 @@ impl MenuModsDownload {
     }
 }
 
-pub fn sort_dependencies(
-    downloaded_mods: &HashMap<ModId, ModConfig>,
-    locally_installed_mods: &HashSet<String>,
-) -> Vec<ModListEntry> {
-    let mut entries: Vec<ModListEntry> = downloaded_mods
-        .iter()
-        .map(|(id, c)| ModListEntry::Downloaded {
-            id: id.clone(),
-            config: Box::new(c.clone()),
-        })
-        .chain(locally_installed_mods.iter().map(|n| ModListEntry::Local {
-            file_name: n.clone(),
-        }))
-        .collect();
-    entries.sort_by(|val1, val2| match (val1, val2) {
-        (
-            ModListEntry::Downloaded { config, .. },
-            ModListEntry::Downloaded {
-                config: config2, ..
-            },
-        ) => match (config.manually_installed, config2.manually_installed) {
-            (true, true) | (false, false) => config.name.cmp(&config2.name),
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-        },
-        (ModListEntry::Downloaded { config, .. }, ModListEntry::Local { .. }) => {
-            if config.manually_installed {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            }
-        }
-        (ModListEntry::Local { .. }, ModListEntry::Downloaded { config, .. }) => {
-            if config.manually_installed {
-                Ordering::Greater
-            } else {
-                Ordering::Less
-            }
-        }
-        (
-            ModListEntry::Local { file_name },
-            ModListEntry::Local {
-                file_name: file_name2,
-            },
-        ) => file_name.cmp(file_name2),
-    });
-
-    entries
-}
-
 impl MenuEditMods {
-    fn tick(&mut self, instance_selection: &Instance) -> Task<Message> {
-        self.sorted_mods_list = sort_dependencies(&self.mods.mods, &self.locally_installed_mods);
+    fn tick(&mut self, instance: &Instance) -> Task<Message> {
+        self.sort_mods();
 
-        if let Some(progress) = &mut self.mod_update_progress {
+        if let Some(progress) = &mut self.updates.progress {
             progress.tick();
             if progress.progress.has_finished {
-                self.mod_update_progress = None;
+                self.updates.progress = None;
             }
         }
 
-        MenuEditMods::update_locally_installed_mods(&self.mods, instance_selection)
+        let t1 = if let Some(project_type) = self.file_data.content_watcher.tick() {
+            MenuEditMods::update_locally_installed_mods(
+                &self.file_data.mod_index,
+                instance,
+                project_type,
+            )
+        } else {
+            Task::none()
+        };
+
+        let t2 = if self.file_data.index_watcher.has_changed() {
+            let i = instance.clone();
+            Task::perform(async move { ModIndex::load(&i).await.strerr() }, |n| {
+                ManageModsMessage::IndexLoaded(n).into()
+            })
+        } else {
+            Task::none()
+        };
+
+        Task::batch([t1, t2])
     }
 }
 
 impl MenuCreateInstance {
-    pub fn tick(&mut self) {
+    fn tick(&mut self) {
         match self {
             MenuCreateInstance::Choosing { .. } => {}
-            MenuCreateInstance::DownloadingInstance(progress) => {
+            MenuCreateInstance::DownloadingInstance(progress, _, _) => {
                 progress.tick();
             }
             MenuCreateInstance::ImportingInstance(progress) => {
                 progress.tick();
             }
         }
-    }
-}
-
-fn update_log_render_state(log_state: Option<&mut LogState>, mut message: String) {
-    if let Some(state) = log_state {
-        use iced::widget::text_editor::{Action, Edit, Motion};
-        // TODO: preserve selection
-        message = message.replace('\t', "    ");
-        let content = &mut state.content;
-        content.perform(Action::Move(Motion::DocumentEnd));
-        content.perform(Action::Edit(Edit::Paste(Arc::new(message))));
     }
 }

@@ -1,5 +1,3 @@
-use super::styles::{BORDER_RADIUS, BORDER_WIDTH};
-
 pub struct Palette {
     extra_dark: [u8; 3],
     dark: [u8; 3],
@@ -10,7 +8,7 @@ pub struct Palette {
     white: [u8; 3],
 }
 
-pub const PURPLE: Palette = Palette {
+pub const PURPLE_DARK: Palette = Palette {
     extra_dark: [0x22, 0x19, 0x20],
     dark: [0x3a, 0x24, 0x36],
     second_dark: [0x66, 0x47, 0x69],
@@ -18,6 +16,16 @@ pub const PURPLE: Palette = Palette {
     second_light: [0xf9, 0xb1, 0xe6],
     light: [0xff, 0xc7, 0xf0],
     white: [0xff, 0xda, 0xf5],
+};
+
+pub const PURPLE_LIGHT: Palette = Palette {
+    extra_dark: [0x22, 0x19, 0x20],
+    dark: [0x3a, 0x24, 0x36],
+    second_dark: [0x66, 0x47, 0x69],
+    mid: [0xcc, 0x76, 0xc5],
+    second_light: [0xfb, 0xc1, 0xec],
+    light: [0xfb, 0xda, 0xf2],
+    white: [0xfc, 0xec, 0xff],
 };
 
 pub const BROWN: Palette = Palette {
@@ -135,18 +143,6 @@ impl Palette {
             Color::Mid => self.mid.into_color(),
             Color::White => self.white.into_color(),
             Color::ExtraDark => self.extra_dark.into_color(),
-        }
-    }
-
-    pub fn get_bg(&self, color: Color) -> iced::Background {
-        iced::Background::Color(self.get(color))
-    }
-
-    pub fn get_border(&self, color: Color) -> iced::Border {
-        iced::Border {
-            color: self.get(color),
-            width: BORDER_WIDTH,
-            radius: BORDER_RADIUS.into(),
         }
     }
 }

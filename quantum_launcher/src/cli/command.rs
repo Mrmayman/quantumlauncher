@@ -1,20 +1,21 @@
 use owo_colors::{OwoColorize, Style};
 use ql_core::{
-    Instance, InstanceKind, IntoStringError, ListEntry, Loader, OptifineUniqueVersion, eeprintln,
-    err, info,
+    Instance, InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntry, ListEntryKind, Loader,
+    OptifineUniqueVersion, clean, eeprintln, err, info,
     json::{InstanceConfigJson, VersionDetails},
 };
 use ql_mod_manager::loaders::LoaderInstallResult;
 use std::{path::PathBuf, process::exit, sync::Arc};
 
 use crate::{
-    cli::{QLoader, account::refresh_account, helpers::render_row},
+    cli::{CleanType, QLoader, account::refresh_account, helpers::render_row},
+    message_update::format_memory_bytes,
     state::get_entries,
 };
 
 use super::PrintCmd;
 
-pub fn list_available_versions(kind: InstanceKind) {
+pub fn list_available_versions(kind: InstanceKind, filter: &[ListEntryKind]) {
     use std::io::Write;
 
     eeprintln!("Listing downloadable versions...");
@@ -31,6 +32,9 @@ pub fn list_available_versions(kind: InstanceKind) {
 
     let mut stdout = std::io::stdout().lock();
     for version in versions {
+        if !filter.is_empty() && !filter.contains(&version.kind) {
+            continue;
+        }
         match kind {
             InstanceKind::Client => {}
             InstanceKind::Server => {
@@ -41,6 +45,43 @@ pub fn list_available_versions(kind: InstanceKind) {
         }
         writeln!(stdout, "{version}").unwrap();
     }
+}
+
+pub async fn clean_cache(kinds: Vec<CleanType>) -> Result<(), Box<dyn std::error::Error>> {
+    let logs_dir = LAUNCHER_DIR.join("logs");
+
+    if kinds.is_empty() {
+        match clean::assets_dir().await {
+            Ok(0) => {} // Do nothing
+            Ok(bytes) => info!("Cleaned {}", format_memory_bytes(bytes)),
+            Err(err) => err!("While cleaning assets: {err}"),
+        }
+
+        if let Err(err) = clean::dir(logs_dir).await {
+            err!("While cleaning logs: {err}");
+        }
+
+        clean::clear_cache_dir().await?;
+    } else {
+        for kind in kinds {
+            match kind {
+                CleanType::Assets => {
+                    let bytes = clean::assets_dir().await?;
+                    info!("Cleaned {}", format_memory_bytes(bytes));
+                }
+                CleanType::Libraries => {
+                    let bytes = clean::libraries_dir().await?;
+                    info!("Cleaned {}", format_memory_bytes(bytes));
+                }
+                CleanType::Logs => clean::dir(logs_dir.clone()).await?,
+                CleanType::Downloads => {
+                    clean::clear_cache_dir().await?;
+                }
+                CleanType::Java => ql_instances::delete_java_installs().await,
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn list_instances(
@@ -76,7 +117,8 @@ pub fn list_instances(
         for cmd in &cmds {
             match cmd {
                 PrintCmd::Name => {
-                    _ = writeln!(cmds_name, "{}", instance.bold().underline());
+                    cmds_name.push_str(&instance);
+                    cmds_name.push('\n');
                 }
                 PrintCmd::Version => {
                     match runtime.block_on(VersionDetails::load_from_path(&instance_dir)) {
@@ -106,7 +148,7 @@ pub fn list_instances(
                         Loader::Fabric => writeln!(cmds_loader, "{}", m.bright_green()),
                         Loader::Quilt => writeln!(cmds_loader, "{}", m.bright_purple()),
                         Loader::Forge => writeln!(cmds_loader, "{}", m.bright_yellow()),
-                        Loader::Neoforge => writeln!(cmds_loader, "{}", m.yellow()),
+                        Loader::NeoForge => writeln!(cmds_loader, "{}", m.yellow()),
                         Loader::OptiFine => writeln!(cmds_loader, "{}", m.red().bold()),
                         Loader::Paper => writeln!(cmds_loader, "{}", m.blue()),
                         Loader::Liteloader => writeln!(cmds_loader, "{}", m.bright_blue()),
@@ -132,7 +174,7 @@ pub fn list_instances(
         })
         .collect();
 
-    println!("{}", render_row(width, &cmds, true).unwrap());
+    print!("{}", render_row(width, &cmds, true).unwrap());
 
     Ok(())
 }
@@ -228,6 +270,7 @@ pub async fn launch_instance(
             ql_instances::launch(
                 instance_name,
                 username,
+                None,
                 None,
                 account.clone(),
                 None, // No global defaults in CLI mode
@@ -367,7 +410,7 @@ async fn install_optifine(
         PathBuf::from(more),
         None,
         None,
-        OptifineUniqueVersion::from_version(details.get_id()),
+        OptifineUniqueVersion::from_version(&details.get_id()),
     )
     .await?;
     Ok(())

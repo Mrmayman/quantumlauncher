@@ -3,17 +3,18 @@ use iced::{
     widget::{self, column, row},
 };
 use ql_core::Instance;
-use ql_mod_manager::loaders::fabric::{self, FabricVersionList, FabricVersionListItem};
+use ql_mod_manager::loaders::fabric::{self, FabricVersionList};
 
-use crate::menu_renderer::Column;
 use crate::state::{InstallPaperMessage, MenuInstallPaper};
+use crate::stylesheet::color::Color;
 use crate::{
     icons,
-    menu_renderer::{Element, back_button, button_with_icon},
+    menu_renderer::{Element, back_button, button_with_icon, fabric::version_picker},
     state::{
         InstallFabricMessage, InstallOptifineMessage, ManageModsMessage, MenuInstallFabric,
         MenuInstallForge, MenuInstallOptifine, Message,
     },
+    stylesheet::styles::LauncherTheme,
 };
 
 impl MenuInstallOptifine {
@@ -45,7 +46,10 @@ impl MenuInstallOptifine {
                 version,
                 ..
             } => {
-                let menu = self.install_optifine_screen(version, *delete_installer);
+                let menu = self
+                    .install_optifine_screen(version, *delete_installer)
+                    .padding(10)
+                    .spacing(10);
                 if *drag_and_drop_hovered {
                     column![widget::stack!(
                         menu,
@@ -61,31 +65,43 @@ impl MenuInstallOptifine {
         .into()
     }
 
-    pub fn install_optifine_screen(
+    fn install_optifine_screen<'a>(
         &self,
         version: &str,
         delete_installer: bool,
-    ) -> Column<'static> {
+    ) -> widget::Column<'a, Message, LauncherTheme, iced::Renderer> {
         column![
             row![
                 back_button().on_press(ManageModsMessage::Open.into()),
                 widget::text!("Install OptiFine ({version})").size(20),
-            ],
-            "Step 1: Open the OptiFine download page and download the installer.",
-            "WARNING: Make sure to download the correct version.",
-            widget::button("Open download page")
-                .on_press(Message::CoreOpenLink(self.get_url().to_owned())),
-            widget::horizontal_rule(2),
-            "Step 2: Select the installer file",
-            widget::checkbox("Delete installer after use", delete_installer)
-                .on_toggle(|t| InstallOptifineMessage::DeleteInstallerToggle(t).into()),
-            widget::button("Select File")
-                .on_press(InstallOptifineMessage::SelectInstallerStart.into()),
+            ].spacing(10).align_y(Alignment::Center),
+            widget::container(
+                column![
+                    "1. Open the OptiFine download page and download the installer.",
+                    "WARNING: Make sure to download the correct version. You may need to click 'Show all versions'",
+                    widget::button("Open download page")
+                        .on_press(Message::CoreOpenLink(self.get_url().to_owned()))
+                ]
+                .padding(10)
+                .spacing(10)
+            ),
+            widget::container(
+                column![
+                    "2. Select the installer file",
+                    widget::checkbox("Delete installer after use", delete_installer)
+                        .size(14)
+                        .text_size(14)
+                        .style(|t: &LauncherTheme, s| t.style_checkbox(s, Some(Color::SecondLight)))
+                        .on_toggle(|t| InstallOptifineMessage::DeleteInstallerToggle(t).into()),
+                    widget::button("Select File")
+                        .on_press(InstallOptifineMessage::SelectInstallerStart.into())
+                ]
+                .padding(10)
+                .spacing(10)
+            )
         ]
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(10)
-        .spacing(10)
     }
 }
 
@@ -105,7 +121,8 @@ impl MenuInstallFabric {
                 progress: Some(progress),
                 backend,
                 ..
-            } => {
+            }
+            | MenuInstallFabric::Installing { backend, progress } => {
                 column![
                     widget::text!("Installing {backend}...").size(20),
                     progress.view(),
@@ -148,68 +165,15 @@ fn install_fabric_main<'a>(
     backend: &'a fabric::BackendType,
     fabric_version: &'a str,
     fabric_versions: &'a FabricVersionList,
-) -> Column<'a> {
-    let picker = match fabric_versions {
-        FabricVersionList::Quilt(l)
-        | FabricVersionList::Fabric(l)
-        | FabricVersionList::LegacyFabric(l)
-        | FabricVersionList::OrnitheMCQuilt(l)
-        | FabricVersionList::OrnitheMCFabric(l) => version_list(l, fabric_version),
-
-        FabricVersionList::Beta173 {
-            ornithe_mc,
-            babric,
-            cursed_legacy,
-        } => {
-            let list = match backend {
-                fabric::BackendType::OrnitheMCFabric => ornithe_mc,
-                fabric::BackendType::Babric => babric,
-                fabric::BackendType::CursedLegacy => cursed_legacy,
-                _ => unreachable!(),
-            };
-
-            column![
-                "Pick an implementation of Fabric for beta 1.7.3:",
-                widget::pick_list(
-                    [
-                        fabric::BackendType::Babric,
-                        fabric::BackendType::OrnitheMCFabric,
-                        fabric::BackendType::CursedLegacy
-                    ],
-                    Some(backend),
-                    |b| InstallFabricMessage::ChangeBackend(b).into()
-                ),
-                version_list(list, fabric_version),
-            ]
-            .spacing(5)
-        }
-        FabricVersionList::Both {
-            legacy_fabric,
-            ornithe_mc,
-        } => {
-            let list = match backend {
-                fabric::BackendType::LegacyFabric => legacy_fabric,
-                fabric::BackendType::OrnitheMCFabric => ornithe_mc,
-                _ => unreachable!(),
-            };
-
-            column![
-                "Pick an implementation of Fabric:",
-                widget::pick_list(
-                    [
-                        fabric::BackendType::LegacyFabric,
-                        fabric::BackendType::OrnitheMCFabric,
-                    ],
-                    Some(backend),
-                    |b| InstallFabricMessage::ChangeBackend(b).into()
-                ),
-                version_list(list, fabric_version),
-            ]
-            .spacing(5)
-        }
-
-        FabricVersionList::Unsupported => unreachable!(),
-    };
+) -> widget::Column<'a, Message, LauncherTheme> {
+    let picker = version_picker(
+        fabric_versions,
+        *backend,
+        Some(fabric_version),
+        Some("Version:"),
+        |b| InstallFabricMessage::ChangeBackend(b).into(),
+        |n| InstallFabricMessage::VersionSelected(n.loader.version).into(),
+    );
 
     column![
         back_button().on_press(ManageModsMessage::Open.into()),
@@ -220,38 +184,23 @@ fn install_fabric_main<'a>(
     ]
 }
 
-fn version_list<'a>(list: &'a [FabricVersionListItem], selected: &'a str) -> Column<'a> {
-    let selected = FabricVersionListItem {
-        loader: fabric::FabricVersion {
-            version: selected.to_owned(),
-        },
-    };
-    column![
-        widget::text("Version:"),
-        widget::row![widget::pick_list(list, Some(selected.clone()), |n| {
-            InstallFabricMessage::VersionSelected(n.loader.version).into()
-        })]
-        .push_maybe(
-            list.first()
-                .filter(|n| **n == selected)
-                .map(|_| { "(latest, recommended)" })
-        )
-        .spacing(5)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(5)
-}
-
 impl MenuInstallForge {
     pub fn view(&'_ self) -> Element<'_> {
-        column![
+        let main_block = column![
             widget::text("Installing Forge/NeoForge...").size(20),
             self.forge_progress.view()
         ]
-        .push_maybe(
-            self.is_java_getting_installed
-                .then(|| self.java_progress.view()),
-        )
+        .spacing(10);
+
+        if self.is_java_getting_installed && self.java_progress.num < 1.0 {
+            column![
+                main_block,
+                widget::text("Installing Java...").size(20),
+                self.java_progress.view()
+            ]
+        } else {
+            main_block
+        }
         .padding(20)
         .spacing(10)
         .into()
@@ -272,7 +221,7 @@ impl MenuInstallPaper {
             MenuInstallPaper::Loaded { version, versions } => column![
                 back_button().on_press(ManageModsMessage::Open.into()),
                 widget::text!("Select Version").size(20),
-                widget::row![widget::pick_list(versions.clone(), Some(version), |v| {
+                row![widget::pick_list(versions.clone(), Some(version), |v| {
                     Message::InstallPaper(InstallPaperMessage::VersionSelected(v))
                 })]
                 .push_maybe(

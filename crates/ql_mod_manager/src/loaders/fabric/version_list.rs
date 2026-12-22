@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use ql_core::{
     Instance, InstanceKind, JsonDownloadError, RequestError, download, info,
-    json::{V_OFFICIAL_FABRIC_SUPPORT, VersionDetails},
+    json::{Manifest, V_OFFICIAL_FABRIC_SUPPORT, VersionDetails},
     pt,
 };
 use serde::Deserialize;
@@ -108,8 +108,9 @@ impl FabricVersionList {
             FabricVersionList::LegacyFabric(l) => (l, BackendType::LegacyFabric),
             FabricVersionList::OrnitheMCFabric(l) => (l, BackendType::OrnitheMCFabric),
             FabricVersionList::OrnitheMCQuilt(l) => (l, BackendType::OrnitheMCQuilt),
+            FabricVersionList::Unsupported => (Vec::new(), BackendType::Fabric),
 
-            // Opinionated, feel free to tell me
+            // These two are opinionated, feel free to tell me
             // if there's a better choice
             #[allow(unused)]
             FabricVersionList::Beta173 {
@@ -122,7 +123,6 @@ impl FabricVersionList {
                 legacy_fabric,
                 ornithe_mc,
             } => (legacy_fabric, BackendType::LegacyFabric),
-            FabricVersionList::Unsupported => (Vec::new(), BackendType::Fabric),
         }
     }
 
@@ -185,11 +185,32 @@ pub async fn get_list_of_versions(
     info!("Loading fabric version list...");
     let kind = instance.kind;
     let version_json = VersionDetails::load(&instance).await?;
+    get_list_of_versions_with_json(&version_json, is_quilt, kind).await
+}
 
-    let mut result = get_list_of_versions_inner(&version_json, is_quilt, kind).await;
+pub async fn get_list_of_versions_for_mc(
+    version: &str,
+    is_quilt: bool,
+    kind: InstanceKind,
+) -> Result<FabricVersionList, FabricInstallError> {
+    info!("Loading fabric version list...");
+    let manifest = Manifest::download().await?;
+    let manifest_version = manifest
+        .find_name(version)
+        .ok_or(FabricInstallError::NoVersionFound)?;
+    let version_json: VersionDetails = download(&manifest_version.url).json().await?;
+    get_list_of_versions_with_json(&version_json, is_quilt, kind).await
+}
+
+async fn get_list_of_versions_with_json(
+    version_json: &VersionDetails,
+    is_quilt: bool,
+    kind: InstanceKind,
+) -> Result<FabricVersionList, FabricInstallError> {
+    let mut result = get_list_of_versions_inner(version_json, is_quilt, kind).await;
     if result.is_err() {
         for _ in 0..5 {
-            result = get_list_of_versions_inner(&version_json, is_quilt, kind).await;
+            result = get_list_of_versions_inner(version_json, is_quilt, kind).await;
             match &result {
                 Ok(_) => break,
                 Err(JsonDownloadError::RequestError(RequestError::DownloadError {
@@ -216,39 +237,43 @@ pub async fn get_list_of_versions_from_backend(
     backend: BackendType,
     kind: InstanceKind,
 ) -> Result<List, JsonDownloadError> {
-    let versions: List = if let BackendType::CursedLegacy = backend {
-        vec![FabricVersionListItem {
-            loader: FabricVersion {
-                version: "b1.7.3".to_owned(),
-            },
-        }]
-    } else if let BackendType::OrnitheMCFabric | BackendType::OrnitheMCQuilt = backend {
-        let name = if backend.is_quilt() {
-            "quilt"
-        } else {
-            "fabric"
-        };
-        let url1 = format!("https://meta.ornithemc.net/v3/versions/{name}-loader/{version}");
-        let url2 = format!(
-            "https://meta.ornithemc.net/v3/versions/{name}-loader/{version}-{}",
-            if kind.is_server() { "server" } else { "client" }
-        );
+    let versions: List =
+        if let BackendType::CursedLegacy = backend {
+            vec![FabricVersionListItem {
+                loader: FabricVersion {
+                    version: "b1.7.3".to_owned(),
+                },
+            }]
+        } else if let BackendType::OrnitheMCFabric | BackendType::OrnitheMCQuilt = backend {
+            let name = if backend.is_quilt() {
+                "quilt"
+            } else {
+                "fabric"
+            };
+            let url1 = format!("https://meta.ornithemc.net/v3/versions/{name}-loader/{version}");
+            let url2 = format!(
+                "https://meta.ornithemc.net/v3/versions/{name}-loader/{version}-{}",
+                if kind.is_server() { "server" } else { "client" }
+            );
 
-        let list = download(&url1).json::<List>().await?;
-        if list.is_empty() {
-            if let Ok(new_list) = download(&url2).json::<List>().await {
-                new_list
+            let list = download(&url1).json::<List>().await?;
+            if list.is_empty() {
+                download(&url2).json::<List>().await.unwrap_or_default()
             } else {
                 list
             }
         } else {
-            list
-        }
-    } else {
-        download(&format!("{}/versions/loader/{version}", backend.get_url()))
-            .json()
-            .await?
-    };
+            match download(&format!("{}/versions/loader/{version}", backend.get_url()))
+                .json()
+                .await
+            {
+                Ok(n) => n,
+                Err(JsonDownloadError::RequestError(RequestError::DownloadError {
+                    code, ..
+                })) if code.as_u16() == 400 => Vec::new(),
+                Err(err) => return Err(err),
+            }
+        };
     Ok(versions)
 }
 
@@ -259,12 +284,12 @@ async fn get_list_of_versions_inner(
 ) -> Result<FabricVersionList, JsonDownloadError> {
     let version = version_json.get_id();
     if is_quilt {
-        return get_quilt_list(version_json, kind, version).await;
+        return get_quilt_list(version_json, kind, &version).await;
     }
 
     if version_json.is_after_or_eq(V_OFFICIAL_FABRIC_SUPPORT) {
         let official_versions =
-            get_list_of_versions_from_backend(version, BackendType::Fabric, kind).await?;
+            get_list_of_versions_from_backend(&version, BackendType::Fabric, kind).await?;
         if !official_versions.is_empty() {
             return Ok(FabricVersionList::Fabric(official_versions));
         }
@@ -272,9 +297,9 @@ async fn get_list_of_versions_inner(
 
     if version == "b1.7.3" {
         let (ornithe_mc, cursed_legacy, babric) = tokio::try_join!(
-            get_list_of_versions_from_backend(version, BackendType::OrnitheMCFabric, kind),
-            get_list_of_versions_from_backend(version, BackendType::CursedLegacy, kind),
-            get_list_of_versions_from_backend(version, BackendType::Babric, kind),
+            get_list_of_versions_from_backend(&version, BackendType::OrnitheMCFabric, kind),
+            get_list_of_versions_from_backend(&version, BackendType::CursedLegacy, kind),
+            get_list_of_versions_from_backend(&version, BackendType::Babric, kind),
         )?;
 
         return Ok(FabricVersionList::Beta173 {
@@ -285,8 +310,8 @@ async fn get_list_of_versions_inner(
     }
 
     let (legacy_fabric, ornithe_mc) = tokio::try_join!(
-        get_list_of_versions_from_backend(version, BackendType::LegacyFabric, kind),
-        get_list_of_versions_from_backend(version, BackendType::OrnitheMCFabric, kind)
+        get_list_of_versions_from_backend(&version, BackendType::LegacyFabric, kind),
+        get_list_of_versions_from_backend(&version, BackendType::OrnitheMCFabric, kind)
     )?;
 
     Ok(match (legacy_fabric.is_empty(), ornithe_mc.is_empty()) {

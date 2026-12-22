@@ -68,7 +68,7 @@ use ql_core::{
     GenericProgress, IntoIoError, IoError, JsonDownloadError, JsonError, LAUNCHER_DIR,
     RequestError,
     constants::OS_NAME,
-    do_jobs_with_limit, err,
+    do_jobs_with_limit, download, err,
     file_utils::{self, DirItem, canonicalize_a, exists, extract_tar_gz},
     info, pt,
 };
@@ -190,13 +190,12 @@ pub async fn find_java_bin_in_dir(name: &str, path: &Path) -> Result<PathBuf, Ja
     }
 
     let entries = file_utils::read_filenames_from_dir(path).await;
-    if let Ok(entries) = entries.as_deref() {
-        if let Some(entry) = entries
+    if let Ok(entries) = entries.as_deref()
+        && let Some(entry) = entries
             .iter()
             .find(|n| n.name.contains("bellsoft") || n.name.contains("zulu"))
-        {
-            return Box::pin(find_java_bin_in_dir(name, &path.join(&entry.name))).await;
-        }
+    {
+        return Box::pin(find_java_bin_in_dir(name, &path.join(&entry.name))).await;
     }
 
     Err(JavaInstallError::NoJavaBinFound {
@@ -351,15 +350,11 @@ async fn java_install_fn(
 }
 
 async fn download_file(downloads: &JavaFileDownload) -> Result<Vec<u8>, JavaInstallError> {
-    async fn normal_download(downloads: &JavaFileDownload) -> Result<Vec<u8>, JavaInstallError> {
-        Ok(file_utils::download_file_to_bytes(&downloads.raw.url, false).await?)
-    }
-
     let Some(lzma) = &downloads.lzma else {
-        return normal_download(downloads).await;
+        return Ok(download(&downloads.raw.url).uncached().bytes().await?);
     };
     let mut lzma = std::io::BufReader::new(std::io::Cursor::new(
-        file_utils::download_file_to_bytes(&lzma.url, false).await?,
+        download(&lzma.url).uncached().bytes().await?,
     ));
 
     let mut out = Vec::new();
@@ -370,7 +365,7 @@ async fn download_file(downloads: &JavaFileDownload) -> Result<Vec<u8>, JavaInst
                 "Could not decompress lzma file: {err}\n  ({})",
                 downloads.raw.url.bright_black()
             );
-            Ok(normal_download(downloads).await?)
+            Ok(download(&downloads.raw.url).uncached().bytes().await?)
         }
     }
 }

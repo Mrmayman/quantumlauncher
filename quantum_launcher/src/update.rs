@@ -1,27 +1,22 @@
-use iced::{Task, futures::executor::block_on};
-use ql_core::{InstanceKind, IntoIoError, IntoStringError, err, file_utils::DirItem, info, pt};
+use iced::Task;
+use ql_core::{InstanceKind, IntoIoError, IntoStringError, err, file_utils::DirItem, info};
 use std::fmt::Write;
-use tokio::io::AsyncWriteExt;
 
 #[allow(unused)]
 use owo_colors::OwoColorize;
 
 #[cfg(feature = "auto_update")]
 use crate::launcher_update::UpdateCheckInfo;
-use crate::{
-    state::{
-        AutoSaveKind, CustomJarState, DirWatcher, GameProcess, InfoMessage, LaunchTab, Launcher,
-        LauncherSettingsMessage, ManageModsMessage, MenuExportInstance, MenuLaunch, MenuLicense,
-        MenuWelcome, Message, ProgressBar, State, dir_watch, get_entries,
-    },
-    stylesheet::styles::LauncherThemeLightness,
+use crate::state::{
+    AutoSaveKind, CustomJarState, InfoMessage, Launcher, ManageModsMessage, MenuExportInstance,
+    MenuLicense, MenuWelcome, Message, ProgressBar, State,
 };
 
 impl Launcher {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Nothing | Message::CoreCleanComplete(Ok(())) => {}
-            Message::Error(err) => self.set_error(err),
+            Message::Nothing | Message::CoreCleanComplete(Ok(())) | Message::Done(Ok(())) => {}
+            Message::Error(err) | Message::Done(Err(err)) => self.set_error(err),
             Message::Multiple(msgs) => {
                 let mut task = Task::none();
                 for msg in msgs {
@@ -31,12 +26,12 @@ impl Launcher {
             }
 
             Message::CoreTryQuit => {
-                let safe_to_exit = self.processes.is_empty()
+                let safe_to_exit = self.instances.safe_to_quit()
                     && (self.key_escape_back(false).0 || matches!(self.state, State::Launch(_)));
 
                 if safe_to_exit {
                     info!(no_log, "CTRL-Q pressed, closing launcher...");
-                    std::process::exit(1);
+                    return self.close_launcher();
                 }
             }
 
@@ -44,10 +39,28 @@ impl Launcher {
                 err!(no_log, "{err}");
             }
 
-            Message::UninstallLoaderEnd(Err(err))
-            | Message::InstallForgeEnd(Err(err))
-            | Message::LaunchGameExited(Err(err))
-            | Message::CoreListLoaded(Err(err)) => self.set_error(err),
+            Message::CoreAutoCleanupDone(bytes) => {
+                self.config.cleanup_set_now();
+                let config = self.config.clone();
+                tokio::spawn(async move { config.save().await });
+
+                if bytes > 0 {
+                    let size = crate::message_update::format_memory_bytes(bytes);
+                    info!(no_log, "Auto-cleaned {size}");
+
+                    let message =
+                        InfoMessage::success(format!("Weekly cleanup freed {size} of disk space"));
+                    if let State::Launch(menu) = &mut self.state {
+                        menu.message = Some(message);
+                    } else {
+                        self.pending_info_message = Some(message);
+                    }
+                }
+            }
+
+            Message::UninstallLoaderEnd(Err(err)) | Message::CoreListLoaded(Err(err)) => {
+                self.set_error(err);
+            }
 
             Message::WelcomeContinueToTheme => {
                 self.state = State::Welcome(MenuWelcome::P2Theme);
@@ -56,53 +69,37 @@ impl Launcher {
                 self.state = State::Welcome(MenuWelcome::P3Auth);
             }
 
+            Message::Launch(msg) => return self.update_launch(msg),
             Message::MainMenu(msg) => return self.update_main_menu(msg),
             Message::Sidebar(msg) => return self.update_sidebar(msg),
             Message::Account(msg) => return self.update_account(msg),
-            Message::ManageMods(msg) => return self.update_manage_mods(msg),
             Message::ExportMods(msg) => return self.update_export_mods(msg),
             Message::ManageJarMods(msg) => return self.update_manage_jar_mods(msg),
             Message::RecommendedMods(msg) => return self.update_recommended_mods(msg),
             Message::Window(msg) => return self.update_window_msg(msg),
             Message::Notes(msg) => return self.update_notes(msg),
             Message::GameLog(msg) => return self.update_game_log(msg),
+            Message::LauncherSettings(msg) => return self.update_launcher_settings(msg),
+            Message::InstallOptifine(msg) => return self.update_install_optifine(msg),
+            Message::InstallPaper(msg) => return self.update_install_paper(msg),
+            Message::ModDescription(msg) => return self.update_mod_description(msg),
+            Message::CreateInstance(msg) => return self.update_create_instance(msg),
             Message::Shortcut(msg) => match self.update_shortcut(msg) {
                 Ok(n) => return n,
                 Err(e) => self.set_error(e),
             },
 
-            Message::LauncherSettings(msg) => return self.update_launcher_settings(msg),
-            Message::InstallOptifine(msg) => return self.update_install_optifine(msg),
-            Message::InstallPaper(msg) => return self.update_install_paper(msg),
-            Message::ModDescription(msg) => return self.update_mod_description(msg),
+            Message::ManageMods(msg) => {
+                let sort = msg.edits_mod_list();
+                let t = self.update_manage_mods(msg);
+                if sort && let State::EditMods(menu) = &mut self.state {
+                    menu.sort_mods();
+                }
+                return t;
+            }
 
-            Message::LaunchStart => return self.launch_start(),
-            Message::LaunchEnd(result) => return self.finish_launching(result),
-            Message::CreateInstance(message) => return self.update_create_instance(message),
             Message::DeleteInstanceMenu => self.go_to_delete_instance_menu(),
             Message::DeleteInstance => return self.delete_instance_confirm(),
-
-            Message::DiscordIPCRunStarted(c) => {
-                if let Some(c) = c {
-                    if !self.config.c_rpc_enabled() {
-                        if let Err(err) = block_on(c.close()) {
-                            err!(no_log, "{err}");
-                        }
-                        return Task::none();
-                    }
-                    self.discord_ipc_client = Some(c);
-                    return self.set_custom_discord_presence();
-                } else {
-                    pt!(
-                        no_log,
-                        "Rich presence couldn't be set as client wasn't found post-run."
-                    )
-                }
-            }
-            Message::DiscordIPCPresenceSet => {
-                self.is_presence_running = true;
-                pt!(no_log, "Rich presence has been set.");
-            }
 
             Message::MScreenOpen {
                 message,
@@ -156,7 +153,6 @@ impl Launcher {
                 self.tick_timer = self.tick_timer.wrapping_add(1);
                 let mut tasks = self.images.task_get_imgs_to_load();
                 tasks.push(self.tick());
-                tasks.push(self.task_read_system_theme());
 
                 // HOOK: Decorations
                 // tasks.push(
@@ -174,13 +170,8 @@ impl Launcher {
                     tasks.push(CustomJarState::load());
                 }
 
-                let mut watch_reload = |watcher: Option<&DirWatcher>, kind| {
-                    if watcher.is_some_and(DirWatcher::has_changed) {
-                        tasks.push(Task::perform(get_entries(kind), Message::CoreListLoaded));
-                    }
-                };
-                watch_reload(self.client_watcher.as_ref(), InstanceKind::Client);
-                watch_reload(self.server_watcher.as_ref(), InstanceKind::Server);
+                self.instances
+                    .tick(&mut tasks, &mut self.state, self.selected_instance.as_ref());
 
                 return Task::batch(tasks);
             }
@@ -194,16 +185,12 @@ impl Launcher {
             Message::InstallForge(kind) => {
                 return self.install_forge(kind);
             }
-            Message::InstallForgeEnd(Ok(())) => {
-                return self.go_to_edit_mods_menu(Some(InfoMessage::success("Installed Forge")));
+            Message::InstallForgeEnd(result) => {
+                return self.finish_loader_install(result, "Installed Forge/NeoForge");
             }
             Message::UninstallLoaderEnd(Ok(())) => {
                 return self.go_to_edit_mods_menu(Some(InfoMessage::success("Uninstalled loader")));
             }
-            Message::LaunchGameExited(Ok((status, instance, diagnostic))) => {
-                return self.set_game_exited(status, &instance, diagnostic);
-            }
-            Message::LaunchKill => return self.kill_selected_instance(),
 
             #[cfg(feature = "auto_update")]
             Message::UpdateCheckResult(res) => match res {
@@ -228,35 +215,20 @@ impl Launcher {
             Message::UpdateDownloadEnd(result) => {
                 if let Err(err) = result {
                     self.set_error(format!("Update installation failed! Try going to the website at\nmrmayman.github.io/quantumlauncher\nAnd download from there\n\n{err}"));
+                } else {
+                    return self.close_launcher();
                 }
             }
 
             Message::ServerCommandEdit(command) => {
                 let server = self.selected_instance.as_ref().unwrap();
                 debug_assert!(server.is_server());
-                if let Some(log) = self.logs.get_mut(server) {
-                    log.command = command;
-                }
+                self.instances.server_cmd_edit(server, command);
             }
             Message::ServerCommandSubmit => {
                 let server = self.selected_instance.as_ref().unwrap();
                 debug_assert!(server.is_server());
-                if let (
-                    Some(log),
-                    Some(GameProcess {
-                        server_input: Some((stdin, _)),
-                        ..
-                    }),
-                ) = (self.logs.get_mut(server), self.processes.get_mut(server))
-                {
-                    let log_cloned = format!("{}\n", log.command);
-                    let future = stdin.write_all(log_cloned.as_bytes());
-                    // Make the input command visible in the log
-                    log.log.push(format!("> {}", log.command));
-
-                    log.command.clear();
-                    _ = block_on(future);
-                }
+                self.instances.server_cmd_submit(server);
             }
             Message::CoreListLoaded(Ok((list, kind))) => {
                 self.core_list_loaded(list, kind);
@@ -276,10 +248,7 @@ impl Launcher {
                 self.state = State::ConfirmAction {
                     msg1: format!("uninstall {name}"),
                     msg2: "This should be fine, you can always reinstall it later".to_owned(),
-                    yes: Message::Multiple(vec![
-                        Message::ShowScreen("Uninstalling...".to_owned()),
-                        (*msg).clone(),
-                    ]),
+                    yes: *msg,
                     no: ManageModsMessage::Open.into(),
                 }
             }
@@ -334,7 +303,9 @@ impl Launcher {
                             (n, enabled)
                         })
                         .filter(|(n, _)| {
-                            !(n.name == "mod_index.json" || n.name == "launcher_profiles.json")
+                            !(n.name == "mod_index.json"
+                                || n.name == "launcher_profiles.json"
+                                || n.name == "launcher_profiles_microsoft_store.json")
                         })
                         .collect(),
                     Err(err) => {
@@ -355,10 +326,9 @@ impl Launcher {
                     entries: Some(entries),
                     ..
                 }) = &mut self.state
+                    && let Some((_, b)) = entries.get_mut(idx)
                 {
-                    if let Some((_, b)) = entries.get_mut(idx) {
-                        *b = t;
-                    }
+                    *b = t;
                 }
             }
             Message::ExportInstanceStart => {
@@ -424,6 +394,9 @@ impl Launcher {
             }
             Message::CoreHideModal => {
                 self.hide_submenu();
+                if let State::EditMods(menu) = &mut self.state {
+                    return menu.scroll_fix();
+                }
             }
         }
         Task::none()
@@ -438,82 +411,16 @@ impl Launcher {
         let p_kind = persistent
             .selected_instance_kind
             .unwrap_or(InstanceKind::Client);
-        if p_kind == kind
+        let selected_instance_disappeared = p_kind == kind
             && persistent
                 .selected_instance
                 .as_ref()
-                .is_some_and(|p| !list.iter().any(|n| n == &**p))
-        {
-            // The previously selected instance no longer exists
+                .is_some_and(|p| !list.iter().any(|n| n == &**p));
+        if selected_instance_disappeared {
             self.unselect_instance();
         }
 
-        let (self_list, self_watcher) = match kind {
-            InstanceKind::Client => (&mut self.client_list, &mut self.client_watcher),
-            InstanceKind::Server => (&mut self.server_list, &mut self.server_watcher),
-        };
-        *self_list = Some(list);
-
-        if self_watcher.is_none() {
-            let dir = kind.get_root_directory();
-            let watcher = match dir_watch(dir) {
-                Ok(n) => n,
-                Err(err) => {
-                    err!("Couldn't start dir watcher! {err}");
-                    return;
-                }
-            };
-            *self_watcher = Some(watcher);
-        }
-    }
-
-    fn task_read_system_theme(&mut self) -> Task<Message> {
-        const INTERVAL: usize = 4;
-
-        let is_auto_theme = self
-            .config
-            .ui_mode
-            .is_none_or(|n| n == LauncherThemeLightness::Auto);
-        #[allow(clippy::manual_is_multiple_of)] // Maintain Rust MSRV
-        let interval = self.tick_timer % INTERVAL == 0;
-
-        if is_auto_theme && interval {
-            Task::perform(tokio::task::spawn_blocking(dark_light::detect), |n| {
-                LauncherSettingsMessage::LoadedSystemTheme(
-                    n.strerr().and_then(IntoStringError::strerr),
-                )
-                .into()
-            })
-        } else {
-            Task::none()
-        }
-    }
-
-    pub fn load_edit_instance(&mut self, new_tab: Option<LaunchTab>) {
-        if let State::Launch(_) = &self.state {
-        } else {
-            _ = self.go_to_main_menu(None);
-        }
-
-        if let State::Launch(MenuLaunch {
-            tab, edit_instance, ..
-        }) = &mut self.state
-        {
-            if let (LaunchTab::Edit, Some(selected_instance)) =
-                (new_tab.unwrap_or(*tab), self.selected_instance.as_ref())
-            {
-                self.autosave.insert(AutoSaveKind::InstanceConfig); // prevent it from saving *right now*
-                if let Err(err) = Self::load_edit_instance_inner(edit_instance, selected_instance) {
-                    err!("Could not open edit instance menu: {err}");
-                    *edit_instance = None;
-                }
-            } else {
-                *edit_instance = None;
-            }
-            if let Some(new_tab) = new_tab {
-                *tab = new_tab;
-            }
-        }
+        self.instances.list_loaded(list, kind);
     }
 
     fn go_to_licenses_menu(&mut self) {

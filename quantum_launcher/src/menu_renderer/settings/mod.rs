@@ -1,11 +1,15 @@
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
-use iced::{Length, widget};
+use iced::{
+    Length,
+    widget::{self, column, row},
+};
 
 use super::{Element, back_button, back_to_launch_screen, sidebar, sidebar_button};
 use crate::{
     config::LauncherConfig,
     icons,
+    message_update::PresenceConnectionState,
     state::{LauncherSettingsMessage, LauncherSettingsTab, MenuLauncherSettings, Message},
     stylesheet::{
         styles::{LauncherTheme, LauncherThemeColor},
@@ -15,6 +19,7 @@ use crate::{
 
 mod tab_about;
 mod tab_game;
+mod tab_launcher;
 mod tab_presence;
 mod tab_ui;
 
@@ -29,13 +34,13 @@ impl MenuLauncherSettings {
     pub fn view<'a>(
         &'a self,
         config: &'a LauncherConfig,
-        is_presence_running: bool,
+        discord_connection_state: &Mutex<PresenceConnectionState>,
     ) -> Element<'a> {
-        widget::row![
+        row![
             sidebar(
                 "MenuLauncherSettings:sidebar",
                 Some(
-                    widget::column![
+                    column![
                         back_button().on_press(back_to_launch_screen(None)),
                         Self::get_heading()
                     ]
@@ -50,24 +55,21 @@ impl MenuLauncherSettings {
                         text,
                         LauncherSettingsMessage::Open(*tab).into(),
                     )
+                    .into()
                 })
+            ),
+            widget::scrollable(
+                self.selected_tab
+                    .view(config, self, discord_connection_state)
             )
-            .style(|_: &LauncherTheme| widget::container::Style {
-                text_color: None,
-                background: None,
-                border: iced::Border::default(),
-                shadow: iced::Shadow::default()
-            }),
-            widget::scrollable(self.selected_tab.view(config, self, is_presence_running))
-                .width(Length::Fill)
-                .spacing(0)
-                .style(LauncherTheme::style_scrollable_flat_dark)
+            .width(Length::Fill)
+            .spacing(0)
         ]
         .into()
     }
 
     fn get_heading() -> widget::Row<'static, Message, LauncherTheme> {
-        widget::row![icons::gear_s(20), widget::text("Settings").size(20)]
+        row![icons::gear_s(20), widget::text("Settings").size(20)]
             .padding(iced::Padding {
                 top: 5.0,
                 right: 0.0,
@@ -97,15 +99,18 @@ pub fn get_theme_selector() -> widget::Row<'static, Message, LauncherTheme> {
 }
 
 impl LauncherSettingsTab {
-    pub fn view<'a>(
+    fn view<'a>(
         &'a self,
         config: &'a LauncherConfig,
         menu: &'a MenuLauncherSettings,
-        is_presence_running: bool,
+        discord_connection_state: &Mutex<PresenceConnectionState>,
     ) -> Element<'a> {
         match self {
             LauncherSettingsTab::UserInterface => menu.view_ui_tab(config),
-            LauncherSettingsTab::Presence => menu.view_presence_tab(config, is_presence_running),
+            LauncherSettingsTab::Presence => {
+                menu.view_presence_tab(config, discord_connection_state)
+            }
+            LauncherSettingsTab::Launcher => menu.view_launcher_tab(config),
             LauncherSettingsTab::Game => menu.view_game_tab(config),
             LauncherSettingsTab::About => tab_about::view(),
         }

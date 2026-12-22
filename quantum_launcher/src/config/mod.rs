@@ -2,11 +2,11 @@ use crate::config::discord_rpc::RpcConfig;
 use crate::config::sidebar::{SidebarConfig, SidebarNode, SidebarNodeKind};
 use crate::stylesheet::styles::{LauncherTheme, LauncherThemeColor, LauncherThemeLightness};
 use crate::{WINDOW_HEIGHT, WINDOW_WIDTH};
+use ql_auth::{AccountData, AccountType};
 use ql_core::{
     InstanceKind, IntoIoError, IntoJsonError, JsonFileError, LAUNCHER_DIR, LAUNCHER_VERSION_NAME,
     ListEntryKind, err, json::GlobalSettings,
 };
-use ql_instances::auth::{AccountData, AccountType};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::{
@@ -41,7 +41,7 @@ pub struct LauncherConfig {
         since = "0.2.0",
         note = "removed feature, field left here for backwards compatibility"
     )]
-    pub java_installs: Option<Vec<String>>,
+    java_installs: Option<Vec<String>>,
 
     /// UI mode (Light/Dark/Auto) set by the user.
     // Since: v0.3
@@ -55,6 +55,11 @@ pub struct LauncherConfig {
     /// The launcher version when you last opened it
     // Since: v0.3
     pub version: Option<String>,
+
+    /// Whether to enable various different caches.
+    /// Since: v0.5.2
+    #[serde(default = "btrue")]
+    pub do_cache: bool,
 
     /// A list of Minecraft accounts logged into the launcher.
     ///
@@ -104,16 +109,23 @@ pub struct LauncherConfig {
     pub persistent: Option<PersistentSettings>,
     // Since: v0.5.1
     pub sidebar: Option<SidebarConfig>,
-    // Since: TBD
+    // Since: v0.5.2
     pub discord_rpc: Option<RpcConfig>,
+    /// Time of the last automatic cleanup, in seconds since the Unix epoch.
+    // Since: v0.5.2
+    last_cleanup: Option<u64>,
     /// Time of last auto-update check result, in seconds since the Unix epoch.
-    // Since: TBD
+    // Since: v0.5.2
     #[cfg(feature = "auto_update")]
-    pub last_update_check: Option<u64>,
+    last_update_check: Option<u64>,
 
     /// Preserve fields when downgrading
     #[serde(flatten)]
     _extra: HashMap<String, serde_json::Value>,
+}
+
+fn btrue() -> bool {
+    true
 }
 
 impl Default for LauncherConfig {
@@ -126,6 +138,7 @@ impl Default for LauncherConfig {
             version: Some(LAUNCHER_VERSION_NAME.to_owned()),
             accounts: None,
             ui_scale: None,
+            do_cache: true,
             java_installs: Some(Vec::new()),
             ui_antialiasing: Some(true),
             account_selected: None,
@@ -136,6 +149,7 @@ impl Default for LauncherConfig {
             persistent: None,
             sidebar: None,
             discord_rpc: None,
+            last_cleanup: None,
             _extra: HashMap::new(),
             #[cfg(feature = "auto_update")]
             last_update_check: None,
@@ -228,13 +242,10 @@ impl LauncherConfig {
     }
 
     fn fix(&mut self) {
-        if self.ui_antialiasing.is_none() {
-            self.ui_antialiasing = Some(true);
-        }
-        if let (Some(accounts), Some(selected)) = (&self.accounts, &self.account_selected) {
-            if !accounts.contains_key(selected) {
-                self.account_selected = None;
-            }
+        if let (Some(accounts), Some(selected)) = (&self.accounts, &self.account_selected)
+            && !accounts.contains_key(selected)
+        {
+            self.account_selected = None;
         }
 
         #[allow(deprecated)]
@@ -242,6 +253,10 @@ impl LauncherConfig {
             if self.java_installs.is_none() {
                 self.java_installs = Some(Vec::new());
             }
+        }
+
+        if let Some(rpc) = &mut self.discord_rpc {
+            rpc.fix();
         }
     }
 
@@ -331,11 +346,11 @@ impl LauncherConfig {
     pub fn should_update_check(&self) -> bool {
         const INTERVAL_SECS: u64 = 60 * 60;
 
-        if let Some(last) = self.last_update_check {
-            if let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-                let elapsed = now.as_secs().saturating_sub(last);
-                return elapsed >= INTERVAL_SECS;
-            }
+        if let Some(last) = self.last_update_check
+            && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        {
+            let elapsed = now.as_secs().saturating_sub(last);
+            return elapsed >= INTERVAL_SECS;
         }
         true
     }
@@ -343,6 +358,29 @@ impl LauncherConfig {
     #[cfg(feature = "auto_update")]
     pub fn update_set_now(&mut self) {
         self.last_update_check = Some(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        );
+    }
+
+    /// Whether the automatic cleanup should run (at most once a week).
+    pub fn should_cleanup(&self) -> bool {
+        const INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
+
+        if let Some(last) = self.last_cleanup
+            && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        {
+            let elapsed = now.as_secs().saturating_sub(last);
+            return elapsed >= INTERVAL_SECS;
+        }
+        true
+    }
+
+    /// Records that the automatic cleanup just ran.
+    pub fn cleanup_set_now(&mut self) {
+        self.last_cleanup = Some(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -366,7 +404,7 @@ pub struct ConfigAccount {
     pub uuid: String,
 
     /// Currently unimplemented, does nothing.
-    pub skin: Option<String>, // TODO: Add skin visualization?
+    skin: Option<String>, // TODO: Add skin visualization?
 
     /// Type of account (default: `Microsoft`)
     pub account_type: Option<AccountType>,
@@ -407,12 +445,10 @@ impl ConfigAccount {
     pub fn get_keyring_identifier<'a>(&'a self, key_username: &'a str) -> &'a str {
         self.keyring_identifier.as_deref().unwrap_or_else(|| {
             // Fallback to old behavior for backwards compatibility
-            match self.account_type.unwrap_or_default() {
-                AccountType::ElyBy => key_username.strip_suffix(" (elyby)"),
-                AccountType::LittleSkin => key_username.strip_suffix(" (littleskin)"),
-                AccountType::Microsoft => Some(key_username),
-            }
-            .unwrap_or(key_username)
+            key_username
+                .strip_suffix(" (elyby)")
+                .or_else(|| key_username.strip_suffix(" (littleskin)"))
+                .unwrap_or(key_username)
         })
     }
 }
@@ -457,7 +493,7 @@ pub struct UiSettings {
     pub idle_fps: Option<u64>,
     /// When the game is launched, the launcher can either
     /// minimize itself, close itself, or do nothing (default).
-    // Since: TBD
+    // Since: v0.5.2
     #[serde(default)]
     pub after_game_opens: AfterLaunchBehavior,
     #[serde(flatten)]
@@ -501,13 +537,14 @@ impl AfterLaunchBehavior {
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default)]
 pub enum UiWindowDecorations {
-    #[serde(rename = "system")]
-    #[default]
-    System,
     #[serde(rename = "left")]
     Left,
     #[serde(rename = "right")]
     Right,
+    #[serde(rename = "system")]
+    #[default]
+    #[serde(other)]
+    System,
 }
 
 /*impl Default for UiWindowDecorations {
@@ -523,7 +560,7 @@ pub enum UiWindowDecorations {
 pub struct PersistentSettings {
     pub selected_instance: Option<Arc<str>>,
     pub selected_remembered: bool,
-    // Since: TBD
+    // Since: v0.5.2
     pub selected_instance_kind: Option<InstanceKind>,
 
     #[serde(default = "default_true")]

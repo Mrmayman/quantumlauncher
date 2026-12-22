@@ -1,6 +1,7 @@
 use std::{
+    cmp::Ordering,
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
 };
@@ -11,7 +12,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::get_locally_installed_mods,
-    state::{InstallModsMessage, NotesMessage},
+    state::{FsWatcher, InstallModsMessage, NotesMessage},
 };
 use ezshortcut::Shortcut;
 use frostmark::MarkState;
@@ -23,15 +24,17 @@ use ql_core::{
     DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry, Loader,
     OptifineUniqueVersion,
     file_utils::DirItem,
+    flags::log_verbose,
     jarmod::JarMods,
     json::{InstanceConfigJson, VersionDetails, instance_config::MainClassMode},
+    pt,
 };
 use ql_mod_manager::{
     loaders::{
         self, forge::ForgeInstallProgress, optifine::OptifineInstallProgress, paper::PaperVersion,
     },
     store::{
-        self, Category, CurseforgeNotAllowed, ModConfig, ModId, ModIndex, QueryType,
+        self, Category, CurseforgeNotAllowed, LocalMod, ModConfig, ModId, ModIndex, QueryType,
         RecommendedMod, SearchMod, SearchResult, SearchSortBy, SelectedMod, StoreBackendType,
     },
 };
@@ -67,6 +70,7 @@ pub enum LaunchModal {
         dragged_to: Option<SDragLocation>,
     },
     SRenamingFolder(FolderId, String, bool),
+    SSearch(String),
 }
 
 pub enum InstanceNotes {
@@ -75,18 +79,8 @@ pub enum InstanceNotes {
         mark_state: MarkState,
     },
     Editing {
-        original: String,
         text_editor: widget::text_editor::Content,
     },
-}
-
-impl InstanceNotes {
-    pub fn get_text(&self) -> &str {
-        match self {
-            InstanceNotes::Viewing { content, .. } => content,
-            InstanceNotes::Editing { original, .. } => original,
-        }
-    }
 }
 
 pub struct LogState {
@@ -96,7 +90,6 @@ pub struct LogState {
 /// The home screen of the launcher.
 pub struct MenuLaunch {
     pub message: Option<InfoMessage>,
-    pub login_progress: Option<ProgressBar<GenericProgress>>,
     pub tab: LaunchTab,
     pub edit_instance: Option<MenuEditInstance>,
     pub notes: Option<InstanceNotes>,
@@ -106,6 +99,8 @@ pub struct MenuLaunch {
     pub sidebar_scroll: SidebarScroll,
     pub sidebar_grid_state: widget::pane_grid::State<bool>,
     sidebar_split: Option<widget::pane_grid::Split>,
+    pub sidebar_search_expanded: HashMap<FolderId, bool>,
+    pub sidebar_search_highlight: Option<Instance>,
 
     pub is_uploading_mclogs: bool,
 }
@@ -148,9 +143,10 @@ impl MenuLaunch {
             message,
             tab: LaunchTab::default(),
             edit_instance: None,
-            login_progress: None,
             sidebar_scroll: SidebarScroll::default(),
             sidebar_grid_state,
+            sidebar_search_expanded: HashMap::new(),
+            sidebar_search_highlight: None,
             log_state: None,
             is_uploading_mclogs: false,
             sidebar_split,
@@ -188,17 +184,24 @@ impl MenuLaunch {
 pub struct MenuEditInstance {
     pub config: InstanceConfigJson,
 
-    // Renaming Instance:
-    pub is_editing_name: bool,
-    pub instance_name: String,
-    pub old_instance_name: Arc<str>,
-    // Changing RAM:
-    pub slider_value: f32,
-    pub slider_text: String,
-    pub memory_input: String,
+    pub state_rename: EditInstanceRename,
+    pub state_ram: EditInstanceRam,
 
     pub main_class_mode: Option<MainClassMode>,
     pub arg_split_by_space: bool,
+}
+
+pub struct EditInstanceRename {
+    pub is_editing: bool,
+    pub name: String,
+    pub old_name: Arc<str>,
+}
+
+pub struct EditInstanceRam {
+    pub slider_value: f32,
+    pub slider_text: String,
+    pub memory_input: String,
+    pub system: Result<sysinfo::System, sysinfo::Error>,
 }
 
 pub enum SelectedState {
@@ -210,21 +213,29 @@ pub enum SelectedState {
 #[derive(Debug, Clone)]
 pub enum ModListEntry {
     Downloaded { id: ModId, config: Box<ModConfig> },
-    Local { file_name: String },
+    Local(LocalMod),
 }
 
 impl ModListEntry {
     pub fn is_manually_installed(&self) -> bool {
         match self {
-            ModListEntry::Local { .. } => true,
+            ModListEntry::Local(_) => true,
             ModListEntry::Downloaded { config, .. } => config.manually_installed,
         }
     }
 
     pub fn name(&self) -> &str {
         match self {
-            ModListEntry::Local { file_name } => file_name,
+            ModListEntry::Local(l) => &l.0,
             ModListEntry::Downloaded { config, .. } => &config.name,
+        }
+    }
+
+    /// Returns the project type ("mod", "resourcepack", "shader", "datapack")
+    pub fn project_type(&self) -> QueryType {
+        match self {
+            ModListEntry::Local(l) => l.1,
+            ModListEntry::Downloaded { config, .. } => config.project_type,
         }
     }
 }
@@ -232,9 +243,7 @@ impl ModListEntry {
 impl From<ModListEntry> for SelectedMod {
     fn from(value: ModListEntry) -> Self {
         match value {
-            ModListEntry::Local { file_name } => SelectedMod::Local {
-                file_name: file_name.clone(),
-            },
+            ModListEntry::Local(l) => SelectedMod::Local(l),
             ModListEntry::Downloaded { id, config } => SelectedMod::Downloaded {
                 name: config.name.clone(),
                 id: id.clone(),
@@ -250,42 +259,209 @@ impl PartialEq<ModListEntry> for SelectedMod {
                 SelectedMod::Downloaded { name, id },
                 ModListEntry::Downloaded { id: id2, config },
             ) => id == id2 && *name == config.name,
-            (SelectedMod::Local { file_name }, ModListEntry::Local { file_name: name2 }) => {
-                file_name == name2
-            }
+            (SelectedMod::Local(l1), ModListEntry::Local(l2)) => l1 == l2,
             _ => false,
         }
     }
 }
 
+impl From<LocalMod> for ModListEntry {
+    fn from(l: LocalMod) -> Self {
+        ModListEntry::Local(l)
+    }
+}
+
+impl From<&LocalMod> for ModListEntry {
+    fn from(l: &LocalMod) -> Self {
+        ModListEntry::Local(l.clone())
+    }
+}
+
 pub struct MenuEditMods {
-    pub mod_update_progress: Option<ProgressBar<GenericProgress>>,
-
-    pub config: InstanceConfigJson,
-    pub mods: ModIndex,
-    // TODO: Use this for dynamically adjusting installable loader buttons
-    pub version_json: Box<VersionDetails>,
-
-    pub locally_installed_mods: HashSet<String>,
+    pub locally_installed_mods: HashSet<LocalMod>,
     pub sorted_mods_list: Vec<ModListEntry>,
 
+    pub file_data: EditModsFileData,
+    pub updates: EditModsUpdates,
+    pub selection: EditModsSelection,
+    pub ui_state: EditModsUiState,
+
+    pub search: Option<String>,
+    pub content_filter: Option<QueryType>,
+}
+
+impl MenuEditMods {
+    pub fn toggle_local_mods_in_ui(&mut self, ids_local: &[LocalMod]) {
+        let remove_old = |n: &SelectedMod| {
+            if let SelectedMod::Local(l) = n {
+                !ids_local.contains(l)
+            } else {
+                true
+            }
+        };
+
+        let add_new = || {
+            ids_local
+                .iter()
+                .map(|n| LocalMod(Arc::from(ql_mod_manager::store::flip_filename(&n.0)), n.1))
+        };
+
+        self.selection.selected_mods.retain(remove_old);
+        self.selection
+            .selected_mods
+            .extend(add_new().map(SelectedMod::Local));
+        self.locally_installed_mods
+            .retain(|l| !ids_local.contains(l));
+        self.locally_installed_mods.extend(add_new());
+    }
+
+    pub fn sort_mods(&mut self) {
+        let downloaded_mods = &self.file_data.mod_index.mods;
+        let locally_installed_mods = &self.locally_installed_mods;
+
+        let mut entries: Vec<ModListEntry> = downloaded_mods
+            .iter()
+            .map(|(id, c)| ModListEntry::Downloaded {
+                id: id.clone(),
+                config: Box::new(c.clone()),
+            })
+            .chain(locally_installed_mods.iter().map(ModListEntry::from))
+            .collect();
+
+        entries.sort_by(|val1, val2| match (val1, val2) {
+            (ModListEntry::Downloaded { .. }, ModListEntry::Local(_)) => Ordering::Less,
+            (ModListEntry::Local(_), ModListEntry::Downloaded { .. }) => Ordering::Greater,
+
+            (
+                ModListEntry::Downloaded { config: c1, .. },
+                ModListEntry::Downloaded { config: c2, .. },
+            ) => match (c1.manually_installed, c2.manually_installed) {
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                _ => match c1.project_type.cmp(&c2.project_type) {
+                    Ordering::Equal => c1.name.cmp(&c2.name),
+                    other => other,
+                },
+            },
+            (ModListEntry::Local(l1), ModListEntry::Local(l2)) => match l1.1.cmp(&l2.1) {
+                Ordering::Equal => l1.0.cmp(&l2.0),
+                other => other,
+            },
+        });
+
+        self.sorted_mods_list = entries;
+    }
+}
+
+pub struct EditModsUpdates {
+    pub progress: Option<ProgressBar<GenericProgress>>,
+    pub check_handle: Option<iced::task::Handle>,
+    pub available: Vec<(ModId, String, bool)>,
+}
+
+pub struct EditModsSelection {
     pub selected_mods: HashSet<SelectedMod>,
     pub shift_selected_mods: HashSet<SelectedMod>,
-    pub selected_state: SelectedState,
-
-    pub update_check_handle: Option<iced::task::Handle>,
-    pub available_updates: Vec<(ModId, String, bool)>,
-
-    pub info_message: Option<InfoMessage>,
-
-    pub list_scroll: AbsoluteOffset,
+    pub state: SelectedState,
     /// Index of the item selected before pressing shift
     pub list_shift_index: Option<usize>,
+}
+
+pub struct EditModsUiState {
+    pub info_message: Option<InfoMessage>,
+    pub list_scroll: AbsoluteOffset,
     pub drag_and_drop_hovered: bool,
     pub modal: Option<MenuEditModsModal>,
-    pub search: Option<String>,
-
     pub width_name: f32,
+}
+
+pub struct EditModsFileData {
+    pub config: InstanceConfigJson,
+    pub mod_index: ModIndex,
+    // TODO: Use this for dynamically adjusting installable loader buttons
+    pub details: Box<VersionDetails>,
+
+    pub content_watcher: ContentWatcher,
+    pub index_watcher: FsWatcher,
+}
+
+pub struct ContentWatcher {
+    pub mods: Option<FsWatcher>,
+    pub resource_packs: Option<FsWatcher>,
+    pub texture_packs: Option<FsWatcher>,
+    pub shaders: Option<FsWatcher>,
+    pub data_packs: Option<FsWatcher>,
+}
+
+impl ContentWatcher {
+    pub fn new(dotmc_dir: &Path) -> Self {
+        let watch = |dir| FsWatcher::new(dotmc_dir.join(dir)).ok();
+
+        Self {
+            mods: watch("mods"),
+            resource_packs: watch("resourcepacks"),
+            texture_packs: watch("texturepacks"),
+            shaders: watch("shaderpacks"),
+            data_packs: watch("datapacks"),
+        }
+    }
+
+    pub fn tick(&self) -> Option<QueryType> {
+        if let Some(w) = &self.mods
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (mods)");
+            }
+            return Some(QueryType::Mods);
+        }
+        if let Some(w) = &self.resource_packs
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (resourcepacks)");
+            }
+            return Some(QueryType::ResourcePacks);
+        }
+        if let Some(w) = &self.texture_packs
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (texturepacks)");
+            }
+            return Some(QueryType::ResourcePacks);
+        }
+        if let Some(w) = &self.shaders
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (shaderpacks)");
+            }
+            return Some(QueryType::Shaders);
+        }
+        if let Some(w) = &self.data_packs
+            && w.has_changed()
+        {
+            if log_verbose() {
+                pt!("Watch: dir changed (datapacks)");
+            }
+            return Some(QueryType::DataPacks);
+        }
+
+        None
+    }
+
+    #[allow(unused)] // Just for type safety
+    pub fn get(&self, query_type: QueryType) -> Option<&FsWatcher> {
+        match query_type {
+            QueryType::Mods => &self.mods,
+            QueryType::Shaders => &self.shaders,
+            QueryType::ModPacks => return None,
+            QueryType::DataPacks => &self.data_packs,
+            QueryType::ResourcePacks => &self.resource_packs,
+        }
+        .as_ref()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -321,23 +497,33 @@ impl InfoMessage {
 pub enum MenuEditModsModal {
     Submenu,
     RightClick(ModId, (f32, f32)),
+    FolderMenu,
+    AddFile,
 }
 
 impl MenuEditMods {
     pub fn update_locally_installed_mods(
         idx: &ModIndex,
         selected_instance: &Instance,
+        project_type: QueryType,
     ) -> Task<Message> {
-        let mut blacklist = Vec::new();
+        let mut blacklist = HashSet::new();
         for mod_info in idx.mods.values() {
+            if mod_info.project_type != project_type {
+                continue;
+            }
             for file in &mod_info.files {
-                blacklist.push(file.filename.clone());
-                blacklist.push(format!("{}.disabled", file.filename));
+                blacklist.insert(file.filename.clone());
+                blacklist.insert(format!("{}.disabled", file.filename));
             }
         }
         Task::perform(
-            get_locally_installed_mods(selected_instance.get_dot_minecraft_path(), blacklist),
-            |n| ManageModsMessage::LocalIndexLoaded(n).into(),
+            get_locally_installed_mods(
+                selected_instance.get_dot_minecraft_path(),
+                blacklist,
+                project_type,
+            ),
+            move |n| ManageModsMessage::LocalFilesLoaded(n, project_type).into(),
         )
     }
 
@@ -346,8 +532,9 @@ impl MenuEditMods {
     /// - The filenames of local mods
     ///
     /// ...respectively, from the mods selected in the mod menu.
-    pub fn get_kinds_of_ids(&self) -> (Vec<ModId>, Vec<String>) {
+    pub fn get_kinds_of_ids(&self) -> (Vec<ModId>, Vec<LocalMod>) {
         let ids_downloaded = self
+            .selection
             .selected_mods
             .iter()
             .filter_map(|s_mod| {
@@ -359,24 +546,22 @@ impl MenuEditMods {
             })
             .collect();
 
-        let ids_local: Vec<String> = self
+        let ids_local = self
+            .selection
             .selected_mods
             .iter()
-            .filter_map(|s_mod| {
-                if let SelectedMod::Local { file_name } = s_mod {
-                    Some(file_name.clone())
-                } else {
-                    None
-                }
-            })
+            .filter_map(SelectedMod::local)
+            .filter(|n| n.1.is_toggleable())
+            .cloned()
             .collect();
+
         (ids_downloaded, ids_local)
     }
 
     pub fn update_selected_state(&mut self) {
-        self.selected_state = if self.selected_mods.is_empty() {
+        self.selection.state = if self.selection.selected_mods.is_empty() {
             SelectedState::None
-        } else if self.selected_mods.len() == self.sorted_mods_list.len() {
+        } else if self.selection.selected_mods.len() == self.sorted_mods_list.len() {
             SelectedState::All
         } else {
             SelectedState::Some
@@ -384,7 +569,7 @@ impl MenuEditMods {
     }
 
     pub fn is_selected(&self, clicked_id: &ModId) -> bool {
-        self.selected_mods.iter().any(|n| {
+        self.selection.selected_mods.iter().any(|n| {
             if let SelectedMod::Downloaded { id, .. } = n {
                 id == clicked_id
             } else {
@@ -394,7 +579,7 @@ impl MenuEditMods {
     }
 }
 
-pub struct MenuExportMods {
+pub struct MenuExportModsText {
     pub selected_mods: HashSet<SelectedMod>,
 }
 
@@ -406,9 +591,68 @@ pub struct MenuEditJarMods {
 }
 
 pub enum MenuCreateInstance {
-    Choosing(MenuCreateInstanceChoosing),
-    DownloadingInstance(ProgressBar<DownloadProgress>),
+    Choosing(Box<MenuCreateInstanceChoosing>),
+    DownloadingInstance(
+        ProgressBar<DownloadProgress>,
+        InstanceKind,
+        CreateInstanceLoader,
+    ),
     ImportingInstance(ProgressBar<GenericProgress>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateInstanceTab {
+    Details,
+    Advanced,
+}
+
+impl std::fmt::Display for CreateInstanceTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Details => "Details",
+            Self::Advanced => "Advanced",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateInstanceFabricVersionsKey {
+    pub version: String,
+    pub is_quilt: bool,
+    pub kind: InstanceKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum CreateInstanceFabricVersions {
+    NotLoaded,
+    Loading {
+        key: CreateInstanceFabricVersionsKey,
+    },
+    Loaded {
+        key: CreateInstanceFabricVersionsKey,
+        list: loaders::fabric::FabricVersionList,
+    },
+    Error {
+        key: CreateInstanceFabricVersionsKey,
+        err: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateInstanceLoader {
+    pub loader: Loader,
+    pub fabric_version: Option<String>,
+    pub fabric_backend: loaders::fabric::BackendType,
+}
+
+impl Default for CreateInstanceLoader {
+    fn default() -> Self {
+        Self {
+            loader: Loader::Vanilla,
+            fabric_version: None,
+            fabric_backend: loaders::fabric::BackendType::Fabric,
+        }
+    }
 }
 
 pub struct MenuCreateInstanceChoosing {
@@ -417,8 +661,8 @@ pub struct MenuCreateInstanceChoosing {
     // UI:
     pub kind: InstanceKind,
     pub search_box: String,
-    pub show_category_dropdown: bool,
     pub selected_categories: HashSet<ql_core::ListEntryKind>,
+    pub tab: CreateInstanceTab,
     // Sidebar resizing:
     pub sidebar_grid_state: widget::pane_grid::State<bool>,
     pub sidebar_split: Option<widget::pane_grid::Split>,
@@ -426,7 +670,8 @@ pub struct MenuCreateInstanceChoosing {
     pub selected_version: ListEntry,
     pub instance_name: String,
     pub download_assets: bool,
-    pub loader: Loader,
+    pub loader: CreateInstanceLoader,
+    pub fabric_versions: CreateInstanceFabricVersions,
 }
 
 pub enum MenuInstallFabric {
@@ -440,6 +685,10 @@ pub enum MenuInstallFabric {
         fabric_versions: loaders::fabric::FabricVersionList,
         progress: Option<ProgressBar<GenericProgress>>,
     },
+    Installing {
+        backend: loaders::fabric::BackendType,
+        progress: ProgressBar<GenericProgress>,
+    },
     Unsupported(bool),
 }
 
@@ -448,7 +697,8 @@ impl MenuInstallFabric {
         match self {
             MenuInstallFabric::Loading { is_quilt, .. }
             | MenuInstallFabric::Unsupported(is_quilt) => *is_quilt,
-            MenuInstallFabric::Loaded { backend, .. } => backend.is_quilt(),
+            MenuInstallFabric::Loaded { backend, .. }
+            | MenuInstallFabric::Installing { backend, .. } => backend.is_quilt(),
         }
     }
 }
@@ -470,7 +720,7 @@ pub struct MenuInstallForge {
     pub is_java_getting_installed: bool,
 }
 
-#[allow(unused)]
+#[cfg(feature = "auto_update")]
 pub struct MenuLauncherUpdate {
     pub url: String,
     pub progress: Option<ProgressBar<GenericProgress>>,
@@ -488,7 +738,7 @@ pub struct MenuModsDownload {
     pub description: Option<MarkState>,
 
     pub mod_descriptions: HashMap<ModId, String>,
-    pub mods_download_in_progress: HashMap<ModId, (String, ModOperation)>,
+    pub mods_download_in_progress: HashMap<ModId, (Arc<str>, ModOperation)>,
     pub opened_mod: Option<usize>,
     pub latest_load: Instant,
     pub scroll_offset: AbsoluteOffset,
@@ -541,6 +791,7 @@ impl ModsDownloadSearch {
 pub struct ModCategoryState {
     pub categories: Result<Vec<Category>, String>,
     pub selected: HashSet<String>,
+    pub collapsed_categories: HashSet<String>,
     /// Whether to search for mods containing *all*
     /// the categories, instead of just any of them.
     ///
@@ -553,6 +804,7 @@ impl Default for ModCategoryState {
         Self {
             categories: Ok(Vec::new()),
             selected: HashSet::new(),
+            collapsed_categories: HashSet::new(),
             use_all: true,
         }
     }
@@ -562,6 +814,7 @@ impl ModCategoryState {
     pub fn reset(&mut self) {
         self.categories = Ok(Vec::new());
         self.selected.clear();
+        self.collapsed_categories.clear();
     }
 
     pub fn toggle(&mut self, slug: &str) {
@@ -571,12 +824,34 @@ impl ModCategoryState {
             self.selected.insert(slug.to_string());
         }
     }
+
+    pub fn toggle_collapsed(&mut self, slug: &str) {
+        if self.collapsed_categories.contains(slug) {
+            self.collapsed_categories.remove(slug);
+        } else {
+            self.collapsed_categories.insert(slug.to_owned());
+        }
+    }
+
+    pub fn is_collapsed(&self, slug: &str) -> bool {
+        self.collapsed_categories.contains(slug)
+    }
 }
 
 pub struct MenuLauncherSettings {
-    pub temp_scale: f64,
     pub selected_tab: LauncherSettingsTab,
+
+    pub temp_scale: f64,
     pub arg_split_by_space: bool,
+
+    pub outmsg: Option<String>,
+    pub outmsg_at: SettingsOutmsg,
+}
+
+pub enum SettingsOutmsg {
+    Assets,
+    Libraries,
+    Cache,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -584,6 +859,7 @@ pub enum LauncherSettingsTab {
     #[default]
     UserInterface,
     Presence,
+    Launcher,
     Game,
     About,
 }
@@ -593,6 +869,7 @@ impl std::fmt::Display for LauncherSettingsTab {
         f.write_str(match self {
             LauncherSettingsTab::UserInterface => "Appearance",
             LauncherSettingsTab::Game => "Game",
+            LauncherSettingsTab::Launcher => "Launcher",
             LauncherSettingsTab::About => "About",
             LauncherSettingsTab::Presence => "Discord Presence",
         })
@@ -600,14 +877,20 @@ impl std::fmt::Display for LauncherSettingsTab {
 }
 
 impl LauncherSettingsTab {
-    pub const ALL: &'static [Self] =
-        &[Self::UserInterface, Self::Presence, Self::Game, Self::About];
+    pub const ALL: &'static [Self] = &[
+        Self::UserInterface,
+        Self::Presence,
+        Self::Game,
+        Self::Launcher,
+        Self::About,
+    ];
 
     pub const fn next(self) -> Self {
         match self {
             Self::UserInterface => Self::Presence,
             Self::Presence => Self::Game,
-            Self::Game | Self::About => Self::About,
+            Self::Game => Self::Launcher,
+            Self::Launcher | Self::About => Self::About,
         }
     }
 
@@ -615,7 +898,8 @@ impl LauncherSettingsTab {
         match self {
             Self::UserInterface | Self::Presence => Self::UserInterface,
             Self::Game => Self::Presence,
-            Self::About => Self::Game,
+            Self::Launcher => Self::Game,
+            Self::About => Self::Launcher,
         }
     }
 }
@@ -638,6 +922,7 @@ pub enum MenuRecommendedMods {
     },
     Loaded {
         mods: Vec<(bool, RecommendedMod)>,
+        filters: HashSet<ql_mod_manager::store::recommended::Category>,
         config: InstanceConfigJson,
     },
     InstallALoader,
@@ -700,7 +985,7 @@ pub struct MenuModDescription {
 /// The enum that represents which menu is opened currently.
 pub enum State {
     /// Default home screen
-    Launch(MenuLaunch),
+    Launch(Box<MenuLaunch>),
     Create(MenuCreateInstance),
     /// Screen to guide new users to the launcher
     Welcome(MenuWelcome),
@@ -708,8 +993,8 @@ pub enum State {
     #[cfg(feature = "auto_update")]
     UpdateFound(MenuLauncherUpdate),
 
-    EditMods(MenuEditMods),
-    ExportMods(MenuExportMods),
+    EditMods(Box<MenuEditMods>),
+    ExportModsText(MenuExportModsText),
     EditJarMods(MenuEditJarMods),
     ImportModpack(ProgressBar<GenericProgress>),
     CurseforgeManualDownload(MenuCurseforgeManualDownload),
@@ -744,7 +1029,7 @@ pub enum State {
 
     InstallJava,
 
-    ModsDownload(MenuModsDownload),
+    ModsDownload(Box<MenuModsDownload>),
     ModDescription(MenuModDescription),
     LauncherSettings(MenuLauncherSettings),
     ManagePresets(MenuEditPresets),

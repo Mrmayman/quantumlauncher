@@ -17,7 +17,7 @@
 //!
 //! ```no_run
 //! # async fn do1() -> Result<(), Box<dyn std::error::Error>> {
-//! use ql_instances::auth::ms::login_1_link;
+//! use ql_auth::ms::login_1_link;
 //! let auth_code_response = login_1_link().await?;
 //! // AuthCodeResponse { verification_uri, user_code, .. }
 //! # Ok(()) }
@@ -30,16 +30,9 @@
 //! ```no_run
 //! # async fn do2() -> Result<(), Box<dyn std::error::Error>> {
 //! # // Default construction
-//! # let auth_code_response = ql_instances::auth::ms::AuthCodeResponse {
-//! #     user_code: String::new(),
-//! #     device_code: String::new(),
-//! #     verification_uri: String::new(),
-//! #     expires_in: 0,
-//! #     interval: 0,
-//! #     message: String::new(),
-//! # };
-//! use ql_instances::auth::ms::login_3_xbox;
-//! use ql_instances::auth::ms::login_2_wait;
+//! # let auth_code_response: ql_auth::ms::AuthCodeResponse = unsafe { std::mem::zeroed() };
+//! use ql_auth::ms::login_3_xbox;
+//! use ql_auth::ms::login_2_wait;
 //!
 //! let auth_token_response = login_2_wait(auth_code_response).await?;
 //! // AuthTokenResponse { access_token, refresh_token }
@@ -60,20 +53,23 @@
 //! # async fn do3() -> Result<(), Box<dyn std::error::Error>> {
 //! # let username = String::new();
 //! # let refresh_token = String::new();
-//! use ql_instances::auth::ms::login_refresh;
+//! use ql_auth::ms::login_refresh;
 //! let account_data = login_refresh(username, refresh_token, None).await?;
 //! # Ok(()) }
 //! ```
 
-use ql_core::{CLIENT, GenericProgress, IntoJsonError, JsonError, RequestError, info, pt, retry};
-use reqwest::{Client, StatusCode};
+use ql_core::{GenericProgress, IntoJsonError, info, pt, request::CLIENT_UNCACHED, retry};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 
-use crate::auth::AccountType;
+use crate::AccountType;
 
-use super::{AccountData, KeyringError};
+use super::AccountData;
+
+mod error;
+pub use error::{Error, MsaResponseError, ResponseError};
 
 /// The API key for logging into Minecraft.
 ///
@@ -91,11 +87,11 @@ pub const CLIENT_ID: &str = "43431a16-38f5-4b42-91f9-4bf70c3bee1e";
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AuthCodeResponse {
     pub user_code: String,
-    pub device_code: String,
+    device_code: String,
     pub verification_uri: String,
-    pub expires_in: isize,
-    pub interval: u64,
-    pub message: String,
+    expires_in: isize,
+    interval: u64,
+    message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -104,8 +100,8 @@ pub struct AuthTokenResponse {
     // pub scope: String,
     // pub expires_in: i64,
     // pub ext_expires_in: i64,
-    pub access_token: String,
-    pub refresh_token: String,
+    access_token: String,
+    refresh_token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -129,78 +125,14 @@ struct MinecraftAuthResponse {
 #[derive(Debug, Clone, Deserialize)]
 struct RefreshResponse {
     // pub expires_in: u64,
-    pub access_token: String,
-    pub refresh_token: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-struct AuthServiceErrorMessage {
-    error: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[allow(non_snake_case)]
-pub struct MsaResponseError {
-    pub path: String,
-    pub error: String,
-    pub errorMessage: String,
-}
-
-impl std::fmt::Display for MsaResponseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "error: {}\nat: {}\n({})",
-            self.errorMessage, self.path, self.error
-        )
-    }
+    access_token: String,
+    refresh_token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 struct MinecraftFinalDetails {
     id: Option<String>,
     name: String,
-}
-
-const AUTH_ERR_PREFIX: &str = "while managing Microsoft account:\n";
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("{AUTH_ERR_PREFIX}{0}")]
-    Request(#[from] RequestError),
-    #[error("{AUTH_ERR_PREFIX}{0}")]
-    Json(#[from] JsonError),
-    #[error("{AUTH_ERR_PREFIX}Invalid account access token!")]
-    InvalidAccessToken,
-    #[error(
-        "{AUTH_ERR_PREFIX}An unknown error has occurred (code: {0})\n\nThis is a major bug! Please report in discord."
-    )]
-    UnknownError(StatusCode),
-    #[error("{AUTH_ERR_PREFIX}missing JSON field: {0}")]
-    MissingField(String),
-    #[error("{AUTH_ERR_PREFIX}no uuid found for account")]
-    NoUuid,
-    #[error("{AUTH_ERR_PREFIX}{0}")]
-    KeyringError(#[from] KeyringError),
-    #[error("{AUTH_ERR_PREFIX}{0}")]
-    Response(MsaResponseError),
-
-    #[error(
-        "Your Microsoft account doesn't own Minecraft!\nJust enter the username in the text box instead of logging in."
-    )]
-    DoesntOwnGame,
-}
-
-impl From<reqwest::Error> for Error {
-    fn from(value: reqwest::Error) -> Self {
-        Self::Request(RequestError::ReqwestError(value))
-    }
-}
-
-impl From<keyring::Error> for Error {
-    fn from(err: keyring::Error) -> Self {
-        Self::KeyringError(KeyringError(err))
-    }
 }
 
 /// Gets the account info from the
@@ -221,7 +153,7 @@ pub async fn login_refresh(
     send_progress(sender.as_ref(), 0, 4, "Refreshing account token...");
 
     let response: String = retry(|| async {
-        CLIENT
+        CLIENT_UNCACHED
             .post("https://login.live.com/oauth20_token.srf")
             .form(&[
                 ("client_id", CLIENT_ID),
@@ -237,7 +169,7 @@ pub async fn login_refresh(
     })
     .await?;
 
-    let data: RefreshResponse = serde_json::from_str(&response).json(response)?;
+    let data: RefreshResponse = parse_json(&response)?;
 
     let entry = keyring::Entry::new("QuantumLauncher", &username)?;
     entry.set_password(&data.refresh_token)?;
@@ -259,7 +191,7 @@ pub async fn login_1_link() -> Result<AuthCodeResponse, Error> {
     info!("Logging into Microsoft Account...");
 
     pt!("Sending device code request");
-    let response = CLIENT
+    let response = CLIENT_UNCACHED
         .get("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode")
         .query(&[
             ("client_id", CLIENT_ID),
@@ -270,7 +202,7 @@ pub async fn login_1_link() -> Result<AuthCodeResponse, Error> {
         .text()
         .await?;
 
-    let data: AuthCodeResponse = serde_json::from_str(&response).json(response)?;
+    let data: AuthCodeResponse = parse_json(&response)?;
 
     pt!(
         "Go to {} and enter code {} (shown in menu)",
@@ -289,11 +221,11 @@ pub async fn login_3_xbox(
     let steps = if check_ownership { 5 } else { 4 };
 
     send_progress(sender.as_ref(), 1, steps, "Logging into Xbox live...");
-    let xbox = login_in_xbox_live(&CLIENT, &data).await?;
+    let xbox = login_in_xbox_live(&data).await?;
     send_progress(sender.as_ref(), 2, steps, "Logging into Minecraft...");
-    let minecraft = login_in_minecraft(&CLIENT, &xbox).await?;
+    let minecraft = login_in_minecraft(&xbox).await?;
     send_progress(sender.as_ref(), 3, steps, "Getting account details...");
-    let final_details = get_final_details(&CLIENT, &minecraft).await?;
+    let final_details = get_final_details(&minecraft).await?;
 
     if check_ownership {
         send_progress(sender.as_ref(), 4, steps, "Checking game ownership...");
@@ -344,7 +276,7 @@ pub async fn login_2_wait(response: AuthCodeResponse) -> Result<AuthTokenRespons
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(response.interval + 1)).await;
 
-        let code_resp = CLIENT
+        let code_resp = CLIENT_UNCACHED
             .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
             .form(&[
                 ("client_id", CLIENT_ID),
@@ -357,9 +289,14 @@ pub async fn login_2_wait(response: AuthCodeResponse) -> Result<AuthTokenRespons
 
         match code_resp.status() {
             StatusCode::BAD_REQUEST => {
+                #[derive(Deserialize)]
+                struct AuthServiceErrorMessage {
+                    error: String,
+                }
+
                 let txt = code_resp.text().await?;
-                let error: AuthServiceErrorMessage = serde_json::from_str(&txt).json(txt)?;
-                match &error.error as &str {
+                let error: AuthServiceErrorMessage = parse_json(&txt)?;
+                match error.error.as_str() {
                     "authorization_declined" | "expired_token" | "invalid_grant" => {
                         return Err(Error::InvalidAccessToken);
                     }
@@ -369,7 +306,7 @@ pub async fn login_2_wait(response: AuthCodeResponse) -> Result<AuthTokenRespons
 
             StatusCode::OK => {
                 let text = code_resp.text().await?;
-                let response: AuthTokenResponse = serde_json::from_str(&text).json(text)?;
+                let response: AuthTokenResponse = parse_json(&text)?;
                 return Ok(response);
             }
             code => {
@@ -379,10 +316,7 @@ pub async fn login_2_wait(response: AuthCodeResponse) -> Result<AuthTokenRespons
     }
 }
 
-async fn login_in_xbox_live(
-    client: &Client,
-    auth_token: &AuthTokenResponse,
-) -> Result<XboxLiveAuthResponse, Error> {
+async fn login_in_xbox_live(auth_token: &AuthTokenResponse) -> Result<XboxLiveAuthResponse, Error> {
     let xbox_authenticate_json = json!({
         "Properties": {
             "AuthMethod": "RPS",
@@ -393,7 +327,7 @@ async fn login_in_xbox_live(
         "TokenType": "JWT"
     });
 
-    let xbox_res = client
+    let xbox_res = CLIENT_UNCACHED
         .post("https://user.auth.xboxlive.com/user/authenticate")
         .json(&xbox_authenticate_json)
         .send()
@@ -401,12 +335,11 @@ async fn login_in_xbox_live(
         .text()
         .await?;
 
-    let xbox_res: XboxLiveAuthResponse = serde_json::from_str(&xbox_res).json(xbox_res)?;
+    let xbox_res: XboxLiveAuthResponse = parse_json(&xbox_res)?;
     Ok(xbox_res)
 }
 
 async fn login_in_minecraft(
-    client: &Client,
     xbox_res: &XboxLiveAuthResponse,
 ) -> Result<MinecraftAuthResponse, Error> {
     let xbox_token = &xbox_res.token;
@@ -425,7 +358,7 @@ async fn login_in_minecraft(
             "xbox_res.display_claims.xui[0].uhs".to_owned(),
         ))?;
 
-    let xbox_security_token_res = client
+    let xbox_security_token_res = CLIENT_UNCACHED
         .post("https://xsts.auth.xboxlive.com/xsts/authorize")
         .json(&json!({
             "Properties": {
@@ -440,12 +373,11 @@ async fn login_in_minecraft(
         .text()
         .await?;
 
-    let xbox_security_token_res: XboxLiveAuthResponse =
-        serde_json::from_str(&xbox_security_token_res).json(xbox_security_token_res)?;
+    let xbox_security_token_res: XboxLiveAuthResponse = parse_json(&xbox_security_token_res)?;
 
     let xbox_security_token = &xbox_security_token_res.token;
 
-    let minecraft_resp = client
+    let minecraft_resp = CLIENT_UNCACHED
         .post("https://api.minecraftservices.com/authentication/login_with_xbox")
         .json(&json!({
             "identityToken":
@@ -458,16 +390,14 @@ async fn login_in_minecraft(
         .text()
         .await?;
 
-    let minecraft_resp: MinecraftAuthResponse =
-        serde_json::from_str(&minecraft_resp).json(minecraft_resp)?;
+    let minecraft_resp: MinecraftAuthResponse = parse_json(&minecraft_resp)?;
     Ok(minecraft_resp)
 }
 
 async fn get_final_details(
-    client: &Client,
     minecraft_res: &MinecraftAuthResponse,
 ) -> Result<MinecraftFinalDetails, Error> {
-    let text = client
+    let text = CLIENT_UNCACHED
         .get("https://api.minecraftservices.com/minecraft/profile")
         .header("Accept", "application/json")
         .bearer_auth(&minecraft_res.access_token)
@@ -476,19 +406,7 @@ async fn get_final_details(
         .text()
         .await?;
 
-    let info = match serde_json::from_str::<MinecraftFinalDetails>(&text).json(text.clone()) {
-        Ok(n) => n,
-        Err(err) => {
-            if let Ok(response_err) = serde_json::from_str::<MsaResponseError>(&text) {
-                return Err(if response_err.error == "NOT_FOUND" {
-                    Error::DoesntOwnGame
-                } else {
-                    Error::Response(response_err)
-                });
-            }
-            return Err(err.into());
-        }
-    };
+    let info: MinecraftFinalDetails = parse_json(&text)?;
     Ok(info)
 }
 
@@ -498,16 +416,29 @@ async fn check_minecraft_ownership(access_token: &str) -> Result<bool, Error> {
         items: Vec<serde_json::Value>,
     }
 
-    let client = Client::new();
-
-    let response = client
+    let response = CLIENT_UNCACHED
         .get("https://api.minecraftservices.com/entitlements/mcstore")
         .bearer_auth(access_token)
         .send()
         .await?
         .text()
         .await?;
-    let response: Ownership = serde_json::from_str(&response).json(response)?;
+    let response: Ownership = parse_json(&response)?;
 
     Ok(!response.items.is_empty())
+}
+
+fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, Error> {
+    match serde_json::from_str(text) {
+        Ok(n) => Ok(n),
+        Err(err) => {
+            if let Ok(response_err) = serde_json::from_str::<MsaResponseError>(text) {
+                Err(response_err.into())
+            } else if let Ok(response_err) = serde_json::from_str::<ResponseError>(text) {
+                Err(response_err.into())
+            } else {
+                Err(err.json(text.to_owned()).into())
+            }
+        }
+    }
 }

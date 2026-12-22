@@ -38,7 +38,9 @@ impl Launcher {
                     {
                         menu.latest_load = search.start_time;
 
-                        if let (Some(results), true) = (&mut menu.results, search.offset > 0) {
+                        if let Some(results) = &mut menu.results
+                            && search.offset > 0
+                        {
                             results.mods.extend(search.mods);
                         } else {
                             menu.results = Some(search);
@@ -81,14 +83,12 @@ impl Launcher {
                 }
             }
             InstallModsMessage::Open => match block_on(self.open_mods_store()) {
-                Ok(command) => return command,
+                Ok(task) => return task,
                 Err(err) => self.set_error(err),
             },
             InstallModsMessage::TickDesc(update_msg) => {
-                if let State::ModsDownload(MenuModsDownload {
-                    description: Some(description),
-                    ..
-                }) = &mut self.state
+                if let State::ModsDownload(menu) = &mut self.state
+                    && let Some(description) = &mut menu.description
                 {
                     description.update(update_msg);
                 }
@@ -126,14 +126,14 @@ impl Launcher {
                 }
             }
             InstallModsMessage::LoadedExtendedInfo(Ok((id, info))) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    if let Some(res) = &mut menu.results {
-                        for m in &mut res.mods {
-                            // Fill in that mod's entry with extended info
-                            if m.get_id() == id {
-                                *m = info;
-                                break;
-                            }
+                if let State::ModsDownload(menu) = &mut self.state
+                    && let Some(res) = &mut menu.results
+                {
+                    for m in &mut res.mods {
+                        // Fill in that mod's entry with extended info
+                        if m.get_id() == id {
+                            *m = info;
+                            break;
                         }
                     }
                 }
@@ -206,16 +206,21 @@ impl Launcher {
             }
 
             InstallModsMessage::CategoriesLoaded(res, backend) => {
-                if let State::ModsDownload(menu) = &mut self.state {
-                    if menu.search.backend == backend {
-                        menu.search.categories.categories = res;
-                    }
+                if let State::ModsDownload(menu) = &mut self.state
+                    && menu.search.backend == backend
+                {
+                    menu.search.categories.categories = res;
                 }
             }
             InstallModsMessage::CategoriesToggle(slug) => {
                 if let State::ModsDownload(menu) = &mut self.state {
                     menu.search.categories.toggle(&slug);
                     return menu.search_store(is_server, 0);
+                }
+            }
+            InstallModsMessage::CategoriesCollapse(slug) => {
+                if let State::ModsDownload(menu) = &mut self.state {
+                    menu.search.categories.toggle_collapsed(&slug);
                 }
             }
 
@@ -248,12 +253,10 @@ impl Launcher {
                 );
             }
             InstallModsMessage::Uninstall(index) => {
-                let State::ModsDownload(MenuModsDownload {
-                    results: Some(results),
-                    mods_download_in_progress,
-                    ..
-                }) = &mut self.state
-                else {
+                let State::ModsDownload(menu) = &mut self.state else {
+                    return Task::none();
+                };
+                let Some(results) = &mut menu.results else {
                     return Task::none();
                 };
                 let Some(hit) = results.mods.get(index) else {
@@ -262,7 +265,7 @@ impl Launcher {
                 };
 
                 let mod_id = hit.get_id();
-                mods_download_in_progress
+                menu.mods_download_in_progress
                     .insert(mod_id.clone(), (hit.title.clone(), ModOperation::Deleting));
                 let selected_instance = self.instance().clone();
 
@@ -287,7 +290,7 @@ impl Launcher {
 
         let config = InstanceConfigJson::read(instance).await?;
         let version_json = if let State::EditMods(menu) = &self.state {
-            menu.version_json.clone()
+            menu.file_data.details.clone()
         } else {
             Box::new(VersionDetails::load(instance).await?)
         };
@@ -309,12 +312,12 @@ impl Launcher {
             version_json,
             mod_index,
         };
-        let command = Task::batch([
+        let task = Task::batch([
             menu.search_store(instance.is_server(), 0),
             menu.search.load_categories(),
         ]);
-        self.state = State::ModsDownload(menu);
-        Ok(command)
+        self.state = State::ModsDownload(Box::new(menu));
+        Ok(task)
     }
 
     fn mod_download(&mut self, index: usize) -> Task<Message> {
@@ -379,7 +382,7 @@ impl MenuModsDownload {
             .collect();
 
         let s = &self.search;
-        let version = self.version_json.get_id().to_owned();
+        let version = self.version_json.get_id().into_owned();
         let loader = self.config.mod_type;
         let query = Query {
             name: s.term.clone(),

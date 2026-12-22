@@ -1,15 +1,20 @@
-use ql_core::err;
+use ql_core::{eeprintln, err};
 
-use crate::search::kill_proc;
+use crate::search::{kill_proc, unix::kwin};
 
 pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
+    let is_wl = std::env::var("WAYLAND_DISPLAY").is_ok();
     if which::which("xdotool").is_err() {
-        err!("xdotool isn't installed! Please install it first.");
-        std::process::exit(1);
+        if is_wl {
+            return kwin::search_for_window(pid, sys);
+        } else {
+            eeprintln!("xdotool isn't installed! Please install it first.");
+            std::process::exit(1);
+        }
     }
 
     if which::which("xrandr").is_err() {
-        err!("xrandr isn't installed! The game might break without it");
+        eeprintln!("xrandr isn't installed! The game might break without it");
     }
 
     match duct::cmd("xdotool", &["search", "--pid", pid.to_string().as_str()])
@@ -18,7 +23,6 @@ pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
     {
         Ok(n) => {
             if kill_process(pid, sys, n) {
-                println!();
                 return true;
             }
         }
@@ -29,7 +33,6 @@ pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
         {
             Ok(n) => {
                 if kill_process(pid, sys, n) {
-                    println!();
                     return true;
                 }
             }
@@ -39,18 +42,17 @@ pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
             }
         },
     }
+
+    if is_wl {
+        return kwin::search_for_window(pid, sys);
+    }
     false
 }
 
 fn kill_process(pid: u32, sys: &sysinfo::System, n: std::process::Output) -> bool {
-    if String::from_utf8_lossy(&n.stdout)
+    String::from_utf8_lossy(&n.stdout)
         .lines()
         .map(|n| n.trim())
         .any(|n| !n.is_empty())
-    {
-        if kill_proc(pid, sys) {
-            return true;
-        }
-    }
-    false
+        && kill_proc(pid, sys)
 }

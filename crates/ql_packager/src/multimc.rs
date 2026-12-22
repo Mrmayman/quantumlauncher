@@ -8,7 +8,7 @@ use std::{
 use crate::{InstancePackageError, import::OUT_OF, import::pipe_progress};
 use ql_core::{
     GenericProgress, Instance, IntoIoError, IntoJsonError, LAUNCHER_DIR, ListEntry, Loader,
-    do_jobs, download, err,
+    do_jobs, err,
     file_utils::{self, exists},
     info,
     jarmod::{JarMod, JarMods},
@@ -24,15 +24,15 @@ use tokio::fs;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MmcPack {
-    pub components: Vec<MmcPackComponent>,
+    components: Vec<MmcPackComponent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(non_snake_case)]
 pub struct MmcPackComponent {
-    pub cachedName: String,
-    pub cachedVersion: Option<String>,
-    pub uid: String,
+    cachedName: String,
+    cachedVersion: Option<String>,
+    uid: String,
 }
 
 #[derive(Debug, Clone)]
@@ -50,13 +50,11 @@ impl InstanceRecipe {
         async fn adjust_for_lwjgl3(mc_version: &str) -> Result<bool, InstancePackageError> {
             let manifest = Manifest::download().await?;
             if let Some(version) = manifest.find_name(mc_version) {
-                if let (Ok(look), Ok(expect)) = (
-                    DateTime::parse_from_rfc3339(&version.releaseTime),
-                    DateTime::parse_from_rfc3339(V_1_12_2),
-                ) {
-                    if look <= expect {
-                        return Ok(true);
-                    }
+                let v1_12_2 =
+                    DateTime::parse_from_rfc3339(V_1_12_2).expect("statically known to be valid");
+
+                if version.releaseTime <= v1_12_2 {
+                    return Ok(true);
                 }
             }
             Ok(false)
@@ -131,11 +129,11 @@ async fn setup_details(instance: &Instance) -> Result<(), InstancePackageError> 
     if exists(&instance.get_instance_path().join("patches/org.lwjgl.json")).await {
         let mut details = VersionDetails::load(instance).await?;
         details.libraries.retain(|lib| {
-            if let Some(name) = &lib.name {
-                if name.starts_with("org.mcphackers:legacy-lwjgl3:") {
-                    pt!("Removing legacy-lwjgl3 for compatibility reasons...");
-                    return false;
-                }
+            if let Some(name) = &lib.name
+                && name.starts_with("org.mcphackers:legacy-lwjgl3:")
+            {
+                pt!("Removing legacy-lwjgl3 for compatibility reasons...");
+                return false;
             }
             true
         });
@@ -150,15 +148,15 @@ fn setup_config(ini: &Ini, instance_recipe: &InstanceRecipe, config: &mut Instan
     }
     // TODO: `LaunchMaximized: bool`
 
-    if let Ok(win_height) = general_get(ini, "MinecraftWinHeight") {
-        if let Ok(height) = win_height.parse::<u32>() {
-            config.c_global_settings().window_height = Some(height);
-        }
+    if let Ok(win_height) = general_get(ini, "MinecraftWinHeight")
+        && let Ok(height) = win_height.parse::<u32>()
+    {
+        config.c_global_settings().window_height = Some(height);
     }
-    if let Ok(win_width) = general_get(ini, "MinecraftWinWidth") {
-        if let Ok(width) = win_width.parse::<u32>() {
-            config.c_global_settings().window_width = Some(width);
-        }
+    if let Ok(win_width) = general_get(ini, "MinecraftWinWidth")
+        && let Ok(width) = win_width.parse::<u32>()
+    {
+        config.c_global_settings().window_width = Some(width);
     }
 
     if let Ok(jvmargs) = general_get(ini, "JvmArgs") {
@@ -236,7 +234,7 @@ async fn get_instance_recipe(mmc_pack: &MmcPack) -> Result<InstanceRecipe, Insta
                 recipe.loader_version = Some(version);
             }
             "NeoForge" => {
-                recipe.loader = Some(Loader::Neoforge);
+                recipe.loader = Some(Loader::NeoForge);
                 recipe.loader_version = Some(version);
             }
             "Fabric Loader" => {
@@ -280,12 +278,12 @@ async fn install_loader(
                 )
                 .await?;
             }
-            n @ (Loader::Forge | Loader::Neoforge) => {
+            n @ (Loader::Forge | Loader::NeoForge) => {
                 mmc_forge(
                     sender,
                     instance,
                     instance_recipe.loader_version.clone(),
-                    matches!(n, Loader::Neoforge),
+                    matches!(n, Loader::NeoForge),
                 )
                 .await?;
             }
@@ -341,7 +339,7 @@ async fn install_fabric(
         serde_json::from_str(&fabric_json_text).json(fabric_json_text.clone())?;
 
     let instance_path = instance_selection.get_instance_path();
-    let libraries_dir = instance_path.join("libraries");
+    let libraries_dir = ql_core::libraries::get_libraries_dir();
 
     info!("Custom fabric implementation, installing libraries:");
     let i = Mutex::new(0);
@@ -355,14 +353,7 @@ async fn install_fabric(
             return Ok::<_, InstancePackageError>(());
         };
         let path = libraries_dir.join(&path_str);
-
-        let parent_dir = path
-            .parent()
-            .ok_or(InstancePackageError::PathBufParent(path.clone()))?;
-        tokio::fs::create_dir_all(parent_dir)
-            .await
-            .path(parent_dir)?;
-        download(&url).path(&path).await?;
+        ql_core::libraries::download_library_file(&url, &path).await?;
 
         {
             let mut i = i.lock().unwrap();

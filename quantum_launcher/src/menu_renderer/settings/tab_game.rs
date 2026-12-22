@@ -42,19 +42,21 @@ impl MenuLauncherSettings {
             ]
             .spacing(10),
             column![
-                widget::row![
-                    button_with_icon(icons::bin_s(12), "Clear Java installs", 12)
-                        .padding([5, 10])
-                        .on_press(LauncherSettingsMessage::ClearJavaInstalls.into()),
-                    widget::text(
-                        "Might fix some Java problems.\nPerfectly safe, will be redownloaded."
-                    )
-                    .style(tsubtitle)
-                    .size(12),
-                ]
-                .spacing(10)
-                .wrap()
-            ],
+                "Global Environment Variables:",
+                widget::text(
+                    "Format: KEY=VALUE (e.g., JAVA_OPTS=-Xmx2G)\nThese will be set when launching any instance"
+                )
+                .size(12)
+                .style(tsubtitle),
+                get_args_list(
+                    config
+                        .global_settings
+                        .as_ref()
+                        .and_then(|n| n.env_vars.as_deref()),
+                    |n| LauncherSettingsMessage::GlobalEnvVars(n).into(),
+                ),
+            ]
+            .spacing(10),
         ])
     }
 }

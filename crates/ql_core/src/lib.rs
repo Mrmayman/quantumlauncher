@@ -15,7 +15,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 use crate::{
-    json::manifest::Version,
+    json::manifest::ManifestVersion,
     read_log::{Diagnostic, LogLine, ReadError, read_logs},
 };
 use futures::StreamExt;
@@ -40,13 +40,14 @@ pub mod file_utils;
 pub mod jarmod;
 /// JSON structs for version, instance config, Fabric, Forge, Optifine, Quilt, Neoforge, etc.
 pub mod json;
+/// Launcher-wide storage for vanilla and Fabric libraries.
+pub mod libraries;
 /// Logging macros.
 pub mod print;
 mod progress;
 pub mod read_log;
 pub mod request;
 mod structs;
-pub mod urlcache;
 
 pub use crate::json::InstanceConfigJson;
 pub use constants::*;
@@ -54,18 +55,18 @@ pub use error::{
     DownloadFileError, IntoIoError, IntoJsonError, IntoStringError, IoError, JsonDownloadError,
     JsonError, JsonFileError,
 };
-pub use file_utils::{LAUNCHER_DIR, RequestError};
+pub use file_utils::{LAUNCHER_CACHE_DIR, LAUNCHER_DIR, RequestError};
 pub use print::{LOGGER, LogType, LoggingState, logger_finish};
 pub use progress::{DownloadProgress, GenericProgress, Progress};
 pub use request::download;
 pub use structs::{JavaVersion, Loader};
 
-pub const LAUNCHER_VERSION_NAME: &str = "0.5.1";
+pub const LAUNCHER_VERSION_NAME: &str = "0.5.2";
 
 pub const LAUNCHER_VERSION: semver::Version = semver::Version {
     major: 0,
     minor: 5,
-    patch: 1,
+    patch: 2,
     pre: semver::Prerelease::EMPTY,
     build: semver::BuildMetadata::EMPTY,
 };
@@ -75,11 +76,31 @@ pub static REGEX_SNAPSHOT: LazyLock<Regex> =
 
 pub const CLASSPATH_SEPARATOR: char = if cfg!(unix) { ':' } else { ';' };
 
-/// Redact sensitive info like username, UUID, session ID, etc.
-///
-/// Default: `true`. Use `--no-redact-info` in CLI to set `false`.
-pub static REDACT_SENSITIVE_INFO: LazyLock<std::sync::Mutex<bool>> =
-    LazyLock::new(|| std::sync::Mutex::new(true));
+pub mod flags {
+    use std::sync::OnceLock;
+
+    /// Redact sensitive info like username, UUID, session ID, etc.
+    ///
+    /// Default: `true`. Use `--no-redact-info` in CLI to set `false`.
+    pub fn redact_sensitive_info() -> bool {
+        REDACT_SENSITIVE_INFO.get().copied().unwrap_or(true)
+    }
+    pub fn redact_sensitive_info_set<F: FnOnce() -> bool>(f: F) -> bool {
+        *REDACT_SENSITIVE_INFO.get_or_init(f)
+    }
+    static REDACT_SENSITIVE_INFO: OnceLock<bool> = OnceLock::new();
+
+    /// Print verbose, less important messages to log.
+    ///
+    /// Default: `false`. Use `--verbose` in CLI to set `true`.
+    pub fn log_verbose() -> bool {
+        LOG_VERBOSE.get().copied().unwrap_or(false)
+    }
+    pub fn log_verbose_set<F: FnOnce() -> bool>(f: F) -> bool {
+        *LOG_VERBOSE.get_or_init(f)
+    }
+    static LOG_VERBOSE: OnceLock<bool> = OnceLock::new();
+}
 
 pub const WEBSITE: &str = "https://mrmayman.github.io/quantumlauncher";
 
@@ -182,10 +203,10 @@ pub async fn do_jobs_with_limit<T, E>(
 
     for result in results {
         tasks.push(result);
-        if tasks.len() >= limit {
-            if let Some(task) = tasks.next().await {
-                outputs.push(task?);
-            }
+        if tasks.len() >= limit
+            && let Some(task) = tasks.next().await
+        {
+            outputs.push(task?);
         }
     }
 
@@ -213,18 +234,25 @@ pub async fn do_jobs_with_limit<T, E>(
 ///     Ok("Hi".to_owned())
 /// }
 /// # async fn download_something_important() -> Result<String, String> {
-/// retry(|| download_file("example.com/my_file")).await
+/// let result = retry(|| download_file("example.com/my_file")).await;
+/// # result
 /// # }
 /// ```
 ///
 /// Notice how we don't await on `download_file`? Here's another one.
 ///
 /// ```no_run
+/// # use ql_core::retry;
+/// # async fn download_file(_: &str) -> Result<(), ()> { Ok(()) }
 /// // Use this pattern for inline async blocks
-/// retry(|| async move {
-///     download_file("example.com/my_file").await;
-///     download_file("example.com/another_file").await;
-/// }).await
+/// # async fn foo() {
+/// # type SomeError = ();
+/// let result: Result<(), SomeError> = retry(|| async move {
+///     download_file("example.com/my_file").await?;
+///     download_file("example.com/another_file").await?;
+///     Ok::<(), SomeError>(())
+/// }).await;
+/// # ; }
 /// ```
 ///
 /// # Errors
@@ -306,11 +334,6 @@ impl Instance {
     pub const fn is_server(&self) -> bool {
         self.kind.is_server()
     }
-
-    #[must_use]
-    pub fn get_pair(&self) -> (&str, bool) {
-        (self.get_name(), self.is_server())
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -350,7 +373,7 @@ impl ListEntry {
     pub fn new(name: String) -> Self {
         Self {
             kind: ListEntryKind::guess(&name),
-            supports_server: Version::guess_if_supports_server(&name),
+            supports_server: ManifestVersion::guess_if_supports_server(&name),
             name,
         }
     }
@@ -359,7 +382,7 @@ impl ListEntry {
     pub fn with_kind(name: String, ty: &str) -> Self {
         Self {
             kind: ListEntryKind::calculate(&name, ty),
-            supports_server: Version::guess_if_supports_server(&name),
+            supports_server: ManifestVersion::guess_if_supports_server(&name),
             name,
         }
     }
@@ -473,20 +496,6 @@ impl ListEntryKind {
             ListEntryKind::Release
         }
     }
-
-    /// Returns true if this is an "old" version category
-    #[must_use]
-    pub const fn is_old(&self) -> bool {
-        matches!(
-            self,
-            ListEntryKind::Alpha
-                | ListEntryKind::Beta
-                | ListEntryKind::Classic
-                | ListEntryKind::Preclassic
-                | ListEntryKind::Indev
-                | ListEntryKind::Infdev
-        )
-    }
 }
 
 /// Opens the file explorer or browser
@@ -550,19 +559,12 @@ pub enum OptifineUniqueVersion {
 }
 
 impl OptifineUniqueVersion {
-    /// Checks if the instance needs a special version of Optifine,
-    /// that's installed in a unique way. Also returns the instance version.
-    ///
-    /// Returns:
-    ///
-    /// - `Ok((Some(_), _))`: Needs a special version of Optifine
-    /// - `Ok((None, _))`: Normal Optifine is used
-    /// - `Err(_)`: The [`VersionDetails`] JSON couldn't be loaded
-    ///   (corrupted/invalid instance)
-    pub async fn get(instance: &Instance) -> Result<(Option<Self>, String), JsonFileError> {
-        let details = VersionDetails::load(instance).await?;
-        let version = details.get_id();
-        Ok((Self::from_version(version), version.to_owned()))
+    #[must_use]
+    pub async fn get(instance: &Instance) -> Option<Self> {
+        VersionDetails::load(instance)
+            .await
+            .ok()
+            .and_then(|n| Self::from_version(&n.get_id()))
     }
 
     #[must_use]
@@ -623,18 +625,20 @@ pub fn get_jar_path(
             .join(format!("{id}.jar"))
     }
 
-    if let Some(custom_jar_path) = custom_jar {
-        if !custom_jar_path.trim().is_empty() {
-            return LAUNCHER_DIR.join("custom_jars").join(custom_jar_path);
-        }
+    if let Some(custom_jar_path) = custom_jar
+        && !custom_jar_path.trim().is_empty()
+    {
+        return LAUNCHER_DIR.join("custom_jars").join(custom_jar_path);
     }
 
     optifine_jar.map_or_else(
         || {
             let id = version_json.get_id();
-            let path1 = get_path_from_id(instance_dir, id);
+            let path1 = get_path_from_id(instance_dir, &id);
             if path1.exists() {
                 path1
+            } else if let Some(id) = version_json.id.strip_suffix("-lwjgl3") {
+                get_path_from_id(instance_dir, id)
             } else {
                 get_path_from_id(instance_dir, &version_json.id)
             }

@@ -1,3 +1,13 @@
+//! Installer for fabric modloader and derivatives
+//!
+//! | Version | Fabric/Quilt | Ornithe | Legacy Fabric | Cursed Legacy/Babric |
+//! |:-:|:-:|:-:|:-:|:-:|
+//! | 1.14.4+          | Y | |   |   |
+//! | 1.3 - 1.13.2     | | Y | Y |   |
+//! | b1.8 - 1.2.5     | | Y |   |   |
+//! | b1.7.3           | | Y | Y | Y |
+//! | Classic - b1.7.2 | | Y |   |   |
+
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, mpsc::Sender},
@@ -8,7 +18,7 @@ use ql_core::{
     do_jobs, download,
     file_utils::exists,
     info,
-    json::{FabricJSON, V_1_12_2, VersionDetails, instance_config::ModTypeInfo},
+    json::{FabricJSON, VersionDetails, instance_config::ModTypeInfo},
     pt,
 };
 use version_compare::compare_versions;
@@ -27,7 +37,7 @@ mod version_list;
 
 pub use version_list::{
     BackendType, FabricVersion, FabricVersionList, FabricVersionListItem, get_list_of_versions,
-    get_list_of_versions_from_backend,
+    get_list_of_versions_for_mc, get_list_of_versions_from_backend,
 };
 
 const CURSED_LEGACY_JSON: &str =
@@ -55,7 +65,7 @@ pub async fn install_server(
         let json = if let BackendType::CursedLegacy = backend {
             CURSED_LEGACY_JSON.replace("INSERT_COMMIT", &get_latest_cursed_legacy_commit().await?)
         } else {
-            get_fabric_json(&loader_version, backend, version_json.get_id(), "server").await?
+            get_fabric_json(&loader_version, backend, &version_json.get_id(), "server").await?
         };
         let json_path = server_dir.join("fabric.json");
         tokio::fs::write(&json_path, &json).await.path(json_path)?;
@@ -66,14 +76,14 @@ pub async fn install_server(
     let i = Mutex::new(0);
 
     let library_files: Vec<PathBuf> = do_jobs(json.libraries.iter().map(|library| {
-        download_library(
-            library,
-            &libraries_dir,
-            &version_json,
-            &i,
-            number_of_libraries,
-            progress,
-        )
+        let libraries_dir: &Path = &libraries_dir;
+        let version_json: &VersionDetails = &version_json;
+        let i: &Mutex<usize> = &i;
+        async move {
+            library.download(libraries_dir, version_json).await?;
+            send_progress(i, library, progress, number_of_libraries);
+            Ok::<_, FabricInstallError>(Some(libraries_dir.join(library.get_path())))
+        }
     }))
     .await?
     .into_iter()
@@ -120,38 +130,6 @@ pub async fn install_server(
     Ok(())
 }
 
-async fn download_library(
-    library: &ql_core::json::fabric::Library,
-    libraries_dir: &Path,
-    version_json: &VersionDetails,
-    i: &Mutex<usize>,
-    number_of_libraries: usize,
-    progress: Option<&Sender<GenericProgress>>,
-) -> Result<Option<PathBuf>, FabricInstallError> {
-    if !library.is_allowed() || (library.is_lwjgl2() && version_json.is_before_or_eq(V_1_12_2)) {
-        pt!("Skipping {}", library.name);
-        return Ok(None);
-    }
-
-    let library_path = libraries_dir.join(library.get_path());
-
-    let library_parent_dir = library_path
-        .parent()
-        .ok_or(FabricInstallError::PathBufParentError(library_path.clone()))?;
-    tokio::fs::create_dir_all(&library_parent_dir)
-        .await
-        .path(library_parent_dir)?;
-
-    let Some(url) = library.get_url() else {
-        pt!("Skipping (no url): {}", library.name);
-        return Ok(None);
-    };
-    download(&url).path(&library_path).await?;
-
-    send_progress(i, library, progress, number_of_libraries);
-    Ok::<_, FabricInstallError>(Some(library_path.clone()))
-}
-
 pub async fn install_client(
     loader_version: String,
     instance_name: &str,
@@ -159,7 +137,7 @@ pub async fn install_client(
     backend: BackendType,
 ) -> Result<(), FabricInstallError> {
     let instance_dir = LAUNCHER_DIR.join("instances").join(instance_name);
-    let libraries_dir = instance_dir.join("libraries");
+    let libraries_dir = ql_core::libraries::get_libraries_dir();
     migrate_index_file(&instance_dir).await?;
 
     let version_json = VersionDetails::load_from_path(&instance_dir).await?;
@@ -170,7 +148,7 @@ pub async fn install_client(
         let json = if let BackendType::CursedLegacy = backend {
             CURSED_LEGACY_JSON.replace("INSERT_COMMIT", &get_latest_cursed_legacy_commit().await?)
         } else {
-            get_fabric_json(&loader_version, backend, game_version, "profile").await?
+            get_fabric_json(&loader_version, backend, &game_version, "profile").await?
         };
         tokio::fs::write(&json_path, &json).await.path(json_path)?;
         serde_json::from_str(&json).json(json)?
@@ -185,14 +163,14 @@ pub async fn install_client(
     let i = Mutex::new(0);
 
     do_jobs(json.libraries.iter().map(|library| {
-        download_library(
-            library,
-            &libraries_dir,
-            &version_json,
-            &i,
-            number_of_libraries,
-            progress,
-        )
+        let libraries_dir: &Path = &libraries_dir;
+        let version_json: &VersionDetails = &version_json;
+        let i: &Mutex<usize> = &i;
+        async move {
+            library.download(libraries_dir, version_json).await?;
+            send_progress(i, library, progress, number_of_libraries);
+            Ok::<_, FabricInstallError>(Some(libraries_dir.join(library.get_path())))
+        }
     }))
     .await?;
 

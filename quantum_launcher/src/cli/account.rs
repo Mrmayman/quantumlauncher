@@ -1,8 +1,8 @@
 use owo_colors::OwoColorize;
 use std::process::exit;
 
+use ql_auth::{self, AccountType};
 use ql_core::err;
-use ql_instances::auth::{self, AccountType};
 
 use crate::{
     cli::show_notification,
@@ -14,7 +14,7 @@ pub async fn refresh_account(
     use_account: bool,
     show_progress: bool,
     override_account_type: Option<&str>,
-) -> Result<Option<auth::AccountData>, Box<dyn std::error::Error>> {
+) -> Result<Option<ql_auth::AccountData>, Box<dyn std::error::Error>> {
     if !use_account {
         if show_progress {
             tokio::task::spawn_blocking(|| {
@@ -30,6 +30,15 @@ pub async fn refresh_account(
         exit(1);
     };
     let refresh_name = account.get_keyring_identifier(username);
+    let account_type = account.account_type.unwrap_or_else(|| {
+        if username.ends_with(" (elyby)") {
+            AccountType::ElyBy
+        } else if username.ends_with(" (littleskin)") {
+            AccountType::LittleSkin
+        } else {
+            AccountType::Microsoft
+        }
+    });
 
     if show_progress {
         tokio::task::spawn_blocking(|| {
@@ -37,17 +46,17 @@ pub async fn refresh_account(
         });
     }
 
-    let refresh_token =
-        auth::read_refresh_token(refresh_name, account.account_type.unwrap_or_default())?;
+    let refresh_token = ql_auth::read_refresh_token(refresh_name, account_type)?;
 
     // Hook: Account types
-    let account = if let Some(account_type @ (AccountType::ElyBy | AccountType::LittleSkin)) =
-        account.account_type
-    {
-        auth::yggdrasil::login_refresh(refresh_name.to_owned(), refresh_token, account_type).await?
-    } else {
-        let refresh_token = auth::read_refresh_token(username, AccountType::Microsoft)?;
-        auth::ms::login_refresh(username.clone(), refresh_token, None).await?
+    let account = match account_type {
+        account_type @ (AccountType::ElyBy | AccountType::LittleSkin) => {
+            ql_auth::yggdrasil::login_refresh(refresh_name.to_owned(), refresh_token, account_type)
+                .await?
+        }
+        AccountType::Microsoft => {
+            ql_auth::ms::login_refresh(username.clone(), refresh_token, None).await?
+        }
     };
 
     Ok(Some(account))

@@ -1,17 +1,17 @@
-use std::{collections::BTreeMap, fmt::Debug, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, fmt::Debug, path::Path};
 
 use cfg_if::cfg_if;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::{Instance, IntoIoError, IntoJsonError, JsonFileError, OS_NAME, constants::*, err, pt};
+use crate::{
+    Instance, IntoIoError, IntoJsonError, JsonFileError, OS_NAME, err,
+    json::{V_1_5_2, V_1_12_2, V_LAST_TEXTUREPACK},
+    pt,
+};
 
-pub const V_PRECLASSIC_LAST: &str = "2009-05-16T11:48:00+00:00";
-pub const V_OFFICIAL_FABRIC_SUPPORT: &str = "2018-10-24T10:52:16+00:00";
-pub const V_1_5_2: &str = "2013-04-25T15:45:00+00:00";
-pub const V_1_12_2: &str = "2017-09-18T08:39:46+00:00";
-pub const V_PAULSCODE_LAST: &str = "2019-03-14T14:26:23+00:00";
+#[allow(clippy::wildcard_imports)] // items may vary based on platform
+use crate::constants::*;
 
 #[allow(non_snake_case)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -19,7 +19,7 @@ pub struct VersionDetails {
     /// An index/list of assets (music/sounds) to be downloaded.
     pub assetIndex: AssetIndexInfo,
     /// Which version of the assets to be downloaded.
-    pub assets: String,
+    assets: String,
     /// Where to download the client/server jar.
     pub downloads: Downloads,
     /// Name of the version.
@@ -47,10 +47,10 @@ pub struct VersionDetails {
     /// Minimum version of the official launcher that is supported.
     ///
     /// Unused field.
-    pub minimumLauncherVersion: Option<usize>,
+    minimumLauncherVersion: Option<usize>,
 
-    pub releaseTime: String,
-    pub time: String,
+    pub releaseTime: DateTime<chrono::FixedOffset>,
+    time: DateTime<chrono::FixedOffset>,
 
     /// Type of version, such as alpha, beta or release.
     pub r#type: String,
@@ -95,7 +95,7 @@ impl VersionDetails {
     /// Saves the Minecraft instance JSON to disk
     /// to a `details.json` inside a `dir`.
     pub async fn save_to_dir(&self, dir: &Path) -> Result<(), JsonFileError> {
-        debug_assert!(self.q_patch_overrides.is_empty());
+        debug_assert_eq!(self.q_patch_overrides, [] as [String; 0]);
 
         let text = serde_json::to_string(self).json_to()?;
         let path = dir.join("details.json");
@@ -150,7 +150,7 @@ impl VersionDetails {
         // TODO: More fields in the future
     }
 
-    pub fn fix(&mut self) {
+    fn fix(&mut self) {
         if self.minimumLauncherVersion.is_none() {
             self.minimumLauncherVersion = Some(3);
         }
@@ -158,18 +158,16 @@ impl VersionDetails {
     }
 
     #[must_use]
+    pub fn is_legacy_texturepacks(&self) -> bool {
+        self.is_before_or_eq(V_LAST_TEXTUREPACK)
+    }
+
+    #[must_use]
     pub fn is_before_or_eq(&self, release_time: &str) -> bool {
-        match (
-            DateTime::parse_from_rfc3339(&self.releaseTime),
-            DateTime::parse_from_rfc3339(release_time),
-        ) {
-            (Ok(dt), Ok(rt)) => dt <= rt,
-            (Err(err), Ok(_)) | (Ok(_), Err(err)) => {
+        match DateTime::parse_from_rfc3339(release_time) {
+            Ok(rt) => self.releaseTime <= rt,
+            Err(err) => {
                 err!("Could not parse date/time: {err}");
-                false
-            }
-            (Err(err1), Err(err2)) => {
-                err!("Could not parse date/time\n(1): {err1}\n(2): {err2}");
                 false
             }
         }
@@ -177,17 +175,10 @@ impl VersionDetails {
 
     #[must_use]
     pub fn is_after_or_eq(&self, release_time: &str) -> bool {
-        match (
-            DateTime::parse_from_rfc3339(&self.releaseTime),
-            DateTime::parse_from_rfc3339(release_time),
-        ) {
-            (Ok(dt), Ok(rt)) => dt >= rt,
-            (Err(err), Ok(_)) | (Ok(_), Err(err)) => {
+        match DateTime::parse_from_rfc3339(release_time) {
+            Ok(rt) => self.releaseTime >= rt,
+            Err(err) => {
                 err!("Could not parse date/time: {err}");
-                false
-            }
-            (Err(err1), Err(err2)) => {
-                err!("Could not parse date/time\n(1): {err1}\n(2): {err2}");
                 false
             }
         }
@@ -199,43 +190,295 @@ impl VersionDetails {
     }
 
     #[must_use]
-    pub fn get_id(&self) -> &str {
-        self.id.strip_suffix("-lwjgl3").unwrap_or(&self.id)
+    pub fn get_id(&self) -> Cow<'_, str> {
+        let id = self.id.strip_suffix("-lwjgl3").unwrap_or(&self.id);
+
+        normalize_game_id(id)
     }
 
     #[must_use]
-    pub fn uses_java_8(&self) -> bool {
-        self.javaVersion
-            .as_ref()
-            .is_some_and(|n| n.majorVersion == 8)
+    pub fn eq_id(&self, id: &str) -> bool {
+        id == self.id
+            || if let Some(s) = self.id.strip_suffix("-lwjgl3") {
+                id == s
+            } else {
+                false
+            }
+            || id == self.get_id()
+    }
+
+    #[must_use]
+    pub fn is_lwjgl3(&self) -> bool {
+        self.id.ends_with("-lwjgl3") || !self.is_before_or_eq(V_1_12_2)
+    }
+}
+
+fn normalize_game_id(id: &str) -> Cow<'_, str> {
+    if !id.starts_with('2') {
+        return Cow::Borrowed(id);
+    }
+    let is_malformed_snapshot = id.contains("-snap") && !id.contains("-snapshot-");
+    let is_malformed_rc = id.contains("-rc") && !id.contains("-rc-");
+    let is_malformed_pre = id.contains("-pre") && !id.contains("-pre-");
+
+    if is_malformed_snapshot {
+        Cow::Owned(id.replace("-snap", "-snapshot-"))
+    } else if is_malformed_rc {
+        Cow::Owned(id.replace("-rc", "-rc-"))
+    } else if is_malformed_pre {
+        Cow::Owned(id.replace("-pre", "-pre-"))
+    } else {
+        Cow::Borrowed(id)
+    }
+}
+
+#[test]
+fn test_normalize_game_id() {
+    assert_eq!(normalize_game_id("1.21.1"), "1.21.1");
+    assert_eq!(normalize_game_id("1.21.1-pre1"), "1.21.1-pre1");
+    assert_eq!(normalize_game_id("26.1-pre1"), "26.1-pre-1");
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+
+    fn parse(json: &str) -> Library {
+        serde_json::from_str(json).expect("valid library json")
+    }
+
+    #[test]
+    fn arch_from_name() {
+        assert_eq!(Arch::from_name("natives-linux-arm64"), Some(Arch::Arm64));
+        assert_eq!(Arch::from_name("natives-linux-aarch_64"), Some(Arch::Arm64));
+        assert_eq!(Arch::from_name("natives-linux-arm32"), Some(Arch::Arm32));
+        assert_eq!(Arch::from_name("natives-windows-x86"), Some(Arch::X86));
+        assert_eq!(
+            Arch::from_name("natives-windows-x86_64"),
+            Some(Arch::X86_64)
+        );
+        assert_eq!(Arch::from_name("natives-linux"), None);
+    }
+
+    #[test]
+    fn arch_matches_name() {
+        assert!(Arch::X86_64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux"));
+        assert!(!Arch::Arm64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux"));
+        assert!(Arch::Arm64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"));
+        assert!(!Arch::X86_64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-windows-x86"));
+        assert!(Arch::X86.matches_name("org.lwjgl:lwjgl:3.3.3:natives-windows-x86"));
+        // Architecture-independent libraries are allowed everywhere.
+        assert!(
+            Arch::Arm64.matches_name("io.netty:netty-transport-native-unix-common:4.2.7.Final")
+        );
+    }
+
+    #[test]
+    fn mojang_lwjgl3_natives() {
+        // Mojang omits `os.arch`; the architecture is encoded in the name.
+        let generic = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+        let arm = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux-arm64","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+
+        match Arch::current() {
+            Arch::X86_64 => {
+                assert!(generic.is_allowed());
+                assert!(!arm.is_allowed());
+            }
+            Arch::Arm64 => {
+                assert!(!generic.is_allowed());
+                assert!(arm.is_allowed());
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn betterjsons_lwjgl3_natives() {
+        let generic = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+        let arm = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux-arm64","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}","arch":"aarch64"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+
+        match Arch::current() {
+            Arch::X86_64 => {
+                assert!(generic.is_allowed());
+                assert!(!arm.is_allowed());
+            }
+            Arch::Arm64 => {
+                assert!(!generic.is_allowed());
+                assert!(arm.is_allowed());
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn lwjgl2_classifiers() {
+        let lib = parse(&format!(
+            r#"{{"name":"org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209","natives":{{"{OS_NAME}":"natives-{OS_NAME}","{OS_NAME}-arm64":"natives-{OS_NAME}-arm64","{OS_NAME}-arm32":"natives-{OS_NAME}-arm32"}},"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}},"classifiers":{{"natives-{OS_NAME}":{{"sha1":"","size":1,"url":"https://example.com/natives.jar"}},"natives-{OS_NAME}-arm64":{{"sha1":"","size":1,"url":"https://example.com/natives-arm64.jar"}},"natives-{OS_NAME}-arm32":{{"sha1":"","size":1,"url":"https://example.com/natives-arm32.jar"}}}}}}}}"#
+        ));
+
+        assert!(lib.is_allowed());
+        let url = lib.get_native_url().expect("native url");
+        match Arch::current() {
+            Arch::Arm64 => assert!(url.contains("arm64")),
+            Arch::Arm32 => assert!(url.contains("arm32")),
+            Arch::X86_64 => assert!(!url.contains("arm")),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn theofficialgman_arm_classifiers() {
+        let lib = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3","natives":{{"{OS_NAME}":"natives-{OS_NAME}"}},"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}},"classifiers":{{"natives-{OS_NAME}":{{"sha1":"","size":1,"url":"https://example.com/lwjgl-natives-linux-arm64.jar"}}}}}}}}"#
+        ));
+
+        match Arch::current() {
+            Arch::Arm64 => {
+                assert!(lib.is_allowed());
+                assert!(lib.get_native_url().is_some());
+            }
+            Arch::X86_64 => {
+                // The main artifact is still allowed, but there are no natives.
+                assert!(lib.is_allowed());
+                assert!(lib.get_native_url().is_none());
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Default for VersionDetails {
+    // This is only placeholder to pass into stuff where it's not important.
+    // Do not use as actual information!
+    fn default() -> Self {
+        let time = chrono::Local::now().fixed_offset();
+        Self {
+            assetIndex: AssetIndexInfo::default(),
+            assets: "29".to_owned(),
+            downloads: Downloads::default(),
+            id: "1.21.11".to_owned(),
+            javaVersion: None,
+            libraries: Vec::new(),
+            logging: None,
+            mainClass: "net.minecraft.client.main.Main".to_owned(),
+            minecraftArguments: None,
+            arguments: None,
+            minimumLauncherVersion: None,
+            releaseTime: time,
+            time,
+            r#type: "release".to_owned(),
+            q_patch_overrides: Vec::new(),
+        }
     }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[allow(non_snake_case)]
 pub struct VersionDetailsPatch {
-    pub libraries: Option<Vec<Library>>,
-    pub minecraftArguments: Option<String>,
-    pub uid: String,
+    libraries: Option<Vec<Library>>,
+    minecraftArguments: Option<String>,
+    uid: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Arguments {
-    pub game: Vec<Value>,
-    pub jvm: Vec<Value>,
+    #[serde(default)]
+    game: Vec<Arg>,
+    #[serde(default)]
+    jvm: Vec<Arg>,
+}
+
+impl Arguments {
+    pub fn game(&self) -> impl Iterator<Item = String> {
+        self.game.iter().filter_map(|n| n.get()).map(str::to_owned)
+    }
+
+    pub fn jvm(&self) -> impl Iterator<Item = String> {
+        self.jvm.iter().filter_map(|n| n.get()).map(str::to_owned)
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(untagged)]
+pub enum Arg {
+    Plain(String),
+    Object(ArgObj),
+}
+
+impl Arg {
+    #[must_use]
+    pub fn get(&self) -> Option<&str> {
+        match self {
+            Arg::Plain(s) => Some(s),
+            Arg::Object(obj) => obj.get(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ArgObj {
+    pub rules: Vec<Rule>,
+    pub value: ArgValue,
+}
+
+impl ArgObj {
+    pub fn get(&self) -> Option<&str> {
+        // TODO: implement rules
+        // No one really cares about rules, so this is just a placeholder for now.
+        None
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum ArgValue {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RuleFeatures {
+    #[serde(default = "btrue")]
+    pub has_instance_id: bool,
+    #[serde(default = "btrue")]
+    pub has_instance_name: bool,
+}
+
+fn btrue() -> bool {
+    true
 }
 
 #[allow(non_snake_case)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct AssetIndexInfo {
     pub id: String,
-    pub sha1: String,
-    pub size: usize,
-    pub totalSize: usize,
+    sha1: String,
+    size: usize,
+    totalSize: usize,
     pub url: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+impl Default for AssetIndexInfo {
+    fn default() -> Self {
+        Self {
+            id: "29".to_owned(),
+            sha1: String::new(),
+            size: 529_372,
+            totalSize: 440_970_807,
+            url: String::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Downloads {
     pub client: Download,
     // pub client_mappings: Option<Download>,
@@ -243,17 +486,17 @@ pub struct Downloads {
     // pub server_mappings: Option<Download>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Download {
-    pub sha1: String,
-    pub size: usize,
+    sha1: String,
+    size: usize,
     pub url: String,
 }
 
 #[allow(non_snake_case)]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct JavaVersionJson {
-    pub component: String,
+    component: String,
     pub majorVersion: usize,
 }
 
@@ -262,7 +505,7 @@ pub struct Library {
     pub downloads: Option<LibraryDownloads>,
     pub extract: Option<LibraryExtract>,
     pub name: Option<String>,
-    pub rules: Option<Vec<LibraryRule>>,
+    pub rules: Option<Vec<Rule>>,
     pub natives: Option<BTreeMap<String, String>>,
     // Fabric:
     // pub sha1: Option<String>,
@@ -274,6 +517,24 @@ pub struct Library {
 }
 
 impl Library {
+    pub async fn fix(&self, dir: &Path) {
+        if let Some(name) = &self.name
+            && let Some(url) = &self.url
+            && self.downloads.is_none()
+        {
+            // Fabric
+            let f = self.fabric_lib(name, url);
+            let old = dir.join(f.get_old_path());
+
+            let new = dir.join(f.get_path_dir());
+            _ = tokio::fs::create_dir_all(&new).await;
+
+            let new = dir.join(f.get_path());
+            _ = tokio::fs::rename(&old, &new).await;
+            // If it errored, the migration wasn't necessary anyway
+        }
+    }
+
     #[must_use]
     #[allow(clippy::missing_panics_doc)] // will never panic
     pub fn get_artifact(&self) -> Option<LibraryDownloadArtifact> {
@@ -287,15 +548,7 @@ impl Library {
                 _,
             ) => Some(artifact.clone()),
             (Some(name), None, Some(url)) => {
-                let flib = super::fabric::Library {
-                    name: name.clone(),
-                    url: Some(if url.ends_with('/') {
-                        url.clone()
-                    } else {
-                        format!("{url}/")
-                    }),
-                    rules: self.rules.clone(),
-                };
+                let flib = self.fabric_lib(name, url);
                 Some(LibraryDownloadArtifact {
                     path: Some(flib.get_path()),
                     sha1: String::new(),
@@ -307,74 +560,225 @@ impl Library {
         }
     }
 
+    fn fabric_lib(&self, name: &str, url: &str) -> super::fabric::Library {
+        super::fabric::Library {
+            name: name.to_owned(),
+            url: Some(if url.ends_with('/') {
+                url.to_owned()
+            } else {
+                format!("{url}/")
+            }),
+            rules: self.rules.clone(),
+        }
+    }
+
+    /// Whether this library should be downloaded and used on the current platform.
+    ///
+    /// Minecraft JSONs come in several flavours, and each encodes platform
+    /// eligibility differently:
+    ///
+    /// - **BetterJSONs lwjgl2**: `downloads.classifiers` plus a `natives` map.
+    /// - **BetterJSONs lwjgl3**: one library per native variant, with
+    ///   `rules[].os.arch` set for non-x86_64 builds.
+    /// - **Mojang lwjgl3**: one library per native variant, but `rules` only
+    ///   contain `os.name`; the architecture is encoded in the library name.
+    /// - **theofficialgman (ARM) lwjgl3**: `downloads.classifiers` whose URL
+    ///   contains the target architecture.
     #[must_use]
     pub fn is_allowed(&self) -> bool {
-        let mut allowed: bool = true;
-
-        if let Some(ref rules) = self.rules {
-            allowed = false;
-
-            for rule in rules {
-                #[allow(clippy::unnecessary_semicolon)] // cfg_if weirdness
-                if let Some(ref os) = rule.os {
-                    cfg_if!(
-                        if #[cfg(any(
-                            target_arch = "aarch64",
-                            target_arch = "arm",
-                            target_arch = "x86",
-                            feature = "simulate_linux_arm64",
-                            feature = "simulate_macos_arm64",
-                            feature = "simulate_linux_arm32",
-                        ))] {
-                            if os.name == format!("{OS_NAME}-{ARCH}") {
-                                allowed = rule.action == "allow";
-                            }
-                            if let Some(libname) = &self.name {
-                                if os.name == OS_NAME && libname.contains(ARCH) {
-                                    allowed = rule.action == "allow";
-                                }
-                            }
-                        } else {
-                            if os.name == OS_NAME {
-                                allowed = rule.action == "allow";
-                            }
-                        }
-                    );
-
-                    #[cfg(any(
-                        all(target_os = "macos", target_arch = "aarch64"),
-                        feature = "simulate_macos_arm64"
-                    ))]
-                    if os.name == OS_NAME
-                        && self.name.as_ref().is_some_and(|n| {
-                            n.contains("natives-macos-arm64")
-                                || n == "ca.weblite:java-objc-bridge:1.1"
-                        })
-                    {
-                        allowed = rule.action == "allow";
-                    }
-                } else {
-                    allowed = rule.action == "allow";
-                }
-            }
+        match &self.rules {
+            // Rules decide eligibility, but a library with a native classifier
+            // for the current platform is always allowed (legacy behaviour).
+            Some(rules) => self.rules_allow(rules) || self.get_native_url().is_some(),
+            None => true,
         }
+    }
 
-        if let Some(classifiers) = self.downloads.as_ref().and_then(|n| n.classifiers.as_ref()) {
-            if supports_os(classifiers) {
-                allowed = true;
+    /// Evaluates a list of rules against the current platform.
+    fn rules_allow(&self, rules: &[Rule]) -> bool {
+        let mut allowed = false;
+
+        for rule in rules {
+            if !rule.matches_platform() {
+                continue;
             }
+
+            // Mojang's lwjgl3 JSONs omit `os.arch` from native rules, so the
+            // architecture has to be inferred from the library name instead.
+            let rule_has_arch = rule.os.as_ref().is_some_and(|os| os.arch.is_some());
+            if !rule_has_arch
+                && self.is_native_library()
+                && !Arch::current().matches_name(self.name.as_deref().unwrap_or_default())
+            {
+                continue;
+            }
+
+            allowed = rule.action.is_allowed();
         }
 
         allowed
     }
+
+    /// Whether this library is a native (platform-specific) library.
+    fn is_native_library(&self) -> bool {
+        self.name.as_deref().is_some_and(|n| n.contains("native"))
+    }
+
+    /// Whether this is an LWJGL 3 library.
+    fn is_lwjgl3(&self) -> bool {
+        self.name
+            .as_deref()
+            .is_some_and(|n| n.contains("org.lwjgl:lwjgl"))
+    }
+
+    /// Returns the URL of the native classifier that applies to the current
+    /// platform, for libraries that use the `natives` + `downloads.classifiers`
+    /// format (BetterJSONs lwjgl2 and theofficialgman's ARM builds).
+    #[must_use]
+    pub fn get_native_url(&self) -> Option<String> {
+        let natives = self.natives.as_ref()?;
+        let downloads = self.downloads.as_ref()?;
+        let classifiers = downloads.classifiers.as_ref()?;
+
+        let arch = Arch::current();
+
+        for key in self.native_keys() {
+            let Some(classifier_name) = natives.get(&key) else {
+                continue;
+            };
+
+            let url = if let Some(classifier) = classifiers.get(classifier_name) {
+                classifier.url.clone()
+            } else if let Some(artifact) = &downloads.artifact {
+                // Fallback for JSONs that reference a classifier that isn't
+                // listed under `downloads.classifiers`.
+                let base = artifact.url.strip_suffix(".jar").unwrap_or(&artifact.url);
+                format!("{base}-{classifier_name}.jar")
+            } else {
+                continue;
+            };
+
+            // theofficialgman's ARM builds use the generic key (e.g. `linux`)
+            // with an arch-specific URL, so verify the URL matches the arch.
+            if self.is_lwjgl3() && key == OS_NAME {
+                match Arch::from_name(&url) {
+                    Some(url_arch) if url_arch != arch => continue,
+                    None if arch != Arch::X86_64 => continue,
+                    _ => {}
+                }
+            }
+
+            return Some(url);
+        }
+
+        None
+    }
+
+    /// Whether the `natives` map has an entry for the current platform.
+    #[must_use]
+    pub fn has_native_for_platform(&self) -> bool {
+        let Some(natives) = &self.natives else {
+            return false;
+        };
+        self.native_keys()
+            .iter()
+            .any(|key| natives.contains_key(key))
+    }
+
+    /// The keys to look up in the `natives` map, most specific first.
+    ///
+    /// theofficialgman's ARM lwjgl3 builds use the generic key (e.g. `linux`)
+    /// even on ARM, so they get a fallback. Other libraries must use the
+    /// arch-specific key, otherwise they would pick up x86_64 natives on ARM.
+    fn native_keys(&self) -> Vec<String> {
+        let arch = Arch::current();
+        let mut keys = Vec::with_capacity(2);
+        if arch == Arch::X86_64 {
+            keys.push(OS_NAME.to_owned());
+        } else {
+            keys.push(format!("{OS_NAME}-{ARCH}"));
+            if self.is_lwjgl3() {
+                keys.push(OS_NAME.to_owned());
+            }
+        }
+        keys
+    }
 }
 
-fn supports_os(classifiers: &BTreeMap<String, LibraryClassifier>) -> bool {
-    classifiers.iter().any(|(k, _)| {
-        OS_NAMES
-            .iter()
-            .any(|n| k.starts_with(&format!("natives-{n}")))
-    })
+/// The CPU architecture, as used by Minecraft's JSON files.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Arch {
+    X86_64,
+    X86,
+    Arm64,
+    Arm32,
+}
+
+impl Arch {
+    /// The architecture of the machine we're running on.
+    #[must_use]
+    pub fn current() -> Self {
+        cfg_if! {
+            if #[cfg(any(feature = "simulate_linux_arm64", feature = "simulate_macos_arm64"))] {
+                Self::Arm64
+            } else if #[cfg(feature = "simulate_linux_arm32")] {
+                Self::Arm32
+            } else if #[cfg(target_arch = "aarch64")] {
+                Self::Arm64
+            } else if #[cfg(target_arch = "arm")] {
+                Self::Arm32
+            } else if #[cfg(target_arch = "x86")] {
+                Self::X86
+            } else {
+                Self::X86_64
+            }
+        }
+    }
+
+    /// The value used in the `os.arch` field of library rules.
+    #[must_use]
+    pub fn json_name(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::X86 => "x86",
+            Self::Arm64 => "aarch64",
+            Self::Arm32 => "arm",
+        }
+    }
+
+    /// Parses the architecture mentioned in a library name or URL.
+    /// Returns `None` if no architecture is mentioned.
+    #[must_use]
+    fn from_name(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        if name.contains("aarch64") || name.contains("aarch_64") || name.contains("arm64") {
+            Some(Self::Arm64)
+        } else if name.contains("arm32") || name.contains("arm") {
+            Some(Self::Arm32)
+        } else if name.contains("x86_64")
+            || name.contains("x86-64")
+            || name.contains("amd64")
+            || name.contains("x64")
+        {
+            Some(Self::X86_64)
+        } else if name.contains("x86") || name.contains("i386") || name.contains("i686") {
+            Some(Self::X86)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a library name targets this architecture.
+    #[must_use]
+    pub fn matches_name(self, name: &str) -> bool {
+        if let Some(arch) = Self::from_name(name) {
+            return arch == self;
+        }
+
+        // No architecture mentioned: `:natives-*` variants are x86_64 builds,
+        // while other libraries are architecture-independent.
+        self == Self::X86_64 || !name.contains(":natives-")
+    }
 }
 
 impl Debug for Library {
@@ -410,16 +814,16 @@ impl Debug for Library {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct LibraryExtract {
-    pub exclude: Vec<String>,
-    pub name: Option<String>,
+    // exclude: Vec<String>, // Mojang only used this for META-INF anyway...
+    name: Option<String>,
 }
 
 impl Debug for LibraryExtract {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(name) = &self.name {
-            write!(f, "({name}), exclude: {:?}", self.exclude)
+            write!(f, "LibraryExtract({name})")
         } else {
-            write!(f, "exclude: {:?}", self.exclude)
+            write!(f, "LibraryExtract")
         }
     }
 }
@@ -434,19 +838,19 @@ pub struct LibraryDownloads {
 impl Debug for LibraryDownloads {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match (&self.artifact, &self.classifiers) {
-            (None, None) => write!(f, "LibraryDownloads: None {{}}"),
+            (None, None) => write!(f, "LibraryDownloads(None)"),
             (None, Some(classifiers)) => {
                 if f.alternate() {
                     write!(f, "classifiers: {classifiers:#?}")
                 } else {
-                    write!(f, "classifiers: {classifiers:?}")
+                    write!(f, "classifiers({classifiers:?})")
                 }
             }
             (Some(artifact), None) => {
                 if f.alternate() {
                     write!(f, "artifact: {artifact:#?}")
                 } else {
-                    write!(f, "artifact: {artifact:?}")
+                    write!(f, "artifact({artifact:?})")
                 }
             }
             (Some(artifact), Some(classifiers)) => f
@@ -461,44 +865,100 @@ impl Debug for LibraryDownloads {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LibraryClassifier {
     // pub path: Option<String>,
-    pub sha1: String,
-    pub size: serde_json::Number,
+    sha1: String,
+    size: serde_json::Number,
     pub url: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-pub struct LibraryRule {
-    pub action: String,
-    pub os: Option<LibraryRuleOS>,
+pub struct Rule {
+    action: RulePolicy,
+    os: Option<RuleOS>,
+    features: Option<RuleFeatures>,
 }
 
-impl Debug for LibraryRule {
+impl Rule {
+    /// Whether this rule applies to the current platform.
+    fn matches_platform(&self) -> bool {
+        let Some(os) = &self.os else {
+            return true;
+        };
+
+        if let Some(name) = &os.name
+            && !OS_NAMES.contains(&name.as_str())
+        {
+            return false;
+        }
+
+        if let Some(arch) = &os.arch
+            && arch != Arch::current().json_name()
+        {
+            return false;
+        }
+
+        true
+    }
+}
+
+impl Debug for Rule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(os) = &self.os {
-            write!(f, "{} for {os:?}", self.action)
+            write!(f, "Rule({} for {os:?})", self.action)
         } else {
-            write!(f, "{}", self.action)
+            write!(f, "Rule({})", self.action)
         }
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "lowercase")]
+enum RulePolicy {
+    Allow,
+    Disallow,
+}
+
+impl std::fmt::Display for RulePolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RulePolicy::Allow => write!(f, "allow"),
+            RulePolicy::Disallow => write!(f, "disallow"),
+        }
+    }
+}
+
+impl RulePolicy {
+    fn is_allowed(&self) -> bool {
+        matches!(self, RulePolicy::Allow)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
-pub struct LibraryRuleOS {
-    pub name: String,
+pub struct RuleOS {
+    name: Option<String>,
+    arch: Option<String>,
     // pub version: Option<String>, // Regex for OS version. TODO: Use this
 }
 
-impl Debug for LibraryRuleOS {
+impl Debug for RuleOS {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.name)
+        if let Some(os) = &self.name {
+            if let Some(arch) = &self.arch {
+                write!(f, "os: {os}, arch: {arch}")?;
+            } else {
+                write!(f, "os: {os}")?;
+            }
+        } else if let Some(arch) = &self.arch {
+            write!(f, "arch: {arch}")?;
+        }
+        Ok(())
     }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct LibraryDownloadArtifact {
-    pub path: Option<String>,
-    pub sha1: String,
-    pub size: serde_json::Number,
+    path: Option<String>,
+    sha1: String,
+    size: serde_json::Number,
     pub url: String,
 }
 
@@ -546,15 +1006,15 @@ pub struct Logging {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct LoggingClient {
-    pub argument: String,
+    argument: String,
     pub file: LoggingClientFile,
-    pub r#type: String,
+    r#type: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct LoggingClientFile {
     pub id: String,
-    pub sha1: String,
-    pub size: usize,
+    sha1: String,
+    size: usize,
     pub url: String,
 }

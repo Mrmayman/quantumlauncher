@@ -43,6 +43,9 @@ macro_rules! impl_3_errs_jri {
                 match value {
                     $crate::JsonDownloadError::RequestError(err) => Self::$request_variant(err),
                     $crate::JsonDownloadError::SerdeError(err) => Self::$json_variant(err),
+                    $crate::JsonDownloadError::EmptyResponse(url) => Self::$request_variant(
+                        $crate::RequestError::Message(format!("Empty response from: {}", url)),
+                    ),
                 }
             }
         }
@@ -87,12 +90,16 @@ pub enum IoError {
 /// # Example
 ///
 /// ```no_run
-/// # use std::path::Path;
-/// let p = Path::from("some_file.txt");
-/// std::fs::write(p, "hi").path(p)?;
-/// // Here, if this fails, the error message
-/// // will tell you what path it tried writing to.
-/// # Ok(())
+/// # use std::path::PathBuf;
+/// use ql_core::{IntoIoError, IoError};
+///
+/// fn foo() -> Result<(), IoError> {
+///     let p = PathBuf::from("some_file.txt");
+///     std::fs::write(&p, "hi").path(p)?;
+///     // Here, if this fails, the error message
+///     // will tell you what path it tried writing to.
+///     Ok(())
+/// }
 /// ```
 pub trait IntoIoError<T = ()> {
     type Output;
@@ -153,6 +160,8 @@ pub enum JsonDownloadError {
     RequestError(#[from] RequestError),
     #[error(transparent)]
     SerdeError(#[from] JsonError),
+    #[error("Empty response from URL: {0}")]
+    EmptyResponse(String),
 }
 
 impl From<reqwest::Error> for JsonDownloadError {
@@ -196,19 +205,34 @@ pub enum JsonError {
     To { error: serde_json::Error },
 }
 
-pub trait IntoJsonError<T> {
+pub trait IntoJsonError {
+    type Out;
     #[allow(clippy::missing_errors_doc)]
-    fn json(self, p: String) -> Result<T, JsonError>;
+    fn json(self, p: String) -> Self::Out;
     #[allow(clippy::missing_errors_doc)]
-    fn json_to(self) -> Result<T, JsonError>;
+    fn json_to(self) -> Self::Out;
 }
 
-impl<T> IntoJsonError<T> for Result<T, serde_json::Error> {
+impl<T> IntoJsonError for Result<T, serde_json::Error> {
+    type Out = Result<T, JsonError>;
+
     fn json(self, json: String) -> Result<T, JsonError> {
-        self.map_err(|error: serde_json::Error| JsonError::From { error, json })
+        self.map_err(|error| error.json(json))
     }
 
     fn json_to(self) -> Result<T, JsonError> {
-        self.map_err(|error: serde_json::Error| JsonError::To { error })
+        self.map_err(serde_json::Error::json_to)
+    }
+}
+
+impl IntoJsonError for serde_json::Error {
+    type Out = JsonError;
+
+    fn json(self, json: String) -> JsonError {
+        JsonError::From { error: self, json }
+    }
+
+    fn json_to(self) -> JsonError {
+        JsonError::To { error: self }
     }
 }

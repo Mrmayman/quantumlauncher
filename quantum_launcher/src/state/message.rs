@@ -1,16 +1,23 @@
-use std::{collections::HashSet, path::PathBuf, process::ExitStatus};
+use std::{collections::HashSet, path::PathBuf, process::ExitStatus, sync::Arc};
 
 use crate::{
     config::{
-        discord_rpc::RpcText,
+        discord_rpc::{PresenceStatusDisplayType, RpcText},
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll},
+    state::{
+        CreateInstanceFabricVersionsKey, CreateInstanceTab, InfoMessage, LaunchModal,
+        MenuEditModsModal, SidebarScroll,
+    },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
 use iced::widget::{self, scrollable::AbsoluteOffset};
+use ql_auth::{
+    AccountData, AccountType,
+    ms::{AuthCodeResponse, AuthTokenResponse},
+};
 use ql_core::{
     Instance, InstanceKind, LaunchedProcess, ListEntry, Loader,
     file_utils::DirItem,
@@ -18,15 +25,11 @@ use ql_core::{
     json::instance_config::{MainClassMode, PreLaunchPrefixMode},
     read_log::Diagnostic,
 };
-use ql_instances::auth::{
-    AccountData, AccountType,
-    ms::{AuthCodeResponse, AuthTokenResponse},
-};
 use ql_mod_manager::{
     loaders::{fabric, paper::PaperVersion},
     store::{
-        Category, CurseforgeNotAllowed, ModId, ModIndex, QueryType, RecommendedMod, SearchMod,
-        SearchResult, SearchSortBy, StoreBackendType,
+        Category, CurseforgeNotAllowed, LocalMod, ModId, ModIndex, QueryType, RecommendedMod,
+        SearchMod, SearchResult, SearchSortBy, StoreBackendType,
     },
 };
 
@@ -62,14 +65,20 @@ pub enum CreateInstanceMessage {
     ChangeAssetToggle(bool),
     ChangeKind(InstanceKind),
     ChangeLoader(Loader),
+    TabChanged(CreateInstanceTab),
+    FabricVersionSelected(String),
+    FabricBackendChanged(fabric::BackendType),
+    FabricVersionsLoaded {
+        key: CreateInstanceFabricVersionsKey,
+        result: Res<fabric::FabricVersionList>,
+    },
 
     SearchInput(String),
     SearchSubmit,
-    ContextMenuToggle,
     CategoryToggle(ql_core::ListEntryKind),
 
     Start,
-    End(Res<(Instance, Loader)>),
+    End(Res<Instance>),
 
     #[allow(unused)]
     Import,
@@ -98,6 +107,7 @@ pub enum EditInstanceMessage {
 
     PreLaunchPrefix(ListMessage),
     PreLaunchPrefixModeChanged(PreLaunchPrefixMode),
+    EnvVars(ListMessage),
 
     RenameEdit(String),
     RenameApply,
@@ -113,21 +123,22 @@ pub enum EditInstanceMessage {
 #[derive(Debug, Clone)]
 pub enum ManageModsMessage {
     Open,
+    IndexLoaded(Res<ModIndex>),
     ListScrolled(AbsoluteOffset),
     /// Simple, dumb selection
-    SelectEnsure(String, Option<ModId>),
+    SelectEnsure(Arc<str>, Option<ModId>, QueryType),
     /// More nuanced selection with ctrl/shift multi-select
-    SelectMod(String, Option<ModId>),
+    SelectMod(Arc<str>, Option<ModId>, QueryType),
 
     DeleteSelected,
-    DeleteOptiforge(String),
+    DeleteOptiforge(Arc<str>),
     DeleteFinished(Res<Vec<ModId>>),
-    LocalDeleteFinished(Res),
-    LocalIndexLoaded(HashSet<String>),
+
+    LocalFilesLoaded(HashSet<LocalMod>, QueryType),
 
     ToggleSelected,
-    ToggleFinished(Res),
     ToggleOne(ModId),
+    ToggleOneLocal(LocalMod),
 
     UpdateCheck,
     UpdateCheckResult(Res<Vec<(ModId, String)>>),
@@ -138,20 +149,22 @@ pub enum ManageModsMessage {
 
     /// Add a mod, preset or modpack to the current instance.
     /// The field represents whether to delete the file after importing it.
-    AddFile(bool),
+    AddFile(bool, QueryType),
+    AddFileSelected(bool, Vec<PathBuf>, QueryType),
     AddFileDone(Res<HashSet<CurseforgeNotAllowed>>),
 
     SelectAll,
     SetModal(Option<MenuEditModsModal>),
     RightClick(ModId),
     SetSearch(Option<String>),
+    SetContentFilter(Option<QueryType>),
 
-    ExportMenuOpen,
     CurseforgeManualToggleDelete(bool),
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum ExportModsMessage {
+pub enum ExportModsTextMessage {
+    Open,
     ExportAsPlainText,
     ExportAsMarkdown,
     CopyMarkdownToClipboard,
@@ -193,6 +206,7 @@ pub enum InstallModsMessage {
 
     CategoriesLoaded(Res<Vec<Category>>, StoreBackendType),
     CategoriesToggle(String),
+    CategoriesCollapse(String),
     CategoriesUseAll(bool),
 
     ForceOpenSource(bool),
@@ -214,8 +228,8 @@ pub enum InstallOptifineMessage {
 #[derive(Debug, Clone)]
 pub enum EditPresetsMessage {
     Open,
-    ToggleCheckbox((String, ModId), bool),
-    ToggleCheckboxLocal(String, bool),
+    ToggleCheckbox(Arc<str>, ModId, bool),
+    ToggleCheckboxLocal(LocalMod, bool),
     ToggleIncludeConfig(bool),
     SelectAll,
     BuildYourOwn,
@@ -228,6 +242,7 @@ pub enum RecommendedModMessage {
     Open,
     ModCheckResult(Res<Vec<RecommendedMod>>),
     Toggle(usize, bool),
+    ToggleFilter(ql_mod_manager::store::recommended::Category, bool),
     Download,
     DownloadEnd(Res<HashSet<CurseforgeNotAllowed>>),
 }
@@ -243,7 +258,6 @@ pub enum WindowMessage {
     // IsMaximized(bool),
 }
 
-#[allow(unused)]
 #[derive(Debug, Clone)]
 pub enum AccountMessage {
     Selected(String),
@@ -267,7 +281,7 @@ pub enum AccountMessage {
     AltOtpInput(String),
     AltShowPassword(bool),
     AltLogin,
-    AltLoginResponse(Res<ql_instances::auth::yggdrasil::Account>),
+    AltLoginResponse(Res<ql_auth::yggdrasil::Account>),
 
     LittleSkinOauthButtonClicked,
     LittleSkinDeviceCodeReady {
@@ -283,15 +297,25 @@ pub enum AccountMessage {
 #[derive(Debug, Clone)]
 pub enum LauncherSettingsMessage {
     Open(LauncherSettingsTab),
-    LoadedSystemTheme(Res<dark_light::Mode>),
+    LoadedSystemTheme(dark_light::Mode),
     ThemePicked(LauncherThemeLightness),
     ColorSchemePicked(LauncherThemeColor),
     UiScale(f64),
     UiScaleApply,
     UiOpacity(f32),
     UiIdleFps(f64),
+
     ClearJavaInstalls,
     ClearJavaInstallsConfirm,
+    ClearDownloadCache,
+    ClearDownloadCacheDone(Res<u64>),
+
+    CleanAssets, // Non-destructive
+    CleanAssetsFinished(Res<u64>),
+
+    CleanLibraries, // Non-destructive
+    CleanLibrariesFinished(Res<u64>),
+
     DefaultMinecraftWidthChanged(String),
     DefaultMinecraftHeightChanged(String),
     Rpc(RpcMessage),
@@ -299,6 +323,7 @@ pub enum LauncherSettingsMessage {
     ToggleAntialiasing(bool),
     ToggleWindowSize(bool),
     ToggleInstanceRemembering(bool),
+    ToggleCaching(bool),
     ToggleModUpdateChangelog(bool),
     AfterLaunchBehaviorChanged(crate::config::AfterLaunchBehavior),
     #[allow(unused)]
@@ -306,13 +331,18 @@ pub enum LauncherSettingsMessage {
 
     GlobalJavaArgs(ListMessage),
     GlobalPreLaunchPrefix(ListMessage),
+    GlobalEnvVars(ListMessage),
 }
 
 #[derive(Debug, Clone)]
 pub enum RpcMessage {
+    RunStarted(Option<PresenceClient>),
     Toggle(bool),
     DefaultChanged(RpcInnerMessage),
     TogglePresenceOnGameEvent(bool),
+    StatusDisplayTypePicked(PresenceStatusDisplayType),
+    SetName(String),
+    ToggleCompeting(bool),
     GameOpen(RpcInnerMessage),
     GameExit(RpcInnerMessage),
     SetPresenceNow,
@@ -321,18 +351,26 @@ pub enum RpcMessage {
 
 #[derive(Debug, Clone)]
 pub enum RpcInnerMessage {
-    TopTextChanged(String),
-    BottomTextChanged(String),
+    TopText(String),
+    TopTextURL(String),
+    BottomText(String),
+    BottomTextURL(String),
 }
 
 impl RpcText {
     pub fn apply(&mut self, msg: RpcInnerMessage) {
         match msg {
-            RpcInnerMessage::TopTextChanged(text) => {
+            RpcInnerMessage::TopText(text) => {
                 self.top_text = (!text.is_empty()).then_some(text);
             }
-            RpcInnerMessage::BottomTextChanged(text) => {
-                self.bottom_text = text;
+            RpcInnerMessage::TopTextURL(text) => {
+                self.top_text_url = (!text.is_empty()).then_some(text);
+            }
+            RpcInnerMessage::BottomText(text) => {
+                self.bottom_text = (!text.is_empty()).then_some(text);
+            }
+            RpcInnerMessage::BottomTextURL(text) => {
+                self.bottom_text_url = (!text.is_empty()).then_some(text);
             }
         }
     }
@@ -356,10 +394,8 @@ impl ListMessage {
             ListMessage::Edit(msg, idx) => {
                 if split && msg.contains(' ') {
                     l.remove(idx);
-
-                    let entries = msg.split(' ').filter(|n| !n.is_empty());
-                    for (insert_idx, entry) in (idx..).zip(entries) {
-                        l.insert(insert_idx, entry.to_owned());
+                    for (insert_idx, s) in (idx..).zip(msg.split(' ').filter(|n| !n.is_empty())) {
+                        l.insert(insert_idx, s.to_owned());
                     }
                 } else if let Some(entry) = l.get_mut(idx) {
                     *entry = msg;
@@ -422,6 +458,7 @@ pub enum MainMenuMessage {
     ChangeTab(LaunchTab),
     Modal(Option<LaunchModal>),
     InstanceSelected(Instance),
+    SearchSubmit,
     UsernameSet(String),
     SetInfoMessage(Option<InfoMessage>),
 }
@@ -452,15 +489,26 @@ pub enum ModDescriptionMessage {
 }
 
 #[derive(Debug, Clone)]
+pub enum LaunchMessage {
+    Start,
+    End(Res<LaunchedProcess>),
+    Kill,
+    GameExited(Res<(ExitStatus, Instance, Option<Diagnostic>)>),
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     Nothing,
     Error(String),
+    Done(Res),
     Multiple(Vec<Message>),
+    #[allow(dead_code)]
     ShowScreen(String),
 
     WelcomeContinueToTheme,
     WelcomeContinueToAuth,
 
+    Launch(LaunchMessage),
     Account(AccountMessage),
     CreateInstance(CreateInstanceMessage),
     EditInstance(EditInstanceMessage),
@@ -469,17 +517,13 @@ pub enum Message {
     GameLog(GameLogMessage),
     Window(WindowMessage),
     Shortcut(ShortcutMessage),
-
-    DiscordIPCRunStarted(Option<PresenceClient>),
-    DiscordIPCPresenceSet,
-
     ManageMods(ManageModsMessage),
     ManageJarMods(ManageJarModsMessage),
     InstallMods(InstallModsMessage),
     InstallOptifine(InstallOptifineMessage),
     InstallFabric(InstallFabricMessage),
     EditPresets(EditPresetsMessage),
-    ExportMods(ExportModsMessage),
+    ExportMods(ExportModsTextMessage),
     RecommendedMods(RecommendedModMessage),
     MainMenu(MainMenuMessage),
     Sidebar(SidebarMessage),
@@ -489,10 +533,6 @@ pub enum Message {
         message: Option<InfoMessage>,
         clear_selection: bool,
     },
-    LaunchStart,
-    LaunchEnd(Res<LaunchedProcess>),
-    LaunchKill,
-    LaunchGameExited(Res<(ExitStatus, Instance, Option<Diagnostic>)>),
 
     DeleteInstanceMenu,
     DeleteInstance,
@@ -523,6 +563,7 @@ pub enum Message {
     CoreOpenIntro,
     CoreEvent(iced::Event, iced::event::Status),
     CoreCleanComplete(Res),
+    CoreAutoCleanupDone(u64),
     CoreFocusNext,
     CoreTryQuit,
     CoreHideModal,
@@ -558,6 +599,7 @@ macro_rules! from_m {
     };
 }
 
+from_m!(Launch, LaunchMessage);
 from_m!(MainMenu, MainMenuMessage);
 from_m!(Sidebar, SidebarMessage);
 from_m!(ManageMods, ManageModsMessage);
@@ -565,8 +607,9 @@ from_m!(ManageJarMods, ManageJarModsMessage);
 from_m!(InstallMods, InstallModsMessage);
 from_m!(InstallOptifine, InstallOptifineMessage);
 from_m!(InstallFabric, InstallFabricMessage);
+from_m!(InstallPaper, InstallPaperMessage);
 from_m!(EditPresets, EditPresetsMessage);
-from_m!(ExportMods, ExportModsMessage);
+from_m!(ExportMods, ExportModsTextMessage);
 from_m!(RecommendedMods, RecommendedModMessage);
 from_m!(Account, AccountMessage);
 from_m!(CreateInstance, CreateInstanceMessage);
@@ -577,7 +620,6 @@ from_m!(GameLog, GameLogMessage);
 from_m!(Window, WindowMessage);
 from_m!(Shortcut, ShortcutMessage);
 from_m!(ModDescription, ModDescriptionMessage);
-from_m!(InstallPaper, InstallPaperMessage);
 
 impl From<RpcMessage> for LauncherSettingsMessage {
     fn from(value: RpcMessage) -> Self {

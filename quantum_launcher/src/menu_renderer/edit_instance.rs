@@ -11,7 +11,7 @@ use crate::{
 };
 use iced::{
     Alignment, Length,
-    widget::{self, column, horizontal_space, row},
+    widget::{self, column, row},
 };
 use ql_core::{Instance, InstanceKind};
 use ql_core::{
@@ -24,44 +24,55 @@ use ql_core::{
 
 use super::Element;
 
+const LOG_DIALOG: &str = r"Once disabled, logs will be printed in launcher STDOUT.
+Run the launcher executable from the terminal/command prompt to see it";
+
+const RES_DIALOG: &str = r"(Leave empty for default)
+Common resolutions: 854x480, 1366x768, 1920x1080, 2560x1440, 3840x2160";
+
+const JARMOD_DIALOG: &str = r"For *replacing* the Minecraft JAR, not adding to it.
+To patch your existing JAR file, use 'Mods->Jarmod Patches'";
+
 impl MenuEditInstance {
     pub fn view<'a>(
         &'a self,
         selected_instance: &Instance,
         jar_choices: Option<&'a CustomJarState>,
     ) -> Element<'a> {
-        widget::scrollable(
-            checkered_list([
-                self.item_rename(selected_instance),
-                self.item_mem_alloc(),
-
-                // Instance type specific settings
-                match selected_instance.kind {
-                    InstanceKind::Client => column![
-                        resolution_dialog(
-                            self.config.global_settings.as_ref(),
-                            |n| EditInstanceMessage::WindowWidthChanged(n).into(),
-                            |n| EditInstanceMessage::WindowHeightChanged(n).into(),
-                        ),
-                        column![
-                            widget::Space::with_height(5),
-                            widget::checkbox("DEBUG: Enable log system (recommended)", self.config.enable_logger.unwrap_or(true))
-                                .on_toggle(|t| EditInstanceMessage::LoggingToggle(t).into()),
-                            widget::text("Once disabled, logs will be printed in launcher STDOUT.\nRun the launcher executable from the terminal/command prompt to see it").size(12).style(tsubtitle),
-                            horizontal_space(),
-                        ].spacing(5),
-                    ].spacing(20),
-                    // TODO: Add option to edit server.properties in user-friendly way
-                    InstanceKind::Server => column![widget::button("Edit server.properties")],
-                },
-
-                self.item_args(),
-                self.item_java_override(),
-                self.item_custom_jar(jar_choices),
-
-                item_footer(selected_instance.kind)
-            ]),
-        ).style(LauncherTheme::style_scrollable_flat_extra_dark).spacing(1).into()
+        widget::scrollable(checkered_list([
+            self.item_rename(selected_instance),
+            self.item_mem_alloc(),
+            // Instance type specific settings
+            match selected_instance.kind {
+                InstanceKind::Client => column![
+                    resolution_dialog(
+                        self.config.global_settings.as_ref(),
+                        |n| EditInstanceMessage::WindowWidthChanged(n).into(),
+                        |n| EditInstanceMessage::WindowHeightChanged(n).into(),
+                    ),
+                    column![
+                        widget::Space::with_height(5),
+                        widget::checkbox(
+                            "DEBUG: Enable log system (recommended)",
+                            self.config.enable_logger.unwrap_or(true)
+                        )
+                        .on_toggle(|t| EditInstanceMessage::LoggingToggle(t).into()),
+                        widget::text(LOG_DIALOG).size(12).style(tsubtitle),
+                    ]
+                    .width(Length::Fill)
+                    .spacing(5),
+                ]
+                .spacing(20),
+                // TODO: Add option to edit server.properties in user-friendly way
+                InstanceKind::Server => column![widget::button("Edit server.properties")],
+            },
+            self.item_args(),
+            self.item_java_override(),
+            self.item_custom_jar(jar_choices),
+            item_footer(selected_instance.kind),
+        ]))
+        .spacing(1)
+        .into()
     }
 
     fn item_rename(&self, selected_instance: &Instance) -> Column<'_> {
@@ -72,11 +83,18 @@ impl MenuEditInstance {
                     .font(FONT_MONO)
             ]
             .push_maybe(
-                (!self.is_editing_name).then_some(
+                (!self.state_rename.is_editing).then_some(
                     widget::button(
                         icons::edit_s(12).style(|t: &LauncherTheme| t.style_text(Color::Mid))
                     )
-                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatDark))
+                    .style(|t: &LauncherTheme, s| widget::button::Style {
+                        text_color: t.get(if let widget::button::Status::Hovered = s {
+                            Color::White
+                        } else {
+                            Color::Mid
+                        }),
+                        ..Default::default()
+                    })
                     .on_press(EditInstanceMessage::RenameToggle.into())
                 )
             )
@@ -96,10 +114,10 @@ impl MenuEditInstance {
         .width(Length::Fill)
         .spacing(5)
         .push_maybe(
-            self.is_editing_name.then_some(
+            self.state_rename.is_editing.then_some(
                 column![
                     widget::Space::with_height(1),
-                    widget::text_input("Rename Instance", &self.instance_name)
+                    widget::text_input("Rename Instance", &self.state_rename.name)
                         .on_input(|n| EditInstanceMessage::RenameEdit(n).into()),
                     row![
                         widget::button(widget::text("Rename").size(12))
@@ -122,8 +140,7 @@ impl MenuEditInstance {
 
         column![
             row![
-                "Java arguments:",
-                widget::horizontal_space(),
+                widget::text("Java arguments:").width(Length::Fill),
                 widget::checkbox("Use global arguments", current_mode)
                     .on_toggle(|t| EditInstanceMessage::JavaArgsModeChanged(t).into())
                     .style(|t: &LauncherTheme, s| t.style_checkbox(s, Some(Color::SecondLight)))
@@ -141,6 +158,8 @@ impl MenuEditInstance {
             )),
             sp(),
             self.item_args_prefix(prefix_mode),
+            sp(),
+            self.item_env_vars(),
             sp(),
             args_split_by_space(self.arg_split_by_space),
         ]
@@ -163,7 +182,11 @@ impl MenuEditInstance {
             .text_size(12);
 
         column![
-            row!["Pre-launch prefix:", horizontal_space(), checkbox].align_y(Alignment::Center),
+            row![
+                widget::text("Pre-launch prefix:").width(Length::Fill),
+                checkbox
+            ]
+            .align_y(Alignment::Center),
             row![get_args_list(
                 self.config
                     .global_settings
@@ -201,13 +224,38 @@ impl MenuEditInstance {
         .spacing(7)
     }
 
-    fn item_mem_alloc(&self) -> Column<'_> {
-        // 2 ^ 8 = 256 MB
-        const MEM_256_MB_IN_TWOS_EXPONENT: f32 = 8.0;
-        // 2 ^ 15 = 32768 MB (32 GB)
-        const MEM_32768_MB_IN_TWOS_EXPONENT: f32 = 15.0;
+    fn item_env_vars(&self) -> Column<'_> {
+        column![
+            "Environment variables:",
+            get_args_list(
+                self.config
+                    .global_settings
+                    .as_ref()
+                    .and_then(|n| n.env_vars.as_deref()),
+                |n| Message::EditInstance(EditInstanceMessage::EnvVars(n)),
+            ),
+            widget::text(
+                "Format: KEY=VALUE (e.g., JAVA_OPTS=-Xmx2G)\nThese will be set when launching the instance"
+            )
+            .size(12)
+            .style(tsubtitle),
+        ]
+        .width(Length::Fill)
+        .spacing(7)
+    }
 
-        const RAM_16_GB_TO_MB: usize = 16384;
+    fn item_mem_alloc(&self) -> Column<'_> {
+        const MEM_256_MB_IN_TWOS_EXPONENT: f32 = 8_f32;
+        const DEFAULT_MAX_MEMORY: u64 = 16 * 1024 * 1024 * 1024;
+        // total RAM of system
+        let total_memory_bytes = self
+            .state_ram
+            .system
+            .as_ref()
+            .map_or(DEFAULT_MAX_MEMORY, sysinfo::System::total_memory);
+        let total_memory_mb = total_memory_bytes as f32 / 1024_f32.powf(2.0);
+        let mem_max_in_twos_exponent: f32 = total_memory_mb.ln().max(256_f32.ln()) / 2_f32.ln();
+        let mem_warning_threshold = ((total_memory_mb) * 0.7) as usize; // 70%
 
         column![
             "Allocated memory",
@@ -220,19 +268,19 @@ Heavy modpacks / High settings: 4-8 GB+"
             .style(tsubtitle),
             widget::Space::with_height(5),
             row![
-                widget::text(&self.slider_text),
+                widget::text(&self.state_ram.slider_text),
                 widget::slider(
-                    MEM_256_MB_IN_TWOS_EXPONENT..=MEM_32768_MB_IN_TWOS_EXPONENT,
-                    self.slider_value,
+                    MEM_256_MB_IN_TWOS_EXPONENT..=mem_max_in_twos_exponent,
+                    self.state_ram.slider_value,
                     |n| EditInstanceMessage::MemoryChanged(n).into()
                 )
-                .step(0.1),
+                .step(0.1f32),
             ]
             .align_y(Alignment::Center)
             .spacing(10),
             row![
                 widget::text("Or enter directly:").size(12).style(tsubtitle),
-                widget::text_input("2048", &self.memory_input)
+                widget::text_input("2048", &self.state_ram.memory_input)
                     .on_input(|n| EditInstanceMessage::MemoryInputChanged(n).into())
                     .width(64)
                     .size(12),
@@ -242,9 +290,9 @@ Heavy modpacks / High settings: 4-8 GB+"
             .spacing(5)
         ]
         .push_maybe(
-            (self.config.ram_in_mb > RAM_16_GB_TO_MB).then_some(
+            (self.config.ram_in_mb > mem_warning_threshold).then_some(
                 widget::text(
-                    "Warning: Very high RAM allocated! (16+ GB)\nYour system may struggle",
+                    "Warning: Very high RAM allocated! (More than 70% of total)\nYour system may struggle.",
                 )
                 .size(14),
             ),
@@ -346,12 +394,9 @@ Heavy modpacks / High settings: 4-8 GB+"
         };
 
         column![
-            row!["Custom JAR file", horizontal_space(), picker].align_y(Alignment::Center),
-            widget::text(
-                "For *replacing* the Minecraft JAR, not adding to it.\nTo patch your existing JAR file, use \"Mods->Jarmod Patches\""
-            )
-            .size(12)
-            .style(tsubtitle),
+            row![widget::text("Custom JAR file").width(Length::Fill), picker]
+                .align_y(Alignment::Center),
+            widget::text(JARMOD_DIALOG).size(12).style(tsubtitle),
             widget::Space::with_height(10),
             widget::text("Main Class:"),
             widget::radio("Default", None, Some(self.main_class_mode), |t| {
@@ -367,17 +412,16 @@ Heavy modpacks / High settings: 4-8 GB+"
             )
             .size(14)
             .text_size(13),
-            row![widget::radio(
-                "Custom",
-                Some(MainClassMode::Custom),
-                Some(self.main_class_mode),
-                |t| EditInstanceMessage::SetMainClass(
-                    t,
-                    Some(String::new())
-                ).into()
-            )
-            .size(14)
-            .text_size(13)]
+            row![
+                widget::radio(
+                    "Custom",
+                    Some(MainClassMode::Custom),
+                    Some(self.main_class_mode),
+                    |t| EditInstanceMessage::SetMainClass(t, Some(String::new())).into()
+                )
+                .size(14)
+                .text_size(13)
+            ]
             .push_maybe(
                 (self.main_class_mode == Some(MainClassMode::Custom)).then_some(
                     widget::text_input(
@@ -387,9 +431,10 @@ Heavy modpacks / High settings: 4-8 GB+"
                             .as_deref()
                             .unwrap_or_default()
                     )
-                    .on_input(|t| Message::EditInstance(
-                        EditInstanceMessage::SetMainClass(Some(MainClassMode::Custom), Some(t))
-                    ))
+                    .on_input(|t| Message::EditInstance(EditInstanceMessage::SetMainClass(
+                        Some(MainClassMode::Custom),
+                        Some(t)
+                    )))
                     .font(FONT_MONO)
                     .size(13)
                 )
@@ -436,7 +481,7 @@ pub fn resolution_dialog<'a>(
 ) -> Column<'a> {
     column![
         "Custom Game Window Size (px):",
-        widget::text("(Leave empty for default)\nCommon resolutions: 854x480, 1366x768, 1920x1080, 2560x1440, 3840x2160").size(12).style(tsubtitle),
+        widget::text(RES_DIALOG).size(12).style(tsubtitle),
         row![
             widget::text("Width:").size(14),
             widget::text_input(
@@ -460,7 +505,8 @@ pub fn resolution_dialog<'a>(
             .width(100),
         ]
         .spacing(10)
-        .align_y(Alignment::Center),
+        .align_y(Alignment::Center)
+        .wrap(),
     ]
     .spacing(5)
 }

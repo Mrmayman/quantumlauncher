@@ -72,7 +72,7 @@ pub fn view_project_description<'a, T: iced::advanced::text::IntoFragment<'a>>(
                 .on_press(back_msg.into()),
             widget::Space::with_width(0),
             images.view(hit.icon_url.as_deref(), Some(20.0), Some(20.0)),
-            widget::text(&hit.title)
+            widget::text(&*hit.title)
                 .shaping(widget::text::Shaping::Advanced)
                 .width(Length::Fill)
                 .size(16),
@@ -86,7 +86,7 @@ pub fn view_project_description<'a, T: iced::advanced::text::IntoFragment<'a>>(
             .style(|n| n.style_container_sharp_box(0.0, Color::ExtraDark)),
             widget::button(widget::text("Copy ID").size(13).wrapping(Wrapping::None))
                 .padding([5, 8])
-                .on_press_with(|| Message::CoreCopyText(hit.internal_id.clone())),
+                .on_press_with(|| Message::CoreCopyText(hit.internal_id.to_string())),
         ]
         .align_y(Alignment::Center)
         .spacing(10),
