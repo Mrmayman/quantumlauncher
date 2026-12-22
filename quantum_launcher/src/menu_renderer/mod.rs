@@ -39,6 +39,10 @@ pub const MATRIX: &str = "https://matrix.to/#/#quantumgroup:matrix.org";
 
 pub const FONT_MONO: iced::Font = iced::Font::with_name("JetBrains Mono");
 pub const FONT_DEFAULT: iced::Font = iced::Font::with_name("Inter");
+pub const FONT_DEFAULT_BOLD: iced::Font = iced::Font {
+    weight: iced::font::Weight::Bold,
+    ..FONT_DEFAULT
+};
 
 pub type Element<'a> = iced::Element<'a, Message, LauncherTheme>;
 pub type Column<'a> = widget::Column<'a, Message, LauncherTheme>;

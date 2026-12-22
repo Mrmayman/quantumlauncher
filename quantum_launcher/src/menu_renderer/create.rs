@@ -10,8 +10,8 @@ use crate::{
     cli::{EXPERIMENTAL_MMC_IMPORT, EXPERIMENTAL_SERVERS},
     icons,
     menu_renderer::{
-        Column, Element, back_to_launch_screen, button_with_icon, dots, launch::import_description,
-        shortcut_ctrl, sidebar_button, tooltip, tsubtitle,
+        Column, Element, FONT_DEFAULT_BOLD, back_to_launch_screen, button_with_icon, dots,
+        launch::import_description, shortcut_ctrl, sidebar_button, tooltip, tsubtitle,
     },
     state::{CreateInstanceMessage, MenuCreateInstance, MenuCreateInstanceChoosing, Message},
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
@@ -194,11 +194,11 @@ impl MenuCreateInstanceChoosing {
 
         let menu = column![
             row![
-                widget::text!("Create {}", match self.kind {
+                widget::rich_text!(widget::span(format!("Create {}", match self.kind {
                     InstanceKind::Client => "Instance",
                     InstanceKind::Server => "Server",
-                })
-                .size(24).width(Length::Fill),
+                }))).font(FONT_DEFAULT_BOLD)
+                .size(20).width(Length::Fill),
             ]
             .push_maybe(mmc_import.then_some(tooltip(
                 widget::button(import_description())
@@ -208,11 +208,11 @@ impl MenuCreateInstanceChoosing {
                 Position::Top
             ))),
             row![
-                widget::text("Name:").size(18),
+                widget::text("Name:").size(14),
                 match self.kind {
                     InstanceKind::Server => widget::text_input(&format!("{} server", self.selected_version.name), &self.instance_name),
                     InstanceKind::Client => widget::text_input(&self.selected_version.name, &self.instance_name),
-                }
+                }.size(14)
                 .on_input(|n| CreateInstanceMessage::NameInput(n).into())
 
             ].spacing(10).align_y(Alignment::Center),
@@ -220,13 +220,13 @@ impl MenuCreateInstanceChoosing {
         .push_maybe(matches!(self.kind, InstanceKind::Client).then(|| tooltip(
             row![
                 widget::Space::with_width(5),
-                widget::checkbox("Download assets?", self.download_assets).text_size(14).size(14).on_toggle(|t| Message::CreateInstance(CreateInstanceMessage::ChangeAssetToggle(t)))
+                widget::checkbox("Download assets?", self.download_assets).text_size(12).size(10).spacing(5).on_toggle(|t| Message::CreateInstance(CreateInstanceMessage::ChangeAssetToggle(t)))
             ],
             widget::text("If disabled, creating instance will be MUCH faster\nbut no sound or music will play").size(12),
             Position::FollowCursor
         )))
         .push(
-            widget::text("To sideload your own custom JARs, create an instance with a similar version, then go to \"Edit->Custom Jar File\"")
+            widget::text("To sideload custom JARs, create an instance with a similar version, then go to Edit->Custom Jar File")
                 .size(12)
                 .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
         )
@@ -243,7 +243,7 @@ impl MenuCreateInstanceChoosing {
             widget::horizontal_space(),
             get_create_button(already_exists),
         ])
-        .spacing(12).padding(16);
+        .spacing(8).padding(16);
 
         widget::container(column![
             menu,
@@ -258,18 +258,23 @@ impl MenuCreateInstanceChoosing {
 
     fn get_version_filters(selected_categories: &HashSet<ListEntryKind>) -> Column<'static> {
         let list = widget::row(ListEntryKind::ALL.iter().map(|kind| {
-            let is_checked = selected_categories.contains(kind);
-            let mut label = kind.to_string();
-            label.push(' ');
-            widget::checkbox(label, is_checked)
-                .text_size(12)
-                .size(12)
-                .spacing(4)
-                .style(|t: &LauncherTheme, s| t.style_checkbox(s, Some(Color::SecondLight)))
-                .on_toggle(move |_| CreateInstanceMessage::CategoryToggle(*kind).into())
+            let is_selected = selected_categories.contains(kind);
+            widget::button(widget::text(kind.to_string()).size(12))
+                .padding([3, 7])
+                .style(move |t: &LauncherTheme, s| {
+                    t.style_button(
+                        s,
+                        if is_selected {
+                            StyleButton::Round
+                        } else {
+                            StyleButton::RoundDark
+                        },
+                    )
+                })
+                .on_press(CreateInstanceMessage::CategoryToggle(*kind).into())
                 .into()
         }))
-        .spacing(6)
+        .spacing(5)
         .wrap();
 
         let some_versions_are_hidden = (selected_categories.len() != ListEntryKind::ALL.len())
@@ -282,16 +287,22 @@ impl MenuCreateInstanceChoosing {
                         "(!)"
                     }
                 )
-                .size(10)
+                .size(11)
                 .style(tsubtitle),
             );
 
         column![
-            row![widget::text("Version Types: ").width(Length::Fill),]
-                .push_maybe(some_versions_are_hidden),
+            row![
+                icons::filter_s(12).style(|t: &LauncherTheme| t.style_text(Color::Mid)),
+                widget::text("Version Types").size(12).style(tsubtitle),
+                widget::horizontal_space(),
+            ]
+            .push_maybe(some_versions_are_hidden)
+            .spacing(6)
+            .align_y(Alignment::Center),
             list
         ]
-        .spacing(5)
+        .spacing(8)
         .padding(10)
     }
 }
