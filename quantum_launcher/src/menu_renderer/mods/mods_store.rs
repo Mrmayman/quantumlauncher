@@ -347,11 +347,16 @@ impl ModCategoryState {
         let header: Element<'a> = if has_children {
             row![
                 widget::button(if collapsed {
-                    icons::arrow_down_s(10)
+                    icons::play_s(10)
                 } else {
-                    icons::arrow_up_s(10)
+                    icons::arrow_down_s(10)
                 })
-                .padding([2, 5])
+                .padding(iced::Padding {
+                    top: 2.0,
+                    right: 5.0,
+                    bottom: 2.0,
+                    left: 0.0
+                })
                 .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatExtraDark))
                 .on_press(InstallModsMessage::CategoriesCollapse(category.slug.clone()).into()),
                 label,
