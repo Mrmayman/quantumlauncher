@@ -205,9 +205,10 @@ impl Launcher {
                 }
             }
 
-            InstallModsMessage::CategoriesLoaded(res, backend) => {
+            InstallModsMessage::CategoriesLoaded(res, backend, query_type) => {
                 if let State::ModsDownload(menu) = &mut self.state
                     && menu.search.backend == backend
+                    && menu.search.query_type == query_type
                 {
                     menu.search.categories.categories = res;
                 }

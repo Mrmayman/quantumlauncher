@@ -204,7 +204,7 @@ pub enum InstallModsMessage {
     Uninstall(usize),
     UninstallComplete(Res<Vec<ModId>>),
 
-    CategoriesLoaded(Res<Vec<Category>>, StoreBackendType),
+    CategoriesLoaded(Res<Vec<Category>>, StoreBackendType, QueryType),
     CategoriesToggle(String),
     CategoriesCollapse(String),
     CategoriesUseAll(bool),

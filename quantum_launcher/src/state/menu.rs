@@ -782,8 +782,9 @@ impl Default for ModsDownloadSearch {
 impl ModsDownloadSearch {
     pub fn load_categories(&self) -> Task<Message> {
         let backend = self.backend;
-        Task::perform(store::get_categories(self.query_type, backend), move |n| {
-            InstallModsMessage::CategoriesLoaded(n.strerr(), backend).into()
+        let query_type = self.query_type;
+        Task::perform(store::get_categories(query_type, backend), move |n| {
+            InstallModsMessage::CategoriesLoaded(n.strerr(), backend, query_type).into()
         })
     }
 }
