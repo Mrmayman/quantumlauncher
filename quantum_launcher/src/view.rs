@@ -240,9 +240,9 @@ fn log_view_toggler() -> widget::Row<'static, Message, LauncherTheme> {
             })
             .on_press(Message::CoreLogToggle),
             widget::text(if cfg!(target_os = "macos") {
-                "Close launcher log (Press Cmd+Option+J to open again)"
+                "Close launcher log (Press Cmd+` to open again)"
             } else {
-                "Close launcher log (Press Ctrl+Shift+J to open again)"
+                "Close launcher log (Press Ctrl+` to open again)"
             })
             .size(12),
             widget::tooltip::Position::Top,

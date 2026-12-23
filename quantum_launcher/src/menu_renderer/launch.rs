@@ -749,8 +749,8 @@ fn get_footer_text() -> widget::Row<'static, Message, LauncherTheme> {
 
     row![
         horizontal_space(),
-        tooltip(
-            column![
+        column![
+            tooltip(
                 // In iced 0.14 we will need to have some on_clicking_link callback.
                 // Future footgun.
                 widget::rich_text([widget::span(constcat::concat!(
@@ -760,23 +760,24 @@ fn get_footer_text() -> widget::Row<'static, Message, LauncherTheme> {
                 .link(Message::CoreLogToggle)])
                 .size(12)
                 .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
-                widget::text(subtext)
+                row![
+                    widget::text("Open launcher log ").size(12),
+                    widget::text(if cfg!(target_os = "macos") {
+                        "(Cmd+`)"
+                    } else {
+                        "(Ctrl+`)"
+                    })
                     .size(10)
-                    .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
-            ]
-            .align_x(Alignment::End),
-            column![
-                widget::text("Click to open debug log for troubleshooting").size(12),
-                widget::text(if cfg!(target_os = "macos") {
-                    "Or press Cmd+Option+J"
-                } else {
-                    "Or press Ctrl+Shift+J"
-                })
+                    .style(tsubtitle),
+                ]
+                .align_y(Alignment::Center),
+                Position::Top,
+            ),
+            widget::text(subtext)
                 .size(10)
-                .style(tsubtitle),
-            ],
-            Position::Top,
-        ),
+                .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
+        ]
+        .align_x(Alignment::End)
     ]
 }
 
