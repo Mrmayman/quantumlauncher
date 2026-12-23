@@ -143,6 +143,7 @@ Where SOMENUMBERHERE depends on your configuration. If that works without any er
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <OpenGL/OpenGL.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <dlfcn.h>
@@ -537,6 +538,26 @@ static void ctx_get_values(id self, SEL _cmd, int *vals, long param) {
 }
 
 static void *ctx_cgl(id self, SEL _cmd) { return NULL; }
+static GLint ctx_cur_vs(id self, SEL _cmd) { (void)self; (void)_cmd; return 0; }
+static void ctx_set_vs(id self, SEL _cmd, GLint vs) { (void)self; (void)_cmd; (void)vs; }
+static GLint pf_num_vs(id self, SEL _cmd) { (void)self; (void)_cmd; return 1; }
+static void *pf_cgl(id self, SEL _cmd) { (void)self; (void)_cmd; return NULL; }
+static void pf_get_values(id self, SEL _cmd, GLint *vals, uint32_t attrib, GLint vs) {
+  (void)_cmd; (void)vs;
+  if (!vals) return;
+  ZPF *pf = pf_of(self);
+  switch (attrib) {
+    case 8:   *vals = pf && pf->color ? pf->color : 24; break;
+    case 11:  *vals = pf && pf->alpha ? pf->alpha : 8; break;
+    case 12:  *vals = pf ? pf->depth : 24; break;
+    case 13:  *vals = pf ? pf->stencil : 0; break;
+    case 55:  *vals = 0; break;
+    case 56:  *vals = 0; break;
+    case 99:  *vals = pf ? pf->profile : 0x1000; break;
+    case 5: case 72: case 73: case 128: *vals = 1; break;
+    default:  *vals = 0; break;
+  }
+}
 
 static __thread int in_hook = 0;
 
@@ -552,12 +573,17 @@ static void *egl_lookup(const char *n) {
   return p;
 }
 
+static void *hook_dlsym(void *h, const char *n);
+DYLD_INTERPOSE(hook_dlsym, dlsym);
 static void *hook_dlsym(void *h, const char *n) {
-  void *p = egl_lookup(n);
-  if (p) return p;
-  return dlsym(h, n);
+    void *p = egl_lookup(n);
+    if (p) return p;
+    static void *(*real_dlsym)(void *, const char *) = NULL;
+    if (!real_dlsym) {
+        real_dlsym = (void *(*)(void *, const char *))_interpose_dlsym.replacee;
+    }
+    return real_dlsym(h, n);
 }
-DYLD_INTERPOSE(hook_dlsym, dlsym)
 
 static void *hook_CFBundleGetFunctionPointerForName(CFBundleRef b, CFStringRef name) {
   char buf[256];
@@ -568,6 +594,24 @@ static void *hook_CFBundleGetFunctionPointerForName(CFBundleRef b, CFStringRef n
   return CFBundleGetFunctionPointerForName(b, name);
 }
 DYLD_INTERPOSE(hook_CFBundleGetFunctionPointerForName, CFBundleGetFunctionPointerForName)
+
+static CGLError hook_CGLDisable(CGLContextObj ctx, CGLContextEnable e) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLDisable, CGLDisable)
+
+static CGLError hook_CGLGetVirtualScreen(CGLContextObj ctx, GLint *screen) { if (screen) *screen = 0; return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLGetVirtualScreen, CGLGetVirtualScreen)
+static CGLError hook_CGLSetVirtualScreen(CGLContextObj ctx, GLint screen) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLSetVirtualScreen, CGLSetVirtualScreen)
+static CGLError hook_CGLLockContext(CGLContextObj ctx) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLLockContext, CGLLockContext)
+static CGLError hook_CGLUnlockContext(CGLContextObj ctx) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLUnlockContext, CGLUnlockContext)
+static CGLError hook_CGLSetParameter(CGLContextObj ctx, CGLContextParameter pname, const GLint *params) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLSetParameter, CGLSetParameter)
+static CGLError hook_CGLGetParameter(CGLContextObj ctx, CGLContextParameter pname, GLint *params) { if (params) *params = 0; return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLGetParameter, CGLGetParameter)
+static CGLError hook_CGLFlushDrawable(CGLContextObj ctx) { return kCGLNoError; }
+DYLD_INTERPOSE(hook_CGLFlushDrawable, CGLFlushDrawable)
 
 static void rep(Class c, SEL s, IMP imp, BOOL meta) {
   Method m = meta ? class_getClassMethod(c, s) : class_getInstanceMethod(c, s);
@@ -600,6 +644,11 @@ __attribute__((constructor)) static void hook_init(void) {
   rep(cc, @selector(setValues:forParameter:), (IMP)ctx_set_values, NO);
   rep(cc, @selector(getValues:forParameter:), (IMP)ctx_get_values, NO);
   rep(cc, @selector(CGLContextObj), (IMP)ctx_cgl, NO);
+  rep(cc, @selector(currentVirtualScreen), (IMP)ctx_cur_vs, NO);
+  rep(cc, @selector(setCurrentVirtualScreen:), (IMP)ctx_set_vs, NO);
+  rep(pc, @selector(numberOfVirtualScreens), (IMP)pf_num_vs, NO);
+  rep(pc, @selector(CGLPixelFormatObj), (IMP)pf_cgl, NO);
+  rep(pc, @selector(getValues:forAttribute:forVirtualScreen:), (IMP)pf_get_values, NO);
   rep(cc, @selector(currentContext), (IMP)ctx_current, YES);
   rep(cc, @selector(clearCurrentContext), (IMP)ctx_clear_current, YES);
   DBG("installed");
@@ -614,7 +663,7 @@ clang -dynamiclib -fno-objc-arc -arch x86_64 \
   -I$HOME/mesa-llvmpipe-install/include \
   -o libhook_llvmpipe.dylib \
   hook_llvmpipe.m \
-  -framework Cocoa -framework QuartzCore \
+  -framework Cocoa -framework QuartzCore -framework OpenGL \
   -L$HOME/mesa-llvmpipe-install/lib -lEGL
 ```
 
