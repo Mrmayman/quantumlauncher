@@ -146,9 +146,33 @@ impl Launcher {
                                 .padding(2)
                                 .on_press(CreateInstanceMessage::Import.into())
                         }))
+                        .push(widget::horizontal_rule(1).style(barthin))
+                        .push(
+                            widget::button(
+                                row![
+                                    icons::file_s(CTXI_SIZE),
+                                    widget::Space::with_width(10),
+                                    widget::text("Open Launcher Log ").size(11),
+                                    widget::text(if cfg!(target_os = "macos") {
+                                        "(Cmd+`)"
+                                    } else {
+                                        "(Ctrl+`)"
+                                    })
+                                    .size(10)
+                                    .style(tsubtitle),
+                                ]
+                                .align_y(Alignment::Center)
+                            )
+                            .width(Length::Fill)
+                            .style(|t: &LauncherTheme, s| {
+                                t.style_button(s, StyleButton::FlatDark)
+                            })
+                            .padding(2)
+                            .on_press(Message::CoreLogToggle),
+                        )
                         .spacing(4)
                     )
-                    .width(150),
+                    .width(190),
                     widget::Space::with_height(26)
                 ]
                 .padding(16),
@@ -612,10 +636,22 @@ fn get_sidebar_settings_button() -> widget::Button<'static, Message, LauncherThe
 }
 
 fn get_sidebar_new_folder_button() -> widget::Button<'static, Message, LauncherTheme> {
-    widget::button(icons::folder_s(14))
-        .padding([4, 8])
-        .style(move |n, status| n.style_button(status, StyleButton::RoundDark))
-        .on_press(SidebarMessage::NewFolder(None).into())
+    widget::button(widget::stack!(
+        icons::folder_s(14).width(Length::Fill).height(Length::Fill),
+        row![
+            icons::new_s(6)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::End)
+                .align_y(Alignment::End)
+        ]
+        .padding(iced::Padding::new(0.0).right(1.0)) // Fix edge pixel being cut off
+    ))
+    .width(28)
+    .height(26)
+    .padding([2, 4])
+    .style(move |t: &LauncherTheme, status| t.style_button(status, StyleButton::RoundDark))
+    .on_press(SidebarMessage::NewFolder(None).into())
 }
 
 fn get_sidebar_search_button(
@@ -750,29 +786,12 @@ fn get_footer_text() -> widget::Row<'static, Message, LauncherTheme> {
     row![
         horizontal_space(),
         column![
-            tooltip(
-                // In iced 0.14 we will need to have some on_clicking_link callback.
-                // Future footgun.
-                widget::rich_text([widget::span(constcat::concat!(
-                    "QuantumLauncher v",
-                    LAUNCHER_VERSION_NAME
-                ))
-                .link(Message::CoreLogToggle)])
-                .size(12)
-                .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
-                row![
-                    widget::text("Open launcher log ").size(12),
-                    widget::text(if cfg!(target_os = "macos") {
-                        "(Cmd+`)"
-                    } else {
-                        "(Ctrl+`)"
-                    })
-                    .size(10)
-                    .style(tsubtitle),
-                ]
-                .align_y(Alignment::Center),
-                Position::Top,
-            ),
+            widget::text(constcat::concat!(
+                "QuantumLauncher v",
+                LAUNCHER_VERSION_NAME
+            ))
+            .size(12)
+            .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
             widget::text(subtext)
                 .size(10)
                 .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
