@@ -118,7 +118,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Added a weekly automatic cleanup task"),
                 (0, "Improved design of Launcher Settings, moved many things to new \"Launcher\" page"),
                 (0, "Removed the black bar at the bottom to open launcher logs"),
-                (1, "You can still open using Ctrl ` or by clicking the \"QuantumLauncher v0.x\" label in main menu"),
+                (1, "You can still open using Ctrl ` (Cmd ` on macOS) or by clicking the \"QuantumLauncher v0.x\" label in main menu"),
             ],
             None,
         ),
