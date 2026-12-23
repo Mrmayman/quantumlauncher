@@ -148,50 +148,56 @@ impl ModCategoryState {
         let label: Element<'a> = if category.is_usable {
             widget::checkbox(&category.name, self.selected.contains(&category.slug))
                 .on_toggle(|_| InstallModsMessage::CategoriesToggle(category.slug.clone()).into())
-                .size(14)
-                .text_size(14)
-                .style(|n: &LauncherTheme, s| n.style_checkbox(s, Some(Color::Light)))
+                .size(12)
+                .text_size(13)
+                .style(|n: &LauncherTheme, s| n.style_checkbox(s, Some(Color::SecondLight)))
                 .into()
         } else {
-            widget::text(&category.name).size(14).into()
+            widget::text(&category.name).size(13).into()
         };
 
         let header: Element<'a> = if has_children {
-            row![
-                widget::button(if collapsed {
-                    icons::play_s(10)
-                } else {
-                    icons::arrow_down_s(10)
-                })
-                .padding(iced::Padding {
-                    top: 2.0,
-                    right: 5.0,
-                    bottom: 2.0,
-                    left: 0.0
-                })
-                .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatExtraDark))
-                .on_press(InstallModsMessage::CategoriesCollapse(category.slug.clone()).into()),
-                label,
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center)
-            .into()
+            let collapse_btn = widget::button(if collapsed {
+                icons::play_s(10)
+            } else {
+                icons::arrow_down_s(10)
+            })
+            .padding(iced::Padding {
+                top: 2.0,
+                right: 5.0,
+                bottom: 2.0,
+                left: 0.0,
+            })
+            .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatExtraDark))
+            .on_press(InstallModsMessage::CategoriesCollapse(category.slug.clone()).into());
+
+            row![collapse_btn, label]
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .into()
         } else {
             label
         };
 
-        let mut col = column![header].spacing(2);
+        let mut col = column![header].spacing(4);
         if has_children && !collapsed {
             col = col.push(widget::stack!(
-                widget::column(
-                    category
-                        .children
-                        .iter()
-                        .map(|n| self.view_category(n).into())
-                )
-                .spacing(2)
-                .padding(iced::Padding::new(0.0).left(13.0).top(2.0).bottom(5.0)),
-                widget::vertical_rule(1).style(barthin)
+                row![
+                    widget::Space::with_width(19),
+                    widget::column(
+                        category
+                            .children
+                            .iter()
+                            .map(|n| self.view_category(n).into())
+                    )
+                    .spacing(3)
+                ],
+                // Used a stack because otherwise this vertically fills
+                // the entire scrollable, causing a panic
+                row![
+                    widget::Space::with_width(4),
+                    widget::vertical_rule(2).style(barthin)
+                ]
             ));
         }
         col
