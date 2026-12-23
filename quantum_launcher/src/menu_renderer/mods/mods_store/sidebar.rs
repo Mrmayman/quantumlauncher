@@ -6,42 +6,21 @@ use ql_mod_manager::store::{Category, StoreBackendType};
 
 use crate::{
     icons,
-    menu_renderer::{Column, Element, barthin, mods::mods_store::color_from_backend, tsubtitle},
+    menu_renderer::{Column, Element, barthin, tsubtitle},
     state::{
         InstallModsMessage, MenuModsDownload, ModCategoryState, ModOperation, ModsDownloadSearch,
     },
-    stylesheet::{
-        color::Color,
-        styles::{LauncherTheme, lerp_color},
-        widgets::StyleButton,
-    },
+    stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
 
 impl MenuModsDownload {
     pub(super) fn get_side_panel(&self, tick_timer: usize) -> Element<'_> {
-        let s = |t: &LauncherTheme, s| {
-            let mut style = t.style_scrollable_flat_extra_dark(s);
-            style.container.background = Some(iced::Background::Color(lerp_color(
-                style
-                    .container
-                    .background
-                    .map(|n| match n {
-                        iced::Background::Color(color) => color,
-                        iced::Background::Gradient(_) => unreachable!(),
-                    })
-                    .unwrap_or_default(),
-                color_from_backend(self.search.backend),
-                0.07,
-            )));
-            style
-        };
-
         widget::responsive(move |size| {
             column![
                 widget::scrollable(self.search.view_categories(tick_timer))
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .style(s),
+                    .style(|t: &LauncherTheme, s| t.style_scrollable_flat_extra_dark(s)),
             ]
             .push_maybe(
                 self.get_ongoing_operations(size.height)
@@ -112,20 +91,21 @@ impl ModCategoryState {
         let m = |n| InstallModsMessage::CategoriesUseAll(n).into();
 
         column![
-            row![icons::filter(), widget::text("Filters:").size(20)]
+            row![icons::filter_s(16), widget::text("Filters:").size(18)]
                 .push_maybe(show_any_all.then(|| {
-                    column![
+                    row![
                         widget::radio("All", true, Some(self.use_all), m)
-                            .spacing(5)
+                            .spacing(4)
                             .text_size(12)
                             .size(10),
                         widget::radio("Any", false, Some(self.use_all), m)
-                            .spacing(5)
+                            .spacing(4)
                             .text_size(12)
                             .size(10)
                     ]
+                    .spacing(5)
                 }))
-                .spacing(10)
+                .spacing(8)
                 .align_y(Alignment::Center),
         ]
         .push_maybe(backend.can_filter_open_source().then(|| {

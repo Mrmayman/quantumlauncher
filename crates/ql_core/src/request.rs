@@ -209,10 +209,10 @@ impl DownloadRequest<'_> {
                 let response = self.send().await?;
                 let total = response.content_length();
 
-                if let Some(parent) = path.parent() {
-                    if !parent.is_dir() {
-                        tokio::fs::create_dir_all(parent).await.path(parent)?;
-                    }
+                if let Some(parent) = path.parent()
+                    && !parent.is_dir()
+                {
+                    tokio::fs::create_dir_all(parent).await.path(parent)?;
                 }
 
                 let mut file = tokio::fs::File::create(path).await.path(path)?;

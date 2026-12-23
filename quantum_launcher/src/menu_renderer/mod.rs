@@ -31,6 +31,7 @@ mod onboarding;
 mod settings;
 mod shortcuts;
 mod sidebar;
+mod widgets;
 
 pub use onboarding::changelog;
 

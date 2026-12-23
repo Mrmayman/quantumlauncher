@@ -11,12 +11,12 @@ use crate::{
     icons,
     menu_renderer::{
         Column, Element, barthin, button_with_icon, mods::description::view_project_description,
-        tooltip, tsubtitle,
+        tooltip, tsubtitle, widgets::SplitWrap,
     },
     state::{ImageState, InstallModsMessage, ManageModsMessage, MenuModsDownload, Message},
     stylesheet::{
         color::Color,
-        styles::{BORDER_RADIUS, BORDER_WIDTH, LauncherTheme, lerp_color},
+        styles::{BORDER_RADIUS, BORDER_WIDTH, LauncherTheme},
         widgets::StyleButton,
     },
 };
@@ -38,76 +38,116 @@ impl MenuModsDownload {
                 widget::vertical_rule(1).style(barthin),
                 self.mods_display(images, tick_timer)
             ],
-            widget::horizontal_rule(1).style(barthin),
-            self.get_type_selector(),
+            self.get_bottom_bar(),
         ]
         .into()
     }
 
-    fn get_type_selector(&self) -> widget::Container<'static, Message, LauncherTheme> {
-        let qty = self.search.query_type;
-
+    fn get_bottom_bar(&self) -> widget::Container<'static, Message, LauncherTheme> {
         widget::container(
-            row![widget::text("Type:  ").size(14)]
-                .extend(QueryType::STORE_QUERIES.iter().map(|n| {
-                    const SIZE: u16 = 12;
-
-                    let is_selected = self.search.query_type == *n;
-
-                    let icon = match n {
-                        QueryType::Mods => icons::file_jar_s(SIZE),
-                        QueryType::ResourcePacks => icons::paintbrush_s(SIZE),
-                        QueryType::Shaders => icons::mode_light_s(SIZE),
-                        QueryType::ModPacks => icons::folder_s(SIZE),
-                        QueryType::DataPacks => icons::edit_s(SIZE),
-                    };
-
-                    let color = color_from_querytype(*n);
-
-                    widget::button(row![icon, widget::text(n.to_string()).size(SIZE)].spacing(5))
-                        .padding([4, 8])
-                        .style(move |t: &LauncherTheme, s| widget::button::Style {
-                            background: Some(iced::Background::Color(color.scale_alpha(match s {
-                                // Unselected
-                                widget::button::Status::Active => 0.0,
-                                widget::button::Status::Hovered => 0.04,
-                                widget::button::Status::Pressed => 0.1,
-                                // Selected
-                                widget::button::Status::Disabled => 0.4,
-                            }))),
-                            text_color: t.get(Color::Light),
-                            border: iced::Border {
-                                color: color.scale_alpha(0.7),
-                                width: BORDER_WIDTH,
-                                radius: BORDER_RADIUS.into(),
-                            },
-                            shadow: iced::Shadow::default(),
-                        })
-                        .on_press_maybe(
-                            (!is_selected)
-                                .then_some(InstallModsMessage::ChangeQueryType(*n).into()),
-                        )
-                        .into()
-                }))
-                .spacing(5)
-                .align_y(Alignment::Center)
-                .width(Length::Fill)
-                .wrap(),
+            SplitWrap::new(self.get_querytype_selector(), self.get_store_selector())
+                .spacing(4)
+                .vertical_spacing(4)
+                .group_gap(12),
         )
-        .style(move |t: &LauncherTheme| widget::container::Style {
-            border: iced::Border {
-                color: t.get(Color::Mid),
-                width: 0.0,
-                radius: 0.0.into(),
-            },
-            background: Some(iced::Background::Color(lerp_color(
-                t.get(Color::Dark),
-                color_from_querytype(qty),
-                0.1,
-            ))),
-            ..Default::default()
-        })
-        .padding([5, 10])
+        .style(|n: &LauncherTheme| n.style_container_sharp_box(0.0, Color::ExtraDark))
+        .padding([4, 8])
+    }
+
+    fn get_querytype_selector(&self) -> Vec<Element<'static>> {
+        let selected = self.search.query_type;
+
+        QueryType::STORE_QUERIES
+            .iter()
+            .map(|n| {
+                const SIZE: u16 = 12;
+
+                let is_selected = selected == *n;
+
+                let icon = match n {
+                    QueryType::Mods => icons::file_jar_s(SIZE - 1),
+                    QueryType::ResourcePacks => icons::paintbrush_s(SIZE - 1),
+                    QueryType::Shaders => icons::mode_light_s(SIZE - 1),
+                    QueryType::ModPacks => icons::folder_s(SIZE - 1),
+                    QueryType::DataPacks => icons::edit_s(SIZE - 1),
+                };
+
+                let color = color_from_querytype(*n);
+
+                widget::button(
+                    row![
+                        icon,
+                        widget::text(n.to_string())
+                            .size(SIZE)
+                            .wrapping(widget::text::Wrapping::None),
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(4),
+                )
+                .padding([3, 6])
+                .style(move |t: &LauncherTheme, s| widget::button::Style {
+                    background: Some(iced::Background::Color(color.scale_alpha(match s {
+                        widget::button::Status::Active => 0.0,
+                        widget::button::Status::Hovered => 0.04,
+                        widget::button::Status::Pressed => 0.1,
+                        widget::button::Status::Disabled => 0.4,
+                    }))),
+                    text_color: t.get(Color::Light),
+                    border: iced::Border {
+                        color: color.scale_alpha(0.5),
+                        width: BORDER_WIDTH,
+                        radius: BORDER_RADIUS.into(),
+                    },
+                    shadow: iced::Shadow::default(),
+                })
+                .on_press_maybe(
+                    (!is_selected).then_some(InstallModsMessage::ChangeQueryType(*n).into()),
+                )
+                .into()
+            })
+            .collect()
+    }
+
+    fn get_store_selector(&self) -> [Element<'static>; 2] {
+        let selector = |b: StoreBackendType| -> Element<'static> {
+            let is_selected = self.search.backend == b;
+            let color = color_from_backend(b);
+
+            widget::button(
+                widget::Row::new()
+                    .push_maybe(is_selected.then_some(icons::checkmark_s(11)))
+                    .push(
+                        widget::text(b.desc())
+                            .size(12)
+                            .wrapping(widget::text::Wrapping::None),
+                    )
+                    .align_y(Alignment::Center)
+                    .spacing(4),
+            )
+            .padding([3, 6])
+            .style(move |t: &LauncherTheme, s| widget::button::Style {
+                background: Some(iced::Background::Color(color.scale_alpha(match s {
+                    widget::button::Status::Active => 0.0,
+                    widget::button::Status::Hovered => 0.04,
+                    widget::button::Status::Pressed => 0.1,
+                    widget::button::Status::Disabled => 0.3,
+                }))),
+                text_color: t.get(Color::Light),
+                border: iced::Border {
+                    color: color.scale_alpha(0.5),
+                    width: BORDER_WIDTH,
+                    radius: BORDER_RADIUS.into(),
+                },
+                shadow: iced::Shadow::default(),
+            })
+            .on_press_maybe((!is_selected).then_some(InstallModsMessage::ChangeBackend(b).into()))
+            .into()
+        };
+
+        [
+            selector(StoreBackendType::Modrinth),
+            selector(StoreBackendType::Curseforge),
+        ]
     }
 
     fn get_top_bar(&self) -> widget::Container<'_, Message, LauncherTheme> {
@@ -126,14 +166,17 @@ impl MenuModsDownload {
                     .size(14)
                     .on_input(|n| InstallModsMessage::SearchInput(n).into()),
                 row![
-                    widget::text("Sort by:").size(14).style(tsubtitle),
+                    widget::text("Sort \nby:")
+                        .line_height(1.05)
+                        .size(11)
+                        .style(tsubtitle),
                     widget::pick_list(
                         SearchSortBy::default_choices(s.backend),
                         Some(s.sort_by),
                         |s| InstallModsMessage::ChangeSortBy(s).into()
                     )
                     .text_size(12)
-                    .width(130)
+                    .width(120)
                     .padding([4, 6])
                 ]
                 .push_maybe(
@@ -154,63 +197,17 @@ impl MenuModsDownload {
     fn mods_display<'a>(&'a self, images: &'a ImageState, tick_timer: usize) -> Column<'a> {
         let mods_list = self.get_mods_list(images, tick_timer);
 
-        self.mods_view_warnings()
-            .push(self.get_store_selector())
-            .push(
-                widget::scrollable(mods_list.spacing(5))
-                    .style(|theme: &LauncherTheme, status| theme.style_scrollable_flat_dark(status))
-                    .id(widget::scrollable::Id::new(
-                        "MenuModsDownload:main:mods_list",
-                    ))
-                    .height(Length::Fill)
-                    .width(Length::Fill)
-                    .spacing(0)
-                    .on_scroll(|viewport| InstallModsMessage::Scrolled(viewport).into()),
-            )
-    }
-
-    fn get_store_selector(&self) -> Element<'static> {
-        let selector = |b: StoreBackendType| {
-            let is_selected = self.search.backend == b;
-            let color = color_from_backend(b);
-
-            widget::button(
-                widget::Row::new()
-                    .push_maybe(is_selected.then_some(icons::checkmark_s(12)))
-                    .push(widget::text(b.desc()).size(12))
-                    .spacing(5),
-            )
-            .padding([4, 8])
-            .style(move |t: &LauncherTheme, s| widget::button::Style {
-                background: Some(iced::Background::Color(color.scale_alpha(match s {
-                    // Unselected
-                    widget::button::Status::Active => 0.0,
-                    widget::button::Status::Hovered => 0.04,
-                    widget::button::Status::Pressed => 0.1,
-                    // Selected
-                    widget::button::Status::Disabled => 0.2,
-                }))),
-                text_color: t.get(Color::Light),
-                border: iced::Border {
-                    color,
-                    width: BORDER_WIDTH,
-                    radius: BORDER_RADIUS.into(),
-                },
-                shadow: iced::Shadow::default(),
-            })
-            .on_press_maybe((!is_selected).then_some(InstallModsMessage::ChangeBackend(b).into()))
-        };
-
-        row![
-            widget::text("Store:").size(14),
-            selector(StoreBackendType::Modrinth),
-            selector(StoreBackendType::Curseforge),
-        ]
-        .padding([5, 10])
-        .spacing(5)
-        .align_y(Alignment::Center)
-        .wrap()
-        .into()
+        self.mods_view_warnings().push(
+            widget::scrollable(mods_list.spacing(5))
+                .style(|theme: &LauncherTheme, status| theme.style_scrollable_flat_dark(status))
+                .id(widget::scrollable::Id::new(
+                    "MenuModsDownload:main:mods_list",
+                ))
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .spacing(0)
+                .on_scroll(|viewport| InstallModsMessage::Scrolled(viewport).into()),
+        )
     }
 
     fn mods_view_warnings(&self) -> Column<'static> {
