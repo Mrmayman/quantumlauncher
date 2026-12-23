@@ -180,6 +180,8 @@ impl Launcher {
                     LauncherSettingsMessage::Open(LauncherSettingsTab::default()).into()
                 }
 
+                ("`", true, _, _, _) => Message::CoreLogToggle,
+
                 _ => Message::Nothing,
             };
             return Task::done(msg);

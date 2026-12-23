@@ -43,10 +43,11 @@ impl MenuInstallOptifine {
             MenuInstallOptifine::Choosing {
                 delete_installer,
                 drag_and_drop_hovered,
+                version,
                 ..
             } => {
                 let menu = self
-                    .install_optifine_screen(*delete_installer)
+                    .install_optifine_screen(version, *delete_installer)
                     .padding(10)
                     .spacing(10);
                 if *drag_and_drop_hovered {
@@ -66,12 +67,13 @@ impl MenuInstallOptifine {
 
     fn install_optifine_screen<'a>(
         &self,
+        version: &str,
         delete_installer: bool,
     ) -> widget::Column<'a, Message, LauncherTheme, iced::Renderer> {
         column![
             row![
                 back_button().on_press(ManageModsMessage::Open.into()),
-                widget::text("Install OptiFine").size(20),
+                widget::text!("Install OptiFine ({version})").size(20),
             ].spacing(10).align_y(Alignment::Center),
             widget::container(
                 column![

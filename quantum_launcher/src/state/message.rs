@@ -29,7 +29,7 @@ use ql_mod_manager::{
     loaders::{fabric, paper::PaperVersion},
     store::{
         Category, CurseforgeNotAllowed, LocalMod, ModId, ModIndex, QueryType, RecommendedMod,
-        SearchMod, SearchResult, StoreBackendType,
+        SearchMod, SearchResult, SearchSortBy, StoreBackendType,
     },
 };
 
@@ -90,7 +90,8 @@ pub enum EditInstanceMessage {
     ConfigSaved(Res),
     ReinstallLibraries,
     UpdateAssets,
-    BrowseJavaOverride,
+    BrowseJavaOverrideStart,
+    BrowseJavaOverrideEnd(PathBuf),
 
     JavaOverride(String),
     JavaOverrideVersion(usize),
@@ -203,7 +204,7 @@ pub enum InstallModsMessage {
     Uninstall(usize),
     UninstallComplete(Res<Vec<ModId>>),
 
-    CategoriesLoaded(Res<Vec<Category>>),
+    CategoriesLoaded(Res<Vec<Category>>, StoreBackendType, QueryType),
     CategoriesToggle(String),
     CategoriesCollapse(String),
     CategoriesUseAll(bool),
@@ -211,12 +212,15 @@ pub enum InstallModsMessage {
     ForceOpenSource(bool),
     ChangeBackend(StoreBackendType),
     ChangeQueryType(QueryType),
+    ChangeSortBy(SearchSortBy),
+    ChangeSortAscending(bool),
 }
 
 #[derive(Debug, Clone)]
 pub enum InstallOptifineMessage {
     ScreenOpen,
     SelectInstallerStart,
+    SelectInstaller(PathBuf),
     DeleteInstallerToggle(bool),
     End(Res),
 }

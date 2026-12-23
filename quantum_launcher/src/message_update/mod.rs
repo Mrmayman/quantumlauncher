@@ -2,7 +2,7 @@ use std::path::Path;
 
 use frostmark::MarkState;
 use iced::{Task, futures::executor::block_on, widget::text_editor};
-use ql_core::{IntoStringError, Loader, OptifineUniqueVersion, err};
+use ql_core::{IntoStringError, Loader, OptifineUniqueVersion, err, json::VersionDetails};
 use ql_mod_manager::{loaders, store};
 
 mod accounts;
@@ -159,10 +159,21 @@ impl Launcher {
                 } else {
                     false
                 };
-                let optifine_unique_version = if is_forge_installed {
-                    Some(OptifineUniqueVersion::Forge)
+                let (optifine_unique_version, version) = if is_forge_installed {
+                    let version = if let State::EditMods(menu) = &self.state {
+                        menu.file_data.details.get_id().into_owned()
+                    } else {
+                        String::new()
+                    };
+                    (Some(OptifineUniqueVersion::Forge), version)
                 } else {
-                    block_on(OptifineUniqueVersion::get(self.instance()))
+                    match block_on(VersionDetails::load(self.instance())) {
+                        Ok(details) => {
+                            let version = details.get_id().into_owned();
+                            (OptifineUniqueVersion::from_version(&version), version)
+                        }
+                        Err(_) => (None, String::new()),
+                    }
                 };
 
                 if let Some(version @ OptifineUniqueVersion::B1_7_3) = optifine_unique_version {
@@ -178,6 +189,7 @@ impl Launcher {
 
                 self.state = State::InstallOptifine(MenuInstallOptifine::Choosing {
                     optifine_unique_version,
+                    version,
                     delete_installer: true,
                     drag_and_drop_hovered: false,
                 });
@@ -192,13 +204,20 @@ impl Launcher {
                 }
             }
             InstallOptifineMessage::SelectInstallerStart => {
-                if let Some(path) = rfd::FileDialog::new()
+                let f = rfd::AsyncFileDialog::new()
                     .add_filter("jar/zip", &["jar", "zip"])
                     .set_title("Select OptiFine Installer")
-                    .pick_file()
-                {
-                    return self.install_optifine_confirm(&path);
-                }
+                    .pick_file();
+                return Task::perform(f, |p| {
+                    if let Some(p) = p {
+                        InstallOptifineMessage::SelectInstaller(p.path().to_owned()).into()
+                    } else {
+                        Message::Nothing
+                    }
+                });
+            }
+            InstallOptifineMessage::SelectInstaller(path) => {
+                return self.install_optifine_confirm(&path);
             }
             InstallOptifineMessage::End(result) => {
                 return self.finish_loader_install(result, "Installed Optifine");
@@ -511,7 +530,6 @@ impl Launcher {
                 self.state = State::ModDescription(MenuModDescription {
                     description: Ok(None),
                     details: None,
-                    mod_id,
                     _handle: [h1.abort_on_drop(), h2.abort_on_drop()],
                 });
 
