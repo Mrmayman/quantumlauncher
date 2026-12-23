@@ -64,6 +64,7 @@ pub struct Launcher {
     pub log_scroll: isize,
     pub tick_timer: usize,
     pub is_launching_game: bool,
+    pub loader_install_from_create: bool,
 
     pub discord_ipc_client: Option<PresenceClient>,
     pub discord_connection_state: Arc<Mutex<PresenceConnectionState>>,
@@ -249,6 +250,7 @@ impl Launcher {
 
             is_log_open: false,
             is_launching_game: false,
+            loader_install_from_create: false,
 
             discord_ipc_client: None,
             discord_connection_state: Arc::new(Mutex::new(PresenceConnectionState::Uninitialized)),
@@ -303,6 +305,7 @@ impl Launcher {
 
             is_log_open: false,
             is_launching_game: false,
+            loader_install_from_create: false,
 
             log_scroll: 0,
             tick_timer: 0,
@@ -336,6 +339,7 @@ impl Launcher {
     }
 
     pub fn go_to_main_menu(&mut self, message: Option<InfoMessage>) -> Task<Message> {
+        self.loader_install_from_create = false;
         let message = message.or_else(|| self.pending_info_message.take());
         let mut menu_launch = MenuLaunch::new(message);
         menu_launch.resize_sidebar(SIDEBAR_WIDTH);

@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use ql_core::{
     Instance, InstanceKind, JsonDownloadError, RequestError, download, info,
-    json::{V_OFFICIAL_FABRIC_SUPPORT, VersionDetails},
+    json::{Manifest, V_OFFICIAL_FABRIC_SUPPORT, VersionDetails},
     pt,
 };
 use serde::Deserialize;
@@ -185,11 +185,32 @@ pub async fn get_list_of_versions(
     info!("Loading fabric version list...");
     let kind = instance.kind;
     let version_json = VersionDetails::load(&instance).await?;
+    get_list_of_versions_with_json(&version_json, is_quilt, kind).await
+}
 
-    let mut result = get_list_of_versions_inner(&version_json, is_quilt, kind).await;
+pub async fn get_list_of_versions_for_mc(
+    version: &str,
+    is_quilt: bool,
+    kind: InstanceKind,
+) -> Result<FabricVersionList, FabricInstallError> {
+    info!("Loading fabric version list...");
+    let manifest = Manifest::download().await?;
+    let manifest_version = manifest
+        .find_name(version)
+        .ok_or(FabricInstallError::NoVersionFound)?;
+    let version_json: VersionDetails = download(&manifest_version.url).json().await?;
+    get_list_of_versions_with_json(&version_json, is_quilt, kind).await
+}
+
+async fn get_list_of_versions_with_json(
+    version_json: &VersionDetails,
+    is_quilt: bool,
+    kind: InstanceKind,
+) -> Result<FabricVersionList, FabricInstallError> {
+    let mut result = get_list_of_versions_inner(version_json, is_quilt, kind).await;
     if result.is_err() {
         for _ in 0..5 {
-            result = get_list_of_versions_inner(&version_json, is_quilt, kind).await;
+            result = get_list_of_versions_inner(version_json, is_quilt, kind).await;
             match &result {
                 Ok(_) => break,
                 Err(JsonDownloadError::RequestError(RequestError::DownloadError {

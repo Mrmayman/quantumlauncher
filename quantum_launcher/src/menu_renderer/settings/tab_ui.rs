@@ -8,8 +8,7 @@ use crate::{
     menu_renderer::{
         Column, checkered_list, get_mode_selector, settings::get_theme_selector, tsubtitle,
     },
-    state::{LauncherSettingsMessage, MenuLauncherSettings, Message},
-    stylesheet::styles::LauncherTheme,
+    state::{LauncherSettingsMessage, MenuLauncherSettings},
 };
 
 const SETTING_WIDTH: u16 = 180;
@@ -94,7 +93,7 @@ Only increase if progress bars stutter or "not responding" dialogs show"#).size(
     }
 }
 
-fn get_ui_opacity(config: &LauncherConfig) -> widget::Column<'static, Message, LauncherTheme> {
+fn get_ui_opacity(config: &LauncherConfig) -> Column<'static> {
     let ui_opacity = config.c_ui_opacity();
     let t = |t| widget::text(t).size(12).style(tsubtitle);
 
@@ -103,15 +102,15 @@ fn get_ui_opacity(config: &LauncherConfig) -> widget::Column<'static, Message, L
             widget::text!("Window Opacity ({ui_opacity:.2}x)")
                 .width(SETTING_WIDTH)
                 .size(15),
-            widget::slider(0.5..=1.0, ui_opacity, |n| {
+            widget::slider(0.0..=1.0, ui_opacity, |n| {
                 LauncherSettingsMessage::UiOpacity(n).into()
             })
-            .step(0.1f32)
+            .step(0.05f32)
         ]
         .spacing(5)
         .align_y(Alignment::Center),
         t("Window background transparency\n(May not work on all systems/GPUs)"),
-        t("0.5 (translucent) ..  1.0 (opaque)"),
+        t("0.0 (transparent) ..  1.0 (opaque)"),
     ]
     .spacing(5)
 }

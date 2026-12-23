@@ -71,7 +71,6 @@ impl MenuEditInstance {
             self.item_custom_jar(jar_choices),
             item_footer(selected_instance.kind),
         ]))
-        .style(LauncherTheme::style_scrollable_flat_extra_dark)
         .spacing(1)
         .into()
     }
@@ -88,7 +87,14 @@ impl MenuEditInstance {
                     widget::button(
                         icons::edit_s(12).style(|t: &LauncherTheme| t.style_text(Color::Mid))
                     )
-                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::FlatDark))
+                    .style(|t: &LauncherTheme, s| widget::button::Style {
+                        text_color: t.get(if let widget::button::Status::Hovered = s {
+                            Color::White
+                        } else {
+                            Color::Mid
+                        }),
+                        ..Default::default()
+                    })
                     .on_press(EditInstanceMessage::RenameToggle.into())
                 )
             )
@@ -362,7 +368,7 @@ Heavy modpacks / High settings: 4-8 GB+"
                 button_with_icon(icons::folder_s(14), "", 13)
                     .padding([5, 10])
                     .on_press(Message::EditInstance(
-                        EditInstanceMessage::BrowseJavaOverride
+                        EditInstanceMessage::BrowseJavaOverrideStart
                     ))
             )
             .spacing(5)
@@ -439,7 +445,7 @@ Heavy modpacks / High settings: 4-8 GB+"
     }
 }
 
-fn item_footer(kind: InstanceKind) -> widget::Column<'static, Message, LauncherTheme> {
+fn item_footer(kind: InstanceKind) -> Column<'static> {
     match kind {
         InstanceKind::Client => column![
             row![

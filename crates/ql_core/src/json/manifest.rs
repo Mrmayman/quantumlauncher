@@ -19,6 +19,26 @@ const BETTERJSONS_BORKED: &[(&str, &str)] = &[
     ("26.1-snap8", "26.1-snapshot-8"),
 ];
 
+const SNAPSHOT_PREFIXES: &[&str] = &[
+    "26.1-snap",
+    "18w",
+    "19w",
+    "20w",
+    "21w",
+    "22w",
+    "23w",
+    "24w",
+    "25w",
+];
+
+const APRIL_FOOLS: &[&str] = &[
+    "3D Shareware v1.34",
+    "20w14infinite",
+    "22w13oneblockatatime",
+    "25w14craftmine",
+];
+const APRIL_FOOLS_PREFIXES: &[&str] = &["23w13a_or_b", "24w14potato", "1.RV"];
+
 /// An official Minecraft version manifest
 /// (list of all versions and their download links)
 #[derive(Deserialize, Clone, Debug)]
@@ -85,6 +105,23 @@ impl Manifest {
             let is_already_lwjgl3 = n.releaseTime > last_lwjgl2;
             !(n.id.ends_with("-lwjgl3") && is_already_lwjgl3)
         });
+
+        // BetterJSONs doesn't label their versions properly
+        for version in &mut older_manifest.versions {
+            // This exact order of transformation is important
+            if APRIL_FOOLS.contains(&version.id.as_str())
+                || APRIL_FOOLS_PREFIXES
+                    .iter()
+                    .any(|n| version.id.starts_with(n))
+            {
+                version.r#type = "april-fools".to_owned();
+            } else if version.id.contains("-pre")
+                || version.id.contains("-rc")
+                || SNAPSHOT_PREFIXES.iter().any(|n| version.id.starts_with(n))
+            {
+                version.r#type = "snapshot".to_owned();
+            }
+        }
 
         for &(borked, working) in BETTERJSONS_BORKED {
             let Some(working_version) = newer_manifest.find_name(working).cloned() else {

@@ -547,6 +547,9 @@ pub fn open_file_explorer<S: AsRef<OsStr>>(path: S) {
     }
 }
 
+/// Special-case Optifine versions
+/// (not shown directly on their website)
+/// that have special download links (see [`OptifineUniqueVersion::get_url`])
 #[derive(Debug, Clone, Copy)]
 pub enum OptifineUniqueVersion {
     V1_5_2,
@@ -576,6 +579,14 @@ impl OptifineUniqueVersion {
         }
     }
 
+    /// Returns the override URL for the special Optifine version.
+    ///
+    /// Also returns a `bool` saying if it's a direct file download (`true`) or
+    /// a webpage link (`false`)
+    ///
+    /// # Panics
+    ///
+    /// **Panics if [`OptifineUniqueVersion::Forge`] is passed, which doesn't have a special URL**
     #[must_use]
     pub fn get_url(&self) -> (&'static str, bool) {
         match self {
@@ -584,7 +595,7 @@ impl OptifineUniqueVersion {
                 false,
             ),
             OptifineUniqueVersion::V1_2_5 => (
-                "https://optifine.net/adloadx?f=OptiFine_1.5.2_HD_U_D2.zip",
+                "https://optifine.net/adloadx?f=OptiFine_1.2.5_HD_U_D2.zip",
                 false,
             ),
             OptifineUniqueVersion::B1_7_3 => (
@@ -596,7 +607,7 @@ impl OptifineUniqueVersion {
                 false,
             ),
             OptifineUniqueVersion::Forge => {
-                unreachable!("There isn't a direct URL for Optifine+Forge")
+                panic!("There isn't a direct URL for Optifine+Forge")
             }
         }
     }
@@ -654,6 +665,8 @@ pub async fn find_forge_shim_file(dir: &Path) -> Option<PathBuf> {
 
 #[derive(Debug, Clone)]
 pub struct LaunchedProcess {
+    // `Arc<Mutex<T>>` because iced needs everything
+    // to be cloneable, and we also need thread-safe interior mutability.
     pub child: Arc<tokio::sync::Mutex<Child>>,
     pub instance: Instance,
     /// Present because Minecraft classic servers

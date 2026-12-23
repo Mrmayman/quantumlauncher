@@ -22,6 +22,7 @@ use crate::{
 
 mod create;
 mod edit_instance;
+mod fabric;
 mod launch;
 mod log;
 mod login;
@@ -39,6 +40,10 @@ pub const MATRIX: &str = "https://matrix.to/#/#quantumgroup:matrix.org";
 
 pub const FONT_MONO: iced::Font = iced::Font::with_name("JetBrains Mono");
 pub const FONT_DEFAULT: iced::Font = iced::Font::with_name("Inter");
+pub const FONT_DEFAULT_BOLD: iced::Font = iced::Font {
+    weight: iced::font::Weight::Bold,
+    ..FONT_DEFAULT
+};
 
 pub type Element<'a> = iced::Element<'a, Message, LauncherTheme>;
 pub type Column<'a> = widget::Column<'a, Message, LauncherTheme>;
@@ -141,14 +146,15 @@ pub fn checkered_list<'a, Item: Into<Element<'a>>>(
             .width(Length::Fill)
             .padding(16)
             .style(move |t: &LauncherTheme| {
-                t.style_container_sharp_box(
-                    0.0,
-                    if i % 2 == 0 {
-                        Color::Dark
-                    } else {
-                        Color::ExtraDark
-                    },
-                )
+                let color = if i % 2 == 0 {
+                    Color::Dark
+                } else {
+                    Color::ExtraDark
+                };
+                widget::container::Style {
+                    background: Some(iced::Background::Color(t.get(color).scale_alpha(t.alpha))),
+                    ..Default::default()
+                }
             })
             .into()
     }))

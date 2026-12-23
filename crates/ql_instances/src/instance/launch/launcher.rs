@@ -187,10 +187,10 @@ impl GameLauncher {
             replace_var(
                 arg,
                 "user_type",
-                if account_details.is_some() {
-                    "msa"
-                } else {
-                    "legacy"
+                match account_details.map(|n| n.account_type) {
+                    Some(AccountType::Microsoft) => "msa",
+                    Some(AccountType::ElyBy | AccountType::LittleSkin) => "mojang",
+                    None => "legacy",
                 },
             );
             replace_var(arg, "version_type", "release");
@@ -267,8 +267,9 @@ impl GameLauncher {
             ])
             .collect();
 
-        if auth.is_none_or(|n| !n.is_microsoft()) && self.version_json.id.starts_with("1.16") {
-            // Fixes "Multiplayer is disabled" issue on 1.16.x
+        if auth.is_none() && self.version_json.id.starts_with("1.16") {
+            // Fixes "Multiplayer is disabled" issue on 1.16.x for offline accounts.
+            // Logged-in third-party accounts need authlib-injector instead.
             args.push("-Dminecraft.api.auth.host=https://nope.invalid".to_owned());
             args.push("-Dminecraft.api.account.host=https://nope.invalid".to_owned());
             args.push("-Dminecraft.api.session.host=https://nope.invalid".to_owned());

@@ -12,7 +12,7 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::get_locally_installed_mods,
-    state::{FsWatcher, NotesMessage},
+    state::{FsWatcher, InstallModsMessage, NotesMessage},
 };
 use ezshortcut::Shortcut;
 use frostmark::MarkState;
@@ -21,7 +21,7 @@ use iced::{
     widget::{self, scrollable::AbsoluteOffset},
 };
 use ql_core::{
-    DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry,
+    DownloadProgress, GenericProgress, Instance, InstanceKind, IntoStringError, ListEntry, Loader,
     OptifineUniqueVersion,
     file_utils::DirItem,
     flags::log_verbose,
@@ -30,18 +30,14 @@ use ql_core::{
     pt,
 };
 use ql_mod_manager::{
-    loaders::paper::PaperVersion,
-    store::{Category, LocalMod, SearchMod},
-};
-use ql_mod_manager::{
-    loaders::{self, forge::ForgeInstallProgress, optifine::OptifineInstallProgress},
+    loaders::{
+        self, forge::ForgeInstallProgress, optifine::OptifineInstallProgress, paper::PaperVersion,
+    },
     store::{
-        CurseforgeNotAllowed, ModConfig, ModId, ModIndex, QueryType, RecommendedMod, SearchResult,
-        SelectedMod, StoreBackendType,
+        self, Category, CurseforgeNotAllowed, LocalMod, ModConfig, ModId, ModIndex, QueryType,
+        RecommendedMod, SearchMod, SearchResult, SearchSortBy, SelectedMod, StoreBackendType,
     },
 };
-
-use crate::state::ImageState;
 
 use super::{ManageModsMessage, Message, ProgressBar};
 
@@ -103,6 +99,8 @@ pub struct MenuLaunch {
     pub sidebar_scroll: SidebarScroll,
     pub sidebar_grid_state: widget::pane_grid::State<bool>,
     sidebar_split: Option<widget::pane_grid::Split>,
+    pub sidebar_search_expanded: HashMap<FolderId, bool>,
+    pub sidebar_search_highlight: Option<Instance>,
 
     pub is_uploading_mclogs: bool,
 }
@@ -147,6 +145,8 @@ impl MenuLaunch {
             edit_instance: None,
             sidebar_scroll: SidebarScroll::default(),
             sidebar_grid_state,
+            sidebar_search_expanded: HashMap::new(),
+            sidebar_search_highlight: None,
             log_state: None,
             is_uploading_mclogs: false,
             sidebar_split,
@@ -591,9 +591,68 @@ pub struct MenuEditJarMods {
 }
 
 pub enum MenuCreateInstance {
-    Choosing(MenuCreateInstanceChoosing),
-    DownloadingInstance(ProgressBar<DownloadProgress>, InstanceKind),
+    Choosing(Box<MenuCreateInstanceChoosing>),
+    DownloadingInstance(
+        ProgressBar<DownloadProgress>,
+        InstanceKind,
+        CreateInstanceLoader,
+    ),
     ImportingInstance(ProgressBar<GenericProgress>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateInstanceTab {
+    Details,
+    Advanced,
+}
+
+impl std::fmt::Display for CreateInstanceTab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Details => "Details",
+            Self::Advanced => "Advanced",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateInstanceFabricVersionsKey {
+    pub version: String,
+    pub is_quilt: bool,
+    pub kind: InstanceKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum CreateInstanceFabricVersions {
+    NotLoaded,
+    Loading {
+        key: CreateInstanceFabricVersionsKey,
+    },
+    Loaded {
+        key: CreateInstanceFabricVersionsKey,
+        list: loaders::fabric::FabricVersionList,
+    },
+    Error {
+        key: CreateInstanceFabricVersionsKey,
+        err: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateInstanceLoader {
+    pub loader: Loader,
+    pub fabric_version: Option<String>,
+    pub fabric_backend: loaders::fabric::BackendType,
+}
+
+impl Default for CreateInstanceLoader {
+    fn default() -> Self {
+        Self {
+            loader: Loader::Vanilla,
+            fabric_version: None,
+            fabric_backend: loaders::fabric::BackendType::Fabric,
+        }
+    }
 }
 
 pub struct MenuCreateInstanceChoosing {
@@ -603,6 +662,7 @@ pub struct MenuCreateInstanceChoosing {
     pub kind: InstanceKind,
     pub search_box: String,
     pub selected_categories: HashSet<ql_core::ListEntryKind>,
+    pub tab: CreateInstanceTab,
     // Sidebar resizing:
     pub sidebar_grid_state: widget::pane_grid::State<bool>,
     pub sidebar_split: Option<widget::pane_grid::Split>,
@@ -610,6 +670,8 @@ pub struct MenuCreateInstanceChoosing {
     pub selected_version: ListEntry,
     pub instance_name: String,
     pub download_assets: bool,
+    pub loader: CreateInstanceLoader,
+    pub fabric_versions: CreateInstanceFabricVersions,
 }
 
 pub enum MenuInstallFabric {
@@ -623,6 +685,10 @@ pub enum MenuInstallFabric {
         fabric_versions: loaders::fabric::FabricVersionList,
         progress: Option<ProgressBar<GenericProgress>>,
     },
+    Installing {
+        backend: loaders::fabric::BackendType,
+        progress: ProgressBar<GenericProgress>,
+    },
     Unsupported(bool),
 }
 
@@ -631,7 +697,8 @@ impl MenuInstallFabric {
         match self {
             MenuInstallFabric::Loading { is_quilt, .. }
             | MenuInstallFabric::Unsupported(is_quilt) => *is_quilt,
-            MenuInstallFabric::Loaded { backend, .. } => backend.is_quilt(),
+            MenuInstallFabric::Loaded { backend, .. }
+            | MenuInstallFabric::Installing { backend, .. } => backend.is_quilt(),
         }
     }
 }
@@ -666,10 +733,9 @@ pub enum ModOperation {
 }
 
 pub struct MenuModsDownload {
-    pub query: String,
+    pub search: ModsDownloadSearch,
     pub results: Option<SearchResult>,
     pub description: Option<MarkState>,
-    pub categories: ModCategoryState,
 
     pub mod_descriptions: HashMap<ModId, String>,
     pub mods_download_in_progress: HashMap<ModId, (Arc<str>, ModOperation)>,
@@ -681,46 +747,52 @@ pub struct MenuModsDownload {
     pub config: InstanceConfigJson,
     pub mod_index: ModIndex,
 
-    pub backend: StoreBackendType,
-    pub query_type: QueryType,
-    pub force_open_source: bool,
-
     /// This is for the loading of continuation of the search,
     /// i.e. when you scroll down and more stuff appears
-    pub is_loading_continuation: bool,
-    pub has_continuation_ended: bool,
+    pub continuation_is_loading: bool,
+    pub continuation_has_ended: bool,
 }
 
-impl MenuModsDownload {
-    pub fn reload_description(&mut self, images: &mut ImageState) {
-        let (Some(selection), Some(results)) = (self.opened_mod, &self.results) else {
-            return;
-        };
-        let Some(hit) = results.mods.get(selection) else {
-            return;
-        };
-        let Some(info) = self
-            .mod_descriptions
-            .get(&ModId::from_pair(&hit.id, results.backend))
-        else {
-            return;
-        };
-        let description = match results.backend {
-            StoreBackendType::Modrinth => MarkState::with_html_and_markdown(info),
-            StoreBackendType::Curseforge => MarkState::with_html(info), // Optimization, curseforge only has HTML
-        };
-        let imgs = description.find_image_links();
-        self.description = Some(description);
+pub struct ModsDownloadSearch {
+    pub categories: ModCategoryState,
+    pub term: String,
+    pub query_type: QueryType,
 
-        for img in imgs {
-            images.queue(&img, false);
+    pub sort_by: SearchSortBy,
+    pub sort_ascending: bool,
+    pub force_open_source: bool,
+    pub backend: StoreBackendType,
+}
+
+impl Default for ModsDownloadSearch {
+    fn default() -> Self {
+        let backend = StoreBackendType::Modrinth;
+        Self {
+            term: String::new(),
+            query_type: QueryType::Mods,
+            sort_by: SearchSortBy::default_option(backend),
+            sort_ascending: false,
+            force_open_source: false,
+            categories: ModCategoryState::default(),
+            backend,
         }
+    }
+}
+
+impl ModsDownloadSearch {
+    pub fn load_categories(&self) -> Task<Message> {
+        let backend = self.backend;
+        let query_type = self.query_type;
+        Task::perform(store::get_categories(query_type, backend), move |n| {
+            InstallModsMessage::CategoriesLoaded(n.strerr(), backend, query_type).into()
+        })
     }
 }
 
 pub struct ModCategoryState {
     pub categories: Result<Vec<Category>, String>,
     pub selected: HashSet<String>,
+    pub collapsed_categories: HashSet<String>,
     /// Whether to search for mods containing *all*
     /// the categories, instead of just any of them.
     ///
@@ -733,6 +805,7 @@ impl Default for ModCategoryState {
         Self {
             categories: Ok(Vec::new()),
             selected: HashSet::new(),
+            collapsed_categories: HashSet::new(),
             use_all: true,
         }
     }
@@ -742,6 +815,7 @@ impl ModCategoryState {
     pub fn reset(&mut self) {
         self.categories = Ok(Vec::new());
         self.selected.clear();
+        self.collapsed_categories.clear();
     }
 
     pub fn toggle(&mut self, slug: &str) {
@@ -750,6 +824,18 @@ impl ModCategoryState {
         } else {
             self.selected.insert(slug.to_string());
         }
+    }
+
+    pub fn toggle_collapsed(&mut self, slug: &str) {
+        if self.collapsed_categories.contains(slug) {
+            self.collapsed_categories.remove(slug);
+        } else {
+            self.collapsed_categories.insert(slug.to_owned());
+        }
+    }
+
+    pub fn is_collapsed(&self, slug: &str) -> bool {
+        self.collapsed_categories.contains(slug)
     }
 }
 
@@ -894,7 +980,6 @@ pub struct MenuLoginMS {
 pub struct MenuModDescription {
     pub description: Result<Option<MarkState>, String>,
     pub details: Option<SearchMod>,
-    pub mod_id: ModId,
     pub _handle: [iced::task::Handle; 2],
 }
 
@@ -1051,6 +1136,7 @@ impl std::fmt::Display for LicenseTab {
 pub enum MenuInstallOptifine {
     Choosing {
         optifine_unique_version: Option<OptifineUniqueVersion>,
+        version: String,
         delete_installer: bool,
         drag_and_drop_hovered: bool,
     },

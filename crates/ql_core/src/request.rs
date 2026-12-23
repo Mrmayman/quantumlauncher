@@ -14,6 +14,9 @@ use crate::{
     RETRY_LIMIT, RequestError, retry,
 };
 
+pub const QL_USER_AGENT: &str =
+    "Mrmayman/quantumlauncher (https://mrmayman.github.io/quantumlauncher)";
+
 pub static CLIENT: OnceLock<ClientWithMiddleware> = OnceLock::new();
 pub static CLIENT_UNCACHED: LazyLock<Client> = LazyLock::new(Client::new);
 
@@ -37,10 +40,7 @@ macro_rules! populate_agent {
         match $self.user_agent {
             UserAgentKind::None => {}
             UserAgentKind::Ql => {
-                $get = $get.header(
-                    "User-Agent",
-                    "Mrmayman/quantumlauncher (https://mrmayman.github.io/quantumlauncher)",
-                );
+                $get = $get.header("User-Agent", QL_USER_AGENT);
             }
             UserAgentKind::Spoofed => {
                 $get = $get.header(
@@ -87,7 +87,6 @@ impl DownloadRequest<'_> {
             populate_agent!(self, get);
             get.send().await?
         };
-
         check_for_success(&response)?;
         Ok(response)
     }

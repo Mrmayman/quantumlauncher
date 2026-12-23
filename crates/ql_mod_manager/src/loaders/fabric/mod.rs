@@ -37,7 +37,7 @@ mod version_list;
 
 pub use version_list::{
     BackendType, FabricVersion, FabricVersionList, FabricVersionListItem, get_list_of_versions,
-    get_list_of_versions_from_backend,
+    get_list_of_versions_for_mc, get_list_of_versions_from_backend,
 };
 
 const CURSED_LEGACY_JSON: &str =

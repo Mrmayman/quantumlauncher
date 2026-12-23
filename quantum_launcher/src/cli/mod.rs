@@ -5,7 +5,7 @@ use std::{
 
 use clap::{Parser, Subcommand, ValueEnum};
 use owo_colors::{OwoColorize, Style};
-use ql_core::{InstanceKind, LAUNCHER_VERSION_NAME, WEBSITE, err, flags};
+use ql_core::{InstanceKind, LAUNCHER_VERSION_NAME, ListEntryKind, WEBSITE, err, flags};
 
 use crate::{
     cli::helpers::render_row,
@@ -51,7 +51,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum QSubCommand {
-    #[command(about = "Creates a new Minecraft instance")]
+    #[command(aliases = ["new"], about = "Creates a new Minecraft instance")]
     Create {
         #[arg(help = "Version of Minecraft to download")]
         version: String,
@@ -60,7 +60,7 @@ enum QSubCommand {
         #[arg(help = "Skips downloading game assets (sound/music) to speed up downloads")]
         skip_assets: bool,
     },
-    #[command(about = "Launches an instance")]
+    #[command(aliases = ["l"], about = "Launches an instance")]
     Launch {
         instance_name: Arc<str>,
         #[arg(help = "Username to play with")]
@@ -90,10 +90,10 @@ enum QSubCommand {
         #[arg(value_enum, value_delimiter = ',')]
         kinds: Vec<CleanType>,
     },
-    #[command(aliases = ["list", "list-instances"], short_flag = 'l')]
+    #[command(aliases = ["list", "list-instances", "ls"], short_flag = 'l')]
     #[command(about = "Lists installed instances")]
     ListInstalled { properties: Option<Vec<String>> },
-    #[command(about = "Deletes the specified instance")]
+    #[command(aliases = ["rm"], about = "Deletes the specified instance")]
     Delete {
         instance_name: String,
         #[arg(short, long)]
@@ -104,7 +104,11 @@ enum QSubCommand {
     #[clap(alias = "loaders")]
     Loader(QLoader),
     #[command(about = "Lists downloadable versions", short_flag = 'a')]
-    ListAvailableVersions,
+    ListVersions {
+        #[arg(short, long, value_enum, value_delimiter = ',')]
+        #[arg(help = "Filter by version type (comma-separated)")]
+        r#type: Vec<VersionType>,
+    },
 }
 
 #[derive(ValueEnum, Clone, Debug)]
@@ -114,6 +118,37 @@ enum CleanType {
     Logs,
     Downloads,
     Java,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum VersionType {
+    Release,
+    Snapshot,
+    Preclassic,
+    Classic,
+    Indev,
+    Infdev,
+    Alpha,
+    Beta,
+    AprilFools,
+    Special,
+}
+
+impl From<VersionType> for ListEntryKind {
+    fn from(value: VersionType) -> Self {
+        match value {
+            VersionType::Release => Self::Release,
+            VersionType::Snapshot => Self::Snapshot,
+            VersionType::Preclassic => Self::Preclassic,
+            VersionType::Classic => Self::Classic,
+            VersionType::Indev => Self::Indev,
+            VersionType::Infdev => Self::Infdev,
+            VersionType::Alpha => Self::Alpha,
+            VersionType::Beta => Self::Beta,
+            VersionType::AprilFools => Self::AprilFools,
+            VersionType::Special => Self::Special,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -301,8 +336,9 @@ pub fn start_cli(is_dir_err: bool, launcher_dir: &mut Option<PathBuf>) {
                 });
             }
 
-            QSubCommand::ListAvailableVersions => {
-                command::list_available_versions(kind);
+            QSubCommand::ListVersions { r#type } => {
+                let filter: Vec<ListEntryKind> = r#type.into_iter().map(Into::into).collect();
+                command::list_available_versions(kind, &filter);
                 std::process::exit(0);
             }
             QSubCommand::Delete {

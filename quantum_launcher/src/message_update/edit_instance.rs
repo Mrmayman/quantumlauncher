@@ -77,15 +77,22 @@ impl Launcher {
                     config.java_override_version = Some(n);
                 });
             }
-            EditInstanceMessage::BrowseJavaOverride => {
-                if let Some(file) = rfd::FileDialog::new()
+            EditInstanceMessage::BrowseJavaOverrideStart => {
+                let f = rfd::AsyncFileDialog::new()
                     .set_title("Select Java Executable (./bin/java)")
-                    .pick_file()
-                {
-                    iflet_config!(c: &mut self.state, config, {
-                        config.java_override = Some(file.to_string_lossy().to_string());
-                    });
-                }
+                    .pick_file();
+                return Ok(Task::perform(f, |p| {
+                    if let Some(p) = p {
+                        EditInstanceMessage::BrowseJavaOverrideEnd(p.path().to_owned()).into()
+                    } else {
+                        Message::Nothing
+                    }
+                }));
+            }
+            EditInstanceMessage::BrowseJavaOverrideEnd(path) => {
+                iflet_config!(c: &mut self.state, config, {
+                    config.java_override = Some(path.to_string_lossy().to_string());
+                });
             }
             EditInstanceMessage::MemoryChanged(new_slider_value) => {
                 if let State::Launch(launch_menu) = &mut self.state
@@ -317,7 +324,11 @@ impl Launcher {
         let (sender, receiver) = std::sync::mpsc::channel();
         let bar = ProgressBar::with_recv(receiver);
         let instance = self.instance().clone();
-        self.state = State::Create(MenuCreateInstance::DownloadingInstance(bar, instance.kind));
+        self.state = State::Create(MenuCreateInstance::DownloadingInstance(
+            bar,
+            instance.kind,
+            crate::state::CreateInstanceLoader::default(),
+        ));
 
         Task::perform(
             ql_instances::repeat_stage(instance, stage, Some(sender)),
@@ -458,7 +469,8 @@ impl EditInstanceMessage {
             EditInstanceMessage::RenameEdit(_) |
             EditInstanceMessage::RenameApply | // ?
             EditInstanceMessage::CustomJarLoaded(_) |
-            EditInstanceMessage::ConfigSaved(_) => false,
+            EditInstanceMessage::ConfigSaved(_) |
+            EditInstanceMessage::BrowseJavaOverrideStart => false,
 
             EditInstanceMessage::MemoryChanged(_) |
             EditInstanceMessage::MemoryInputChanged(_) |
@@ -475,7 +487,7 @@ impl EditInstanceMessage {
             EditInstanceMessage::WindowWidthChanged(_) |
             EditInstanceMessage::WindowHeightChanged(_) |
             EditInstanceMessage::CustomJarPathChanged(_) |
-            EditInstanceMessage::BrowseJavaOverride => true,
+            EditInstanceMessage::BrowseJavaOverrideEnd(_) => true,
         }
     }
 }

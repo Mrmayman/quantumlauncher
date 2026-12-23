@@ -41,6 +41,10 @@ impl Launcher {
             return Task::none();
         };
 
+        if let Some(sidebar) = &mut self.config.sidebar {
+            sidebar.expand_to_instance(&instance);
+        }
+
         let persistent = self.config.c_persistent();
         persistent.selected_instance = Some(instance.name.clone());
         self.autosave.remove(&AutoSaveKind::LauncherConfig);
@@ -108,6 +112,7 @@ impl Launcher {
     }
 
     pub fn go_to_edit_mods_menu(&mut self, msg: Option<InfoMessage>) -> Task<Message> {
+        self.loader_install_from_create = false;
         async fn inner(
             this: &mut Launcher,
             info_message: Option<InfoMessage>,

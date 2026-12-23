@@ -169,8 +169,6 @@ fn load_account(
     let keyring_username = account.get_keyring_identifier(username);
     let refresh_token = ql_auth::read_refresh_token(keyring_username, account_type).strerr();
 
-    let keyring_username = account.get_keyring_identifier(username);
-
     match refresh_token {
         Ok(refresh_token) => {
             accounts_dropdown.insert(0, username.to_owned());

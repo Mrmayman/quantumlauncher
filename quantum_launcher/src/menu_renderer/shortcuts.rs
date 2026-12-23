@@ -16,14 +16,17 @@ cfg_if!(if #[cfg(target_os = "windows")] {
     const MENU_NAME: &str = "the Start Menu";
     const SHOW_DESC: bool = true;
     const FOLDER_BUTTON_WIDTH: u16 = 120;
+    const PIN_MSG: &str = "You can manually pin this later to your Taskbar";
 } else if #[cfg(target_os = "macos")] {
     const MENU_NAME: &str = "Applications";
     const SHOW_DESC: bool = false; // Shortcut description is unsupported on macOS
     const FOLDER_BUTTON_WIDTH: u16 = 140;
+    const PIN_MSG: &str = "You can manually pin this later to your Dock";
 } else {
     const MENU_NAME: &str = "the Applications Menu";
     const SHOW_DESC: bool = true;
     const FOLDER_BUTTON_WIDTH: u16 = 150;
+    const PIN_MSG: &str = "You can manually pin this later to your Panel/Dock";
 });
 const ACTION_BUTTON_MENU: &str = constcat::concat!("Add to ", MENU_NAME);
 const FOLDER_BUTTON: &str = constcat::concat!("Open ", MENU_NAME, " Folder");
@@ -48,9 +51,7 @@ impl MenuShortcut {
                     )
                     .size(14)
                     .style(tsubtitle),
-                    widget::text("Note: You can manually pin this to Taskbar/Dock/Panel later")
-                        .size(12)
-                        .style(tsubtitle)
+                    widget::text(PIN_MSG).size(12).style(tsubtitle)
                 ]
                 .spacing(5),
                 // Shortcut information (name, account, etc.)

@@ -6,7 +6,10 @@ use crate::{
         sidebar::{FolderId, SDragLocation, SidebarSelection},
     },
     message_handler::ForgeKind,
-    state::{InfoMessage, LaunchModal, MenuEditModsModal, SidebarScroll},
+    state::{
+        CreateInstanceFabricVersionsKey, CreateInstanceTab, InfoMessage, LaunchModal,
+        MenuEditModsModal, SidebarScroll,
+    },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
 use filthy_rich::PresenceClient;
@@ -26,7 +29,7 @@ use ql_mod_manager::{
     loaders::{fabric, paper::PaperVersion},
     store::{
         Category, CurseforgeNotAllowed, LocalMod, ModId, ModIndex, QueryType, RecommendedMod,
-        SearchMod, SearchResult, StoreBackendType,
+        SearchMod, SearchResult, SearchSortBy, StoreBackendType,
     },
 };
 
@@ -61,6 +64,14 @@ pub enum CreateInstanceMessage {
     NameInput(String),
     ChangeAssetToggle(bool),
     ChangeKind(InstanceKind),
+    ChangeLoader(Loader),
+    TabChanged(CreateInstanceTab),
+    FabricVersionSelected(String),
+    FabricBackendChanged(fabric::BackendType),
+    FabricVersionsLoaded {
+        key: CreateInstanceFabricVersionsKey,
+        result: Res<fabric::FabricVersionList>,
+    },
 
     SearchInput(String),
     SearchSubmit,
@@ -79,7 +90,8 @@ pub enum EditInstanceMessage {
     ConfigSaved(Res),
     ReinstallLibraries,
     UpdateAssets,
-    BrowseJavaOverride,
+    BrowseJavaOverrideStart,
+    BrowseJavaOverrideEnd(PathBuf),
 
     JavaOverride(String),
     JavaOverrideVersion(usize),
@@ -192,19 +204,23 @@ pub enum InstallModsMessage {
     Uninstall(usize),
     UninstallComplete(Res<Vec<ModId>>),
 
-    CategoriesLoaded(Res<Vec<Category>>),
+    CategoriesLoaded(Res<Vec<Category>>, StoreBackendType, QueryType),
     CategoriesToggle(String),
+    CategoriesCollapse(String),
     CategoriesUseAll(bool),
 
     ForceOpenSource(bool),
     ChangeBackend(StoreBackendType),
     ChangeQueryType(QueryType),
+    ChangeSortBy(SearchSortBy),
+    ChangeSortAscending(bool),
 }
 
 #[derive(Debug, Clone)]
 pub enum InstallOptifineMessage {
     ScreenOpen,
     SelectInstallerStart,
+    SelectInstaller(PathBuf),
     DeleteInstallerToggle(bool),
     End(Res),
 }
@@ -442,6 +458,7 @@ pub enum MainMenuMessage {
     ChangeTab(LaunchTab),
     Modal(Option<LaunchModal>),
     InstanceSelected(Instance),
+    SearchSubmit,
     UsernameSet(String),
     SetInfoMessage(Option<InfoMessage>),
 }
@@ -590,6 +607,7 @@ from_m!(ManageJarMods, ManageJarModsMessage);
 from_m!(InstallMods, InstallModsMessage);
 from_m!(InstallOptifine, InstallOptifineMessage);
 from_m!(InstallFabric, InstallFabricMessage);
+from_m!(InstallPaper, InstallPaperMessage);
 from_m!(EditPresets, EditPresetsMessage);
 from_m!(ExportMods, ExportModsTextMessage);
 from_m!(RecommendedMods, RecommendedModMessage);

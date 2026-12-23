@@ -5,6 +5,7 @@ use iced::{Alignment, Length, Padding, widget};
 use ql_core::{Instance, InstanceKind, LAUNCHER_VERSION_NAME};
 
 use crate::cli::EXPERIMENTAL_MMC_IMPORT;
+use crate::config::sidebar::node_included;
 use crate::menu_renderer::onboarding::x86_warning;
 use crate::menu_renderer::{
     CTXI_SIZE, Column, FONT_MONO, barthin, ctx_button_icon, ctxbox, sidebar, tsubtitle,
@@ -145,9 +146,33 @@ impl Launcher {
                                 .padding(2)
                                 .on_press(CreateInstanceMessage::Import.into())
                         }))
+                        .push(widget::horizontal_rule(1).style(barthin))
+                        .push(
+                            widget::button(
+                                row![
+                                    icons::file_s(CTXI_SIZE),
+                                    widget::Space::with_width(10),
+                                    widget::text("Open Launcher Log ").size(11),
+                                    widget::text(if cfg!(target_os = "macos") {
+                                        "(Cmd+`)"
+                                    } else {
+                                        "(Ctrl+`)"
+                                    })
+                                    .size(10)
+                                    .style(tsubtitle),
+                                ]
+                                .align_y(Alignment::Center)
+                            )
+                            .width(Length::Fill)
+                            .style(|t: &LauncherTheme, s| {
+                                t.style_button(s, StyleButton::FlatDark)
+                            })
+                            .padding(2)
+                            .on_press(Message::CoreLogToggle),
+                        )
                         .spacing(4)
                     )
-                    .width(150),
+                    .width(190),
                     widget::Space::with_height(26)
                 ]
                 .padding(16),
@@ -269,7 +294,7 @@ impl Launcher {
         // TODO: wtf is this doing here
         _menu: &'element MenuLaunch,
         kind: InstanceKind,
-    ) -> widget::Column<'element, Message, LauncherTheme> {
+    ) -> Column<'element> {
         const TEXT_SIZE: f32 = 12.0;
 
         let State::Launch(menu) = &self.state else {
@@ -354,13 +379,26 @@ impl Launcher {
     fn get_sidebar<'a>(&'a self, menu: &'a MenuLaunch) -> Element<'a> {
         let decor = self.config.uses_system_decorations();
 
+        let search_query = match &menu.modal {
+            Some(LaunchModal::SSearch(q)) => Some(q.trim()),
+            _ => None,
+        };
+
         let list = if let Some(sidebar) = &self.config.sidebar {
-            widget::column(
-                sidebar
-                    .list
-                    .iter()
-                    .map(|node| self.get_node_rendered(menu, node, sidebar::NodeMode::InTree(0))),
-            )
+            let search = search_query
+                .filter(|q| !q.is_empty())
+                .map(|query| sidebar::NodeSearch {
+                    query,
+                    expanded: &menu.sidebar_search_expanded,
+                });
+            widget::column(sidebar.list.iter().filter_map(|node| {
+                if let Some(search) = search
+                    && !node_included(node, search.query)
+                {
+                    return None;
+                }
+                Some(self.get_node_rendered(menu, node, sidebar::NodeMode::InTree(0), search))
+            }))
             .push(widget::Space::with_height(10))
         } else {
             let dots = ".".repeat((self.tick_timer % 3) + 1);
@@ -398,10 +436,15 @@ impl Launcher {
         .width(Length::Fill);
 
         let search = if let Some(LaunchModal::SSearch(search)) = &menu.modal {
+            let count = self
+                .config
+                .sidebar
+                .as_ref()
+                .map_or(0, |s| s.search_count(search));
             Some(
                 column![
                     search_input(search),
-                    widget::text!(" {} results found", 8) // TODO
+                    widget::text!(" {} results found", count)
                         .size(10)
                         .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
                 ]
@@ -563,6 +606,7 @@ fn search_input(search: &str) -> widget::Stack<'_, Message, LauncherTheme> {
     widget::stack!(
         widget::text_input("Type to search...", search)
             .on_input(|s| MainMenuMessage::Modal(Some(LaunchModal::SSearch(s))).into())
+            .on_submit(MainMenuMessage::SearchSubmit.into())
             .size(14)
             .padding([4, 8]),
         column![
@@ -593,10 +637,22 @@ fn get_sidebar_settings_button() -> widget::Button<'static, Message, LauncherThe
 }
 
 fn get_sidebar_new_folder_button() -> widget::Button<'static, Message, LauncherTheme> {
-    widget::button(icons::folder_s(14))
-        .padding([4, 8])
-        .style(move |n, status| n.style_button(status, StyleButton::RoundDark))
-        .on_press(SidebarMessage::NewFolder(None).into())
+    widget::button(widget::stack!(
+        icons::folder_s(14).width(Length::Fill).height(Length::Fill),
+        row![
+            icons::new_s(6)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::End)
+                .align_y(Alignment::End)
+        ]
+        .padding(iced::Padding::new(0.0).right(1.0)) // Fix edge pixel being cut off
+    ))
+    .width(28)
+    .height(26)
+    .padding([2, 4])
+    .style(move |t: &LauncherTheme, status| t.style_button(status, StyleButton::RoundDark))
+    .on_press(SidebarMessage::NewFolder(None).into())
 }
 
 fn get_sidebar_search_button(
@@ -709,7 +765,7 @@ fn get_no_logs_message<'a>() -> Column<'a> {
         .spacing(10)
 }
 
-fn get_footer_text() -> widget::Column<'static, Message, LauncherTheme> {
+fn get_footer_text() -> widget::Row<'static, Message, LauncherTheme> {
     cfg_if! (
         if #[cfg(feature = "simulate_linux_arm64")] {
             let subtext = "(Simulating Linux aarch64)";
@@ -728,19 +784,20 @@ fn get_footer_text() -> widget::Column<'static, Message, LauncherTheme> {
         }
     );
 
-    column![
-        row![
-            horizontal_space(),
-            widget::text!("QuantumLauncher v{LAUNCHER_VERSION_NAME}")
-                .size(12)
-                .style(|t: &LauncherTheme| t.style_text(Color::Mid))
-        ],
-        row![
-            horizontal_space(),
+    row![
+        horizontal_space(),
+        column![
+            widget::text(constcat::concat!(
+                "QuantumLauncher v",
+                LAUNCHER_VERSION_NAME
+            ))
+            .size(12)
+            .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
             widget::text(subtext)
                 .size(10)
-                .style(|t: &LauncherTheme| t.style_text(Color::Mid))
-        ],
+                .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
+        ]
+        .align_x(Alignment::End)
     ]
 }
 
