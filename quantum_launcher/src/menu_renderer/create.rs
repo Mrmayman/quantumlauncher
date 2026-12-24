@@ -322,56 +322,60 @@ impl MenuCreateInstanceChoosing {
         }
 
         column![
-            row![
-                widget::rich_text!(widget::span(format!("Create {}", match self.kind {
-                    InstanceKind::Client => "Instance",
-                    InstanceKind::Server => "Server",
-                }))).font(FONT_DEFAULT_BOLD)
-                .size(20).width(Length::Fill),
+            widget::scrollable(column![
+                row![
+                    widget::rich_text!(widget::span(format!("Create {}", match self.kind {
+                       InstanceKind::Client => "Instance",
+                       InstanceKind::Server => "Server",
+                   }))).font(FONT_DEFAULT_BOLD)
+                   .size(20).width(Length::Fill),
+                ]
+                .push_maybe(mmc_import.then_some(tooltip(
+                   widget::button(import_description())
+                       .padding([4, 8])
+                       .on_press(CreateInstanceMessage::Import.into()),
+                   widget::text("Import Instance... (VERY EXPERIMENTAL right now)").size(14),
+                   Position::Top
+                ))),
+                row![
+                   widget::text("Name:").size(14),
+                   match self.kind {
+                       InstanceKind::Server => widget::text_input(&format!("{} server", self.selected_version.name), &self.instance_name),
+                       InstanceKind::Client => widget::text_input(&self.selected_version.name, &self.instance_name),
+                   }.size(14)
+                   .on_input(|n| CreateInstanceMessage::NameInput(n).into())
+                ].spacing(10).align_y(Alignment::Center),
+                row![
+                    widget::text("Loader:").size(14),
+                    row(loaders.into_iter().map(|n| loader_pill(n).into()))
+                       .spacing(5)
+                       .align_y(Alignment::Center)
+                       .wrap()
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+                widget::text("To sideload custom JARs, create an instance with a similar version, then go to Edit->Custom Jar File")
+                    .size(12)
+                    .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
             ]
-            .push_maybe(mmc_import.then_some(tooltip(
-                widget::button(import_description())
-                    .padding([4, 8])
-                    .on_press(CreateInstanceMessage::Import.into()),
-                widget::text("Import Instance... (VERY EXPERIMENTAL right now)").size(14),
-                Position::Top
-            ))),
-            row![
-                widget::text("Name:").size(14),
-                match self.kind {
-                    InstanceKind::Server => widget::text_input(&format!("{} server", self.selected_version.name), &self.instance_name),
-                    InstanceKind::Client => widget::text_input(&self.selected_version.name, &self.instance_name),
-                }.size(14)
-                .on_input(|n| CreateInstanceMessage::NameInput(n).into())
-            ].spacing(10).align_y(Alignment::Center),
-            row![
-                widget::text("Loader:").size(14),
-                row(loaders.into_iter().map(|n| loader_pill(n).into()))
-                    .spacing(5)
-                    .align_y(Alignment::Center)
-                    .wrap()
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-            widget::text("To sideload custom JARs, create an instance with a similar version, then go to Edit->Custom Jar File")
-                .size(12)
-                .style(|t: &LauncherTheme| t.style_text(Color::Mid)),
+            .spacing(8)
+            .padding(16)
+            .push_maybe({
+               let real_platform = if cfg!(target_arch = "x86") { "x86_64" } else { "aarch64" };
+               cfg!(target_pointer_width = "32").then_some(column![
+                   // WARN: 32-bit
+                   widget::text("Minecraft 1.20.5 and above dropped support for 32-bit systems.").size(20),
+                   widget::text!("If your computer isn't outdated, you might have wanted to download QuantumLauncher 64 bit ({real_platform})"),
+               ])
+            }))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .style(|t: &LauncherTheme, s| t.style_scrollable_transparent(s))
         ]
-        .push_maybe({
-            let real_platform = if cfg!(target_arch = "x86") { "x86_64" } else { "aarch64" };
-            cfg!(target_pointer_width = "32").then_some(column![
-                // WARN: 32-bit
-                widget::text("Minecraft 1.20.5 and above dropped support for 32-bit systems.").size(20),
-                widget::text!("If your computer isn't outdated, you might have wanted to download QuantumLauncher 64 bit ({real_platform})"),
-            ])
-        })
-        .push(widget::vertical_space())
         .push(row![
             widget::horizontal_space(),
             get_create_button(already_exists),
-        ])
-        .spacing(8)
-        .padding(16)
+        ].padding(10))
         .into()
     }
 

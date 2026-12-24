@@ -456,6 +456,75 @@ impl LauncherTheme {
         self.style_scrollable(status, StyleScrollable::FlatDark)
     }
 
+    /// Invisible scrollable: no container box, no rail background or border,
+    /// only the scrollbar scroller is drawn.
+    pub fn style_scrollable_transparent(
+        &self,
+        status: widget::scrollable::Status,
+    ) -> widget::scrollable::Style {
+        let rail = |color: iced::Color| Rail {
+            background: None,
+            border: Border::default(),
+            scroller: widget::scrollable::Scroller {
+                color,
+                border: Border::default(),
+            },
+        };
+
+        let (vertical_rail, horizontal_rail) = match status {
+            widget::scrollable::Status::Active => {
+                let color = lerp_color(self.get(Color::Dark), self.get(Color::SecondDark), 0.7);
+                (rail(color), rail(color))
+            }
+            widget::scrollable::Status::Hovered {
+                is_vertical_scrollbar_hovered,
+                is_horizontal_scrollbar_hovered,
+            } => (
+                rail(if is_vertical_scrollbar_hovered {
+                    self.get(Color::Mid)
+                } else {
+                    self.get(Color::SecondDark)
+                }),
+                rail(if is_horizontal_scrollbar_hovered {
+                    self.get(Color::Mid)
+                } else {
+                    self.get(Color::SecondDark)
+                }),
+            ),
+            widget::scrollable::Status::Dragged {
+                is_vertical_scrollbar_dragged,
+                is_horizontal_scrollbar_dragged,
+            } => {
+                let dragged_color = self.get(Color::SecondLight);
+                let idle_color = mix(self.get(Color::Mid), self.get(Color::SecondDark));
+                (
+                    rail(if is_vertical_scrollbar_dragged {
+                        dragged_color
+                    } else {
+                        idle_color
+                    }),
+                    rail(if is_horizontal_scrollbar_dragged {
+                        dragged_color
+                    } else {
+                        idle_color
+                    }),
+                )
+            }
+        };
+
+        widget::scrollable::Style {
+            container: Style {
+                text_color: None,
+                background: None,
+                border: Border::default(),
+                shadow: iced::Shadow::default(),
+            },
+            gap: None,
+            vertical_rail,
+            horizontal_rail,
+        }
+    }
+
     fn style_scrollable(
         &self,
         status: widget::scrollable::Status,
