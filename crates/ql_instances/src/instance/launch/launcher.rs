@@ -7,7 +7,8 @@ use ql_core::{
     info,
     json::{
         FabricJSON, GlobalSettings, InstanceConfigJson, JsonOptifine, V_1_5_2, V_1_12_2,
-        V_PAULSCODE_LAST, V_PRECLASSIC_LAST, VersionDetails, forge, version::Library,
+        V_FIRST_JAVA_25, V_PAULSCODE_LAST, V_PRECLASSIC_LAST, VersionDetails, forge,
+        version::Library,
     },
     pt,
 };
@@ -298,6 +299,10 @@ impl GameLauncher {
         }
 
         self.java_arguments_betacraft(&mut args);
+        if self.version_json.is_after_or_eq(V_FIRST_JAVA_25) {
+            args.push("--sun-misc-unsafe-memory-access=allow".to_owned());
+            args.push("--enable-native-access=ALL-UNNAMED".to_owned());
+        }
 
         Ok(args)
     }
