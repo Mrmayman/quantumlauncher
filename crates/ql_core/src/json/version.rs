@@ -181,7 +181,11 @@ impl VersionDetails {
             "linux-arm32"
         };
 
-        if self.is_before_or_eq(V_LAST_LINUX_ARM) {
+        if self.is_before_or_eq(V_LAST_LINUX_ARM)
+            && !crate::json::manifest::BETTERJSONS_BORKED
+                .iter()
+                .any(|n| n.0 == self.id)
+        {
             return;
         }
 
@@ -932,6 +936,11 @@ impl Debug for LibraryDownloadArtifact {
 }
 
 impl LibraryDownloadArtifact {
+    #[must_use]
+    pub fn expected_size(&self) -> Option<u64> {
+        self.size.as_u64().filter(|&s| s > 0)
+    }
+
     #[must_use]
     pub fn get_path(&self) -> String {
         self.path.clone().unwrap_or_else(|| {

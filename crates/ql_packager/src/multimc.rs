@@ -13,7 +13,7 @@ use ql_core::{
     info,
     jarmod::{JarMod, JarMods},
     json::{
-        FabricJSON, InstanceConfigJson, Manifest, V_1_12_2, V_OFFICIAL_FABRIC_SUPPORT,
+        FabricJSON, InstanceConfigJson, Manifest, V_1_12_2, V_FIRST_OFFICIAL_FABRIC_SUPPORT,
         VersionDetails,
     },
     pt,
@@ -308,7 +308,7 @@ async fn install_fabric(
     };
 
     let version_json = VersionDetails::load(instance_selection).await?;
-    if !version_json.is_before_or_eq(V_OFFICIAL_FABRIC_SUPPORT) {
+    if !version_json.is_before_or_eq(V_FIRST_OFFICIAL_FABRIC_SUPPORT) {
         fabric::install(version, instance_selection.clone(), sender, backend).await?;
         return Ok(());
     }

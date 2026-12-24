@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use ql_core::{
     Instance, InstanceKind, JsonDownloadError, RequestError, download, info,
-    json::{Manifest, V_OFFICIAL_FABRIC_SUPPORT, VersionDetails},
+    json::{Manifest, V_FIRST_OFFICIAL_FABRIC_SUPPORT, VersionDetails},
     pt,
 };
 use serde::Deserialize;
@@ -287,7 +287,7 @@ async fn get_list_of_versions_inner(
         return get_quilt_list(version_json, kind, &version).await;
     }
 
-    if version_json.is_after_or_eq(V_OFFICIAL_FABRIC_SUPPORT) {
+    if version_json.is_after_or_eq(V_FIRST_OFFICIAL_FABRIC_SUPPORT) {
         let official_versions =
             get_list_of_versions_from_backend(&version, BackendType::Fabric, kind).await?;
         if !official_versions.is_empty() {
@@ -331,7 +331,7 @@ async fn get_quilt_list(
     version: &str,
 ) -> Result<FabricVersionList, JsonDownloadError> {
     let (versions, should_try_ornithe) =
-        if version_json.is_after_or_eq(V_OFFICIAL_FABRIC_SUPPORT) {
+        if version_json.is_after_or_eq(V_FIRST_OFFICIAL_FABRIC_SUPPORT) {
             match get_list_of_versions_from_backend(version, BackendType::Quilt, kind).await {
                 // If the list is empty or an error 404
                 // then try OrnitheMC backend, otherwise

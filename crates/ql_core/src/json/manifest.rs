@@ -10,12 +10,15 @@ use serde::Deserialize;
 static MANIFEST: LazyLock<tokio::sync::RwLock<Option<Manifest>>> =
     LazyLock::new(|| tokio::sync::RwLock::new(None));
 
-const BETTERJSONS_BORKED: &[(&str, &str)] = &[
-    ("26.2-pre1", "26.2-pre-1"),
+pub(super) const BETTERJSONS_BORKED: &[(&str, &str)] = &[
+    ("26.2-pre1", "26.2-pre-1"), // Broken due to launchwrapper main class instead of main
+    // ------------
+    // Broken because they bundle LWJGL 3.3.3 instead of 3.4.1
     ("26.1-snap11", "26.1-snapshot-11"),
     ("26.1-snap10", "26.1-snapshot-10"),
     ("26.1-snap9", "26.1-snapshot-9"),
     ("26.1-snap8", "26.1-snapshot-8"),
+    // ------------
 ];
 
 const SNAPSHOT_PREFIXES: &[&str] = &[

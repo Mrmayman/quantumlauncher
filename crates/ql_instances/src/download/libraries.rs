@@ -165,10 +165,21 @@ impl GameDownloader {
         let mut url = artifact.url.clone();
         patch_url(&mut url);
 
+        let expected_size = artifact.expected_size();
         if self.force_library_redownload {
-            ql_core::libraries::redownload_library_file(&url, &lib_file_path).await?;
+            ql_core::libraries::redownload_library_file_with_size(
+                &url,
+                &lib_file_path,
+                expected_size,
+            )
+            .await?;
         } else {
-            ql_core::libraries::download_library_file(&url, &lib_file_path).await?;
+            ql_core::libraries::download_library_file_with_size(
+                &url,
+                &lib_file_path,
+                expected_size,
+            )
+            .await?;
         }
 
         Ok(fs::read(&lib_file_path).await.path(lib_file_path)?)
@@ -249,9 +260,13 @@ impl GameDownloader {
                     name.bright_black()
                 );
 
-                if let Err(err) =
-                    file_utils::extract_zip_archive(Cursor::new(jar_file), &natives_path, true)
-                        .await
+                if let Err(err) = file_utils::extract_zip_archive_filtered(
+                    Cursor::new(jar_file),
+                    &natives_path,
+                    true,
+                    move |p| !p.starts_with("META-INF"),
+                )
+                .await
                 {
                     err!("Couldn't extract main jar: {err}");
                 }
@@ -266,7 +281,24 @@ impl GameDownloader {
                 "3: based on name".yellow(),
                 name.bright_black()
             );
-            self.extract_file(artifact.url.clone()).await?;
+            let mut url = artifact.url.clone();
+            patch_url(&mut url);
+
+            if self
+                .already_downloaded_natives
+                .lock()
+                .await
+                .insert(url.clone())
+            {
+                file_utils::extract_zip_archive_filtered(
+                    Cursor::new(jar_file),
+                    &natives_path,
+                    true,
+                    move |p| !p.starts_with("META-INF"),
+                )
+                .await
+                .map_err(|n| DownloadError::NativesExtractError(n, url))?;
+            }
         }
 
         Ok(())

@@ -7,10 +7,11 @@ use futures::StreamExt;
 use http_cache_reqwest::{CACacheManager, Cache, CacheMode, HttpCache, HttpCacheOptions};
 use reqwest::Client;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
+use tokio::io::AsyncWriteExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    DownloadFileError, IntoIoError, IntoJsonError, JsonDownloadError, LAUNCHER_CACHE_DIR,
+    DownloadFileError, IntoIoError, IntoJsonError, IoError, JsonDownloadError, LAUNCHER_CACHE_DIR,
     RETRY_LIMIT, RequestError, retry,
 };
 
@@ -166,6 +167,14 @@ impl DownloadRequest<'_> {
     /// - Redirect loop detected
     /// - Redirect limit exhausted.
     pub async fn path(&self, path: impl AsRef<std::path::Path>) -> Result<(), DownloadFileError> {
+        self.path_with_size(path, None).await
+    }
+
+    pub async fn path_with_size(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        expected_size: Option<u64>,
+    ) -> Result<(), DownloadFileError> {
         retry(|| async {
             let response = self.send().await?;
 
@@ -182,13 +191,34 @@ impl DownloadRequest<'_> {
             }
 
             let mut file = tokio::fs::File::create(&path).await.path(path)?;
-            tokio::io::copy(&mut stream, &mut file)
+            let copied = tokio::io::copy(&mut stream, &mut file)
                 .await
-                .map_err(|error| crate::IoError::FromUrl {
+                .map_err(|error| IoError::FromUrl {
                     error,
                     path: path.to_owned(),
                     url: self.url.to_owned(),
                 })?;
+
+            file.flush().await.map_err(|error| IoError::FromUrl {
+                error,
+                path: path.to_owned(),
+                url: self.url.to_owned(),
+            })?;
+
+            if let Some(expected) = expected_size
+                && copied != expected
+            {
+                return Err(IoError::FromUrl {
+                    error: std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!("downloaded {copied} bytes, expected {expected} bytes"),
+                    ),
+                    path: path.to_owned(),
+                    url: self.url.to_owned(),
+                }
+                .into());
+            }
+
             Ok(())
         })
         .await
@@ -239,6 +269,12 @@ impl DownloadRequest<'_> {
                         progress(percentage);
                     }
                 }
+
+                file.flush().await.map_err(|error| IoError::FromUrl {
+                    error,
+                    path: path.to_owned(),
+                    url: self.url.to_owned(),
+                })?;
 
                 progress(100.0);
                 Ok(())

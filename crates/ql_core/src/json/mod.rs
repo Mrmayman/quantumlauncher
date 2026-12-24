@@ -18,7 +18,7 @@ pub use manifest::Manifest;
 pub use version::VersionDetails;
 
 pub const V_PRECLASSIC_LAST: &str = "2009-05-16T11:48:00+00:00";
-pub const V_OFFICIAL_FABRIC_SUPPORT: &str = "2018-10-24T10:52:16+00:00";
+pub const V_FIRST_OFFICIAL_FABRIC_SUPPORT: &str = "2018-10-24T10:52:16+00:00";
 /// Minecraft Alpha 1.0.15 release date
 ///
 /// First version with multiplayer support in alpha
