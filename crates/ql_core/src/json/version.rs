@@ -150,11 +150,51 @@ impl VersionDetails {
         // TODO: More fields in the future
     }
 
-    fn fix(&mut self) {
+    /// Fixes known problems in the version JSON.
+    ///
+    /// This is done automatically when loading from disk,
+    /// but must be called manually after downloading a JSON.
+    pub fn fix(&mut self) {
         if self.minimumLauncherVersion.is_none() {
             self.minimumLauncherVersion = Some(3);
         }
+        if OS_NAME == "linux" {
+            self.add_missing_linux_arm_natives(Arch::current());
+        }
         // More fixes in the future
+    }
+
+    /// Adds LWJGL 3 natives for Linux ARM, if the JSON lacks them.
+    ///
+    /// Mojang doesn't ship these, and BetterJSONs only adds them
+    /// for some versions (eg: not for 26.2 and 26.3). Without them the game
+    /// crashes with `Failed to locate library: liblwjgl.so`.
+    ///
+    /// LWJGL publishes them on Maven Central, so for every
+    /// `natives-linux` (x86_64) library we add its ARM counterpart.
+    fn add_missing_linux_arm_natives(&mut self, arch: Arch) {
+        let classifier = match arch {
+            Arch::Arm64 => "natives-linux-arm64",
+            Arch::Arm32 => "natives-linux-arm32",
+            Arch::X86_64 | Arch::X86 => return,
+        };
+
+        let missing: Vec<Library> = self
+            .libraries
+            .iter()
+            .filter_map(|library| {
+                let (module, version) = library.lwjgl3_module("natives-linux")?;
+                // The version is ignored here, as BetterJSONs may use
+                // a different one for ARM (eg: `3.3.3-lwjgl.1`)
+                let exists = self.libraries.iter().any(|n| {
+                    n.lwjgl3_module(classifier)
+                        .is_some_and(|(other, _)| other == module)
+                });
+                (!exists).then(|| Library::lwjgl3_maven_native(module, version, classifier, arch))
+            })
+            .collect();
+
+        self.libraries.extend(missing);
     }
 
     #[must_use]
@@ -321,6 +361,71 @@ mod library_tests {
             }
             _ => {}
         }
+    }
+
+    fn details_with(names: &[&str]) -> VersionDetails {
+        VersionDetails {
+            libraries: names
+                .iter()
+                .map(|n| parse(&format!(r#"{{"name":"{n}"}}"#)))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn added_urls(details: &VersionDetails, old_len: usize) -> Vec<String> {
+        details.libraries[old_len..]
+            .iter()
+            .map(|n| n.get_artifact().expect("artifact").url)
+            .collect()
+    }
+
+    #[test]
+    fn linux_arm_natives_added() {
+        const NAMES: &[&str] = &[
+            "org.lwjgl:lwjgl:3.4.3",
+            "org.lwjgl:lwjgl:3.4.3:natives-linux",
+            "org.lwjgl:lwjgl:3.4.3:natives-macos-arm64",
+            "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0:natives-linux",
+            "com.mojang:jtracy:1.14.38:natives-linux",
+        ];
+
+        for (arch, suffix) in [(Arch::Arm64, "arm64"), (Arch::Arm32, "arm32")] {
+            let mut details = details_with(NAMES);
+            details.add_missing_linux_arm_natives(arch);
+            assert_eq!(
+                added_urls(&details, NAMES.len()),
+                [
+                    format!(
+                        "https://repo1.maven.org/maven2/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-linux-{suffix}.jar"
+                    ),
+                    format!(
+                        "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3-natives-linux-{suffix}.jar"
+                    ),
+                ]
+            );
+
+            // Must not add duplicates when loaded again
+            let len = details.libraries.len();
+            details.add_missing_linux_arm_natives(arch);
+            assert_eq!(details.libraries.len(), len);
+        }
+    }
+
+    #[test]
+    fn linux_arm_natives_not_added() {
+        // Already present, with a different version (BetterJSONs)
+        let mut details = details_with(&[
+            "org.lwjgl:lwjgl:3.3.3:natives-linux",
+            "org.lwjgl:lwjgl:3.3.3-lwjgl.1:natives-linux-arm64",
+        ]);
+        details.add_missing_linux_arm_natives(Arch::Arm64);
+        assert_eq!(details.libraries.len(), 2);
+
+        // Not on ARM
+        let mut details = details_with(&["org.lwjgl:lwjgl:3.4.3:natives-linux"]);
+        details.add_missing_linux_arm_natives(Arch::X86_64);
+        assert_eq!(details.libraries.len(), 1);
     }
 
     #[test]
@@ -634,6 +739,50 @@ impl Library {
         self.name
             .as_deref()
             .is_some_and(|n| n.contains("org.lwjgl:lwjgl"))
+    }
+
+    /// If this is an LWJGL 3 library with the given classifier,
+    /// returns its module name and version.
+    ///
+    /// For example, `org.lwjgl:lwjgl-sdl:3.4.3:natives-linux`
+    /// gives `("lwjgl-sdl", "3.4.3")`.
+    fn lwjgl3_module(&self, classifier: &str) -> Option<(&str, &str)> {
+        let mut parts = self.name.as_deref()?.split(':');
+        let (group, module, version) = (parts.next()?, parts.next()?, parts.next()?);
+        (group == "org.lwjgl" && parts.next() == Some(classifier) && parts.next().is_none())
+            .then_some((module, version))
+    }
+
+    /// Creates an LWJGL 3 native library that's downloaded from Maven Central.
+    fn lwjgl3_maven_native(module: &str, version: &str, classifier: &str, arch: Arch) -> Self {
+        // Mojang has custom builds (eg: `3.4.3-mojang-2.15.0` for freetype)
+        // that aren't on Maven Central. Use the regular version they're based on.
+        let version = version.split("-mojang").next().unwrap_or(version);
+        let path = format!("org/lwjgl/{module}/{version}/{module}-{version}-{classifier}.jar");
+
+        Self {
+            name: Some(format!("org.lwjgl:{module}:{version}:{classifier}")),
+            downloads: Some(LibraryDownloads {
+                artifact: Some(LibraryDownloadArtifact {
+                    url: format!("https://repo1.maven.org/maven2/{path}"),
+                    path: Some(path),
+                    sha1: String::new(),
+                    size: 0.into(),
+                }),
+                classifiers: None,
+            }),
+            rules: Some(vec![Rule {
+                action: RulePolicy::Allow,
+                os: Some(RuleOS {
+                    name: Some("linux".to_owned()),
+                    arch: Some(arch.json_name().to_owned()),
+                }),
+                features: None,
+            }]),
+            extract: None,
+            natives: None,
+            url: None,
+        }
     }
 
     /// Returns the URL of the native classifier that applies to the current

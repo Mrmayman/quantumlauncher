@@ -296,8 +296,10 @@ async fn get_used_libraries() -> Result<HashSet<PathBuf>, JsonFileError> {
             // Vanilla libraries are listed in details.json.
             let details_path = instance_dir.join("details.json");
             if let Ok(json) = fs::read_to_string(&details_path).await
-                && let Ok(details) = serde_json::from_str::<VersionDetails>(&json)
+                && let Ok(mut details) = serde_json::from_str::<VersionDetails>(&json)
             {
+                // Include libraries that aren't in the JSON but get added at launch
+                details.fix();
                 for library in &details.libraries {
                     if let Some(artifact) = library.get_artifact() {
                         used.insert(PathBuf::from(artifact.get_path()));
