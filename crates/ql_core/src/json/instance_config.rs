@@ -66,7 +66,7 @@ pub struct InstanceConfigJson {
 
     /// Close launcher after client starts, **deprecated**
     // Since: v0.4
-    #[deprecated(since = "0.5.2", note = "Use launcher-wide settings instead")]
+    #[deprecated(since = "0.6.0", note = "Use launcher-wide settings instead")]
     close_on_start: Option<bool>,
     // Since: v0.4.2
     pub global_settings: Option<GlobalSettings>,
@@ -379,7 +379,7 @@ pub struct GlobalSettings {
     pub pre_launch_prefix: Option<Vec<String>>,
     /// This is an optional list of environment variables to set
     /// when launching the instance (e.g., "KEY=VALUE").
-    // Since: v0.5.2
+    // Since: v0.6.0
     pub env_vars: Option<Vec<String>>,
 
     #[serde(flatten)]

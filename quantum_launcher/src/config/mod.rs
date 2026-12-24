@@ -57,7 +57,7 @@ pub struct LauncherConfig {
     pub version: Option<String>,
 
     /// Whether to enable various different caches.
-    /// Since: v0.5.2
+    /// Since: v0.6.0
     #[serde(default = "btrue")]
     pub do_cache: bool,
 
@@ -109,13 +109,13 @@ pub struct LauncherConfig {
     pub persistent: Option<PersistentSettings>,
     // Since: v0.5.1
     pub sidebar: Option<SidebarConfig>,
-    // Since: v0.5.2
+    // Since: v0.6.0
     pub discord_rpc: Option<RpcConfig>,
     /// Time of the last automatic cleanup, in seconds since the Unix epoch.
-    // Since: v0.5.2
+    // Since: v0.6.0
     last_cleanup: Option<u64>,
     /// Time of last auto-update check result, in seconds since the Unix epoch.
-    // Since: v0.5.2
+    // Since: v0.6.0
     #[cfg(feature = "auto_update")]
     last_update_check: Option<u64>,
 
@@ -493,7 +493,7 @@ pub struct UiSettings {
     pub idle_fps: Option<u64>,
     /// When the game is launched, the launcher can either
     /// minimize itself, close itself, or do nothing (default).
-    // Since: v0.5.2
+    // Since: v0.6.0
     #[serde(default)]
     pub after_game_opens: AfterLaunchBehavior,
     #[serde(flatten)]
@@ -560,7 +560,7 @@ pub enum UiWindowDecorations {
 pub struct PersistentSettings {
     pub selected_instance: Option<Arc<str>>,
     pub selected_remembered: bool,
-    // Since: v0.5.2
+    // Since: v0.6.0
     pub selected_instance_kind: Option<InstanceKind>,
 
     #[serde(default = "default_true")]

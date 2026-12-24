@@ -76,7 +76,7 @@
     </screenshots>
 
     <releases>
-        <release version="0.5.2" date="2025-06-01">
+        <release version="0.6.0" date="2025-06-01">
             <description>
                 <ul>Added <b>Discord Rich Presence</b> (customizable)</ul>
                 <ul><b

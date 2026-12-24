@@ -15,7 +15,7 @@ use crate::{
 
 pub fn changelog(config: &LauncherConfig) -> Element<'static> {
     column![
-        text("0.5.2").size(40),
+        text("0.6.0").size(40),
         widget::container(
             column![
                 text("Discord Rich Presence").size(20),
