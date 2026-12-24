@@ -1,6 +1,7 @@
 use iced::{Task, widget::pane_grid};
 use ql_core::{
     DownloadProgress, Instance, InstanceKind, IntoStringError, ListEntry, ListEntryKind, Loader,
+    err,
 };
 use ql_mod_manager::loaders::{self, fabric::BackendType};
 
@@ -337,6 +338,18 @@ then go to "Mods->Add File""#,
         &mut self,
         res: Result<(Vec<ListEntry>, String), String>,
     ) {
+        let res = match res {
+            Ok(n) => Ok(n),
+            Err(err) if err.starts_with("Network Request Error") => {
+                err!(no_log, "Failed to load versions: {}", err);
+                Err("No internet!".to_owned())
+            }
+            Err(err) => {
+                self.set_error(format!("Failed to load versions:\n{err}"));
+                return;
+            }
+        };
+
         iflet!(self, selected_version, list; {
             let mut offset = 0.0;
 

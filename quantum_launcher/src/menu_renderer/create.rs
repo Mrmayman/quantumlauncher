@@ -99,16 +99,25 @@ impl MenuCreateInstanceChoosing {
                 );
             }
             Err(err) => {
-                return side_box(
+                let err_box = widget::container(
                     column![
-                        header,
-                        widget::text!("Failed to load versions:\n\n{err}")
-                            .style(tsubtitle)
-                            .size(12)
+                        row![icons::warn(), widget::text(err)].spacing(10),
+                        widget::text!(
+                            "Press {} ` to open logs\nfor more info",
+                            if cfg!(target_os = "macos") {
+                                "Cmd"
+                            } else {
+                                "Ctrl"
+                            }
+                        )
+                        .size(12)
+                        .style(tsubtitle)
                     ]
-                    .spacing(10)
-                    .padding(10),
-                );
+                    .spacing(10),
+                )
+                .padding(10);
+
+                return side_box(column![header, err_box].spacing(10).padding(10));
             }
         };
 

@@ -276,6 +276,7 @@ pub enum RequestError {
         code: reqwest::StatusCode,
         url: reqwest::Url,
     },
+    // Code depends on this string formatting
     #[error("Network Request Error{NETWORK_ERROR_MSG}{0}\n\n{0:?}")]
     ReqwestError(#[from] reqwest::Error),
     #[error("Download Error (invalid header value){NETWORK_ERROR_MSG}")]
