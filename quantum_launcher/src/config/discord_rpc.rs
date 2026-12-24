@@ -8,7 +8,7 @@ const GAMEOPEN_STATE: &str = "Instance name: ${instance}";
 const GAMEEXIT_DETAILS: &str = "Just quit game";
 const GAMEEXIT_STATE: &str = "Minecraft v${version}";
 
-// Since: v0.5.2
+// Since: v0.6.0
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RpcConfig {
     /// Enable Discord Rich Presence support

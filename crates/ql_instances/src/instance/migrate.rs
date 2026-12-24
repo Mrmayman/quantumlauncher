@@ -25,7 +25,7 @@ impl GameLauncher {
         self.migrate_natives(&version).await?;
         self.migrate_classpath_to_relative(&version).await?;
 
-        if version < ver(0, 5, 2) {
+        if version <= ver(0, 5, 1) {
             // Force it to download the new version (1.2.8),
             // upgrading from 1.2.5/1.2.7
             let old_authlib_version = LAUNCHER_DIR.join("downloads/authlib_injector.jar");

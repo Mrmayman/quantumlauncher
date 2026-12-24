@@ -63,15 +63,16 @@ impl Launcher {
                 let instance = self.selected_instance.as_ref().unwrap();
                 return menu.tick(instance);
             }
-            State::InstallFabric(menu) => {
-                if let MenuInstallFabric::Loaded {
+            State::InstallFabric(menu) => match menu {
+                MenuInstallFabric::Loaded {
                     progress: Some(progress),
                     ..
-                } = menu
-                {
+                }
+                | MenuInstallFabric::Installing { progress, .. } => {
                     progress.tick();
                 }
-            }
+                _ => {}
+            },
             State::InstallForge(menu) => {
                 menu.forge_progress.tick();
                 if menu.java_progress.tick() {
@@ -333,7 +334,7 @@ impl MenuCreateInstance {
     fn tick(&mut self) {
         match self {
             MenuCreateInstance::Choosing { .. } => {}
-            MenuCreateInstance::DownloadingInstance(progress, _) => {
+            MenuCreateInstance::DownloadingInstance(progress, _, _) => {
                 progress.tick();
             }
             MenuCreateInstance::ImportingInstance(progress) => {

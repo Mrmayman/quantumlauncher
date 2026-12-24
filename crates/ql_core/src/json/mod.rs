@@ -5,6 +5,8 @@ pub mod optifine;
 pub mod asset_index;
 pub mod instance_config;
 pub mod manifest;
+#[cfg(test)]
+mod tests;
 pub mod version;
 
 pub use fabric::FabricJSON;
@@ -16,7 +18,7 @@ pub use manifest::Manifest;
 pub use version::VersionDetails;
 
 pub const V_PRECLASSIC_LAST: &str = "2009-05-16T11:48:00+00:00";
-pub const V_OFFICIAL_FABRIC_SUPPORT: &str = "2018-10-24T10:52:16+00:00";
+pub const V_FIRST_OFFICIAL_FABRIC_SUPPORT: &str = "2018-10-24T10:52:16+00:00";
 /// Minecraft Alpha 1.0.15 release date
 ///
 /// First version with multiplayer support in alpha
@@ -29,3 +31,6 @@ pub const V_PAULSCODE_LAST: &str = "2019-03-14T14:26:23+00:00";
 ///
 /// Last version with Texture Packs instead of Resource Packs
 pub const V_LAST_TEXTUREPACK: &str = "2013-06-08T00:32:01+00:00";
+pub const V_LAST_GLFW_BUG: &str = "2023-06-12T13:25:51+00:00";
+pub const V_LAST_LINUX_ARM: &str = "2026-03-13T12:55:35+00:00";
+pub const V_FIRST_JAVA_25: &str = "2025-12-16T12:42:29+00:00";

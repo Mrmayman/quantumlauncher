@@ -7,7 +7,8 @@ use ql_core::{
     info,
     json::{
         FabricJSON, GlobalSettings, InstanceConfigJson, JsonOptifine, V_1_5_2, V_1_12_2,
-        V_PAULSCODE_LAST, V_PRECLASSIC_LAST, VersionDetails, forge, version::Library,
+        V_FIRST_JAVA_25, V_PAULSCODE_LAST, V_PRECLASSIC_LAST, VersionDetails, forge,
+        version::Library,
     },
     pt,
 };
@@ -187,10 +188,10 @@ impl GameLauncher {
             replace_var(
                 arg,
                 "user_type",
-                if account_details.is_some() {
-                    "msa"
-                } else {
-                    "legacy"
+                match account_details.map(|n| n.account_type) {
+                    Some(AccountType::Microsoft) => "msa",
+                    Some(AccountType::ElyBy | AccountType::LittleSkin) => "mojang",
+                    None => "legacy",
                 },
             );
             replace_var(arg, "version_type", "release");
@@ -267,8 +268,9 @@ impl GameLauncher {
             ])
             .collect();
 
-        if auth.is_none_or(|n| !n.is_microsoft()) && self.version_json.id.starts_with("1.16") {
-            // Fixes "Multiplayer is disabled" issue on 1.16.x
+        if auth.is_none() && self.version_json.id.starts_with("1.16") {
+            // Fixes "Multiplayer is disabled" issue on 1.16.x for offline accounts.
+            // Logged-in third-party accounts need authlib-injector instead.
             args.push("-Dminecraft.api.auth.host=https://nope.invalid".to_owned());
             args.push("-Dminecraft.api.account.host=https://nope.invalid".to_owned());
             args.push("-Dminecraft.api.session.host=https://nope.invalid".to_owned());
@@ -286,11 +288,26 @@ impl GameLauncher {
             args.push("-XX:-UseBASE64Intrinsics".to_owned());
         }
 
-        if cfg!(target_os = "macos") && self.version_json.is_lwjgl3() {
-            args.push("-XstartOnFirstThread".to_owned());
+        #[cfg(target_os = "macos")]
+        {
+            if self.version_json.is_lwjgl3() {
+                args.push("-XstartOnFirstThread".to_owned());
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        if !self
+            .version_json
+            .is_after_or_eq(ql_core::json::V_LAST_GLFW_BUG)
+        {
+            args.push(super::glfw_fix::agent().await?);
         }
 
         self.java_arguments_betacraft(&mut args);
+        if self.version_json.is_after_or_eq(V_FIRST_JAVA_25) {
+            args.push("--sun-misc-unsafe-memory-access=allow".to_owned());
+            args.push("--enable-native-access=ALL-UNNAMED".to_owned());
+        }
 
         Ok(args)
     }
@@ -546,7 +563,7 @@ impl GameLauncher {
                 self.config
                     .main_class_override
                     .clone()
-                    .filter(|n| !n.is_empty())
+                    .filter(|n| !n.trim().is_empty())
             })
     }
 

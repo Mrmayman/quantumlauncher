@@ -2,7 +2,7 @@ use std::path::Path;
 
 use frostmark::MarkState;
 use iced::{Task, futures::executor::block_on, widget::text_editor};
-use ql_core::{IntoStringError, Loader, OptifineUniqueVersion, err};
+use ql_core::{IntoStringError, Loader, OptifineUniqueVersion, err, json::VersionDetails};
 use ql_mod_manager::{loaders, store};
 
 mod accounts;
@@ -30,15 +30,36 @@ pub use discord_rpc::PresenceConnectionState;
 pub const MSG_RESIZE: &str = "Resize your window to apply the changes.";
 
 impl Launcher {
+    pub fn finish_loader_install(
+        &mut self,
+        result: Result<(), String>,
+        success_msg: &str,
+    ) -> Task<Message> {
+        let from_create = std::mem::take(&mut self.loader_install_from_create);
+        if let Err(err) = result {
+            self.set_error(err);
+            return Task::none();
+        }
+        let msg = Some(InfoMessage::success(success_msg));
+        if from_create {
+            self.go_to_main_menu(msg)
+        } else {
+            self.go_to_edit_mods_menu(msg)
+        }
+    }
+
     pub fn update_install_fabric(&mut self, message: InstallFabricMessage) -> Task<Message> {
         match message {
-            InstallFabricMessage::End(result) => match result {
-                Ok(()) => {
-                    return self
-                        .go_to_edit_mods_menu(Some(InfoMessage::success("Installed Fabric")));
-                }
-                Err(err) => self.set_error(err),
-            },
+            InstallFabricMessage::End(result) => {
+                let msg = if let State::InstallFabric(menu) = &self.state
+                    && menu.is_quilt()
+                {
+                    "Installed Quilt"
+                } else {
+                    "Installed Fabric"
+                };
+                return self.finish_loader_install(result, msg);
+            }
             InstallFabricMessage::VersionSelected(selection) => {
                 if let State::InstallFabric(MenuInstallFabric::Loaded { fabric_version, .. }) =
                     &mut self.state
@@ -139,10 +160,21 @@ impl Launcher {
                 } else {
                     false
                 };
-                let optifine_unique_version = if is_forge_installed {
-                    Some(OptifineUniqueVersion::Forge)
+                let (optifine_unique_version, version) = if is_forge_installed {
+                    let version = if let State::EditMods(menu) = &self.state {
+                        menu.file_data.details.get_id().into_owned()
+                    } else {
+                        String::new()
+                    };
+                    (Some(OptifineUniqueVersion::Forge), version)
                 } else {
-                    block_on(OptifineUniqueVersion::get(self.instance()))
+                    match block_on(VersionDetails::load(self.instance())) {
+                        Ok(details) => {
+                            let version = details.get_id().into_owned();
+                            (OptifineUniqueVersion::from_version(&version), version)
+                        }
+                        Err(_) => (None, String::new()),
+                    }
                 };
 
                 if let Some(version @ OptifineUniqueVersion::B1_7_3) = optifine_unique_version {
@@ -158,6 +190,7 @@ impl Launcher {
 
                 self.state = State::InstallOptifine(MenuInstallOptifine::Choosing {
                     optifine_unique_version,
+                    version,
                     delete_installer: true,
                     drag_and_drop_hovered: false,
                 });
@@ -172,21 +205,23 @@ impl Launcher {
                 }
             }
             InstallOptifineMessage::SelectInstallerStart => {
-                if let Some(path) = rfd::FileDialog::new()
+                let f = rfd::AsyncFileDialog::new()
                     .add_filter("jar/zip", &["jar", "zip"])
                     .set_title("Select OptiFine Installer")
-                    .pick_file()
-                {
-                    return self.install_optifine_confirm(&path);
-                }
+                    .pick_file();
+                return Task::perform(f, |p| {
+                    if let Some(p) = p {
+                        InstallOptifineMessage::SelectInstaller(p.path().to_owned()).into()
+                    } else {
+                        Message::Nothing
+                    }
+                });
+            }
+            InstallOptifineMessage::SelectInstaller(path) => {
+                return self.install_optifine_confirm(&path);
             }
             InstallOptifineMessage::End(result) => {
-                if let Err(err) = result {
-                    self.set_error(err);
-                } else {
-                    return self
-                        .go_to_edit_mods_menu(Some(InfoMessage::success("Installed Optifine")));
-                }
+                return self.finish_loader_install(result, "Installed Optifine");
             }
         }
         Task::none()
@@ -336,12 +371,7 @@ impl Launcher {
                 );
             }
             InstallPaperMessage::End(res) => {
-                if let Err(err) = res {
-                    self.set_error(err);
-                } else {
-                    return self
-                        .go_to_edit_mods_menu(Some(InfoMessage::success("Installed Paper")));
-                }
+                return self.finish_loader_install(res, "Installed Paper");
             }
         }
         Task::none()
@@ -507,7 +537,6 @@ impl Launcher {
                 self.state = State::ModDescription(MenuModDescription {
                     description: Ok(None),
                     details: None,
-                    mod_id,
                     _handle: [h1.abort_on_drop(), h2.abort_on_drop()],
                 });
 

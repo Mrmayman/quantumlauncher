@@ -1,6 +1,6 @@
 use iced::{
     Alignment, Length,
-    widget::{self, column, row},
+    widget::{self, column, row, tooltip::Position},
 };
 
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     state::{AccountMessage, AccountState, MenuLoginAlternate, MenuLoginMS, Message},
 };
 
-use super::{Element, back_button, button_with_icon, center_x};
+use super::{Element, back_button, button_with_icon, center_x, tooltip};
 
 impl MenuLoginAlternate {
     pub fn view(&'_ self, tick_timer: usize) -> Element<'_> {
@@ -17,15 +17,24 @@ impl MenuLoginAlternate {
             return self.view_oauth(oauth);
         }
 
-        let status: Element =
-            if self.is_loading {
-                let dots = ".".repeat((tick_timer % 3) + 1);
-                column![widget::text!("Loading{dots}")].padding(8).into()
+        let status: Element = if self.is_loading {
+            let dots = ".".repeat((tick_timer % 3) + 1);
+            column![widget::text!("Loading{dots}")].padding(8).into()
+        } else {
+            let is_empty = self.username.trim().is_empty() || self.password.is_empty();
+            let login_button = button_with_icon(icons::checkmark(), "Login", 16)
+                .on_press_maybe((!is_empty).then_some(AccountMessage::AltLogin.into()));
+            let login_button: Element = if is_empty {
+                tooltip(
+                    login_button,
+                    "Username/Email and password cannot be empty!",
+                    Position::FollowCursor,
+                )
+                .into()
             } else {
-                column![
-                    button_with_icon(icons::checkmark(), "Login", 16)
-                        .on_press(AccountMessage::AltLogin.into())
-                ]
+                login_button.into()
+            };
+            column![login_button]
                 .align_x(Alignment::Center)
                 .push_maybe(self.is_littleskin.then_some(
                     widget::button("Login with OAuth").on_press(Message::Account(
@@ -34,7 +43,7 @@ impl MenuLoginAlternate {
                 ))
                 .spacing(5)
                 .into()
-            };
+        };
 
         let padding = iced::Padding {
             top: 5.0,
@@ -85,15 +94,22 @@ impl MenuLoginAlternate {
                     .push_maybe(self.otp.as_deref().map(|otp| {
                         column![
                             widget::text("OTP:").size(12),
-                            widget::text_input("Enter Username/Email...", otp)
+                            widget::text_input("Enter OTP code...", otp)
                                 .padding(padding)
                                 .on_input(|n| AccountMessage::AltOtpInput(n).into()),
                         ]
                         .spacing(5)
                     }))
                     .push_maybe(
-                        self.is_incorrect_password
-                            .then_some(widget::text("Wrong Password!").style(tsubtitle).size(12))
+                        self.is_incorrect_password.then_some(
+                            widget::text(if self.otp.is_some() {
+                                "Wrong Password/OTP!"
+                            } else {
+                                "Wrong Password!"
+                            })
+                            .style(tsubtitle)
+                            .size(12)
+                        )
                     ),
                 status,
                 widget::Space::with_height(5),
@@ -133,6 +149,12 @@ impl MenuLoginAlternate {
             }
         };
 
+        let time_left_text = if time_left >= 60 {
+            format!("{}m {}s", time_left / 60, time_left % 60)
+        } else {
+            format!("{time_left}s")
+        };
+
         let code_row = row![
             widget::text!("Code: {}", oauth.user_code).size(16),
             widget::button(widget::text("Copy").size(13))
@@ -154,7 +176,7 @@ impl MenuLoginAlternate {
             widget::Space::with_height(5),
             widget::container(column![code_row, url_row]).padding(10),
             widget::Space::with_height(5),
-            widget::text!("Expires in: {}s", time_left).size(13),
+            widget::text!("Expires in: {}", time_left_text).size(13),
             widget::vertical_space(),
             widget::text("Waiting for login...").size(14),
             widget::vertical_space(),

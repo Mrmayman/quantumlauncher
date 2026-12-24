@@ -8,6 +8,8 @@ use std::sync::{Arc, mpsc::Sender};
 use tokio::sync::Mutex;
 
 pub(super) mod error;
+#[cfg(not(target_os = "windows"))]
+mod glfw_fix;
 mod launcher;
 pub use launcher::GameLauncher;
 use ql_core::json::GlobalSettings;

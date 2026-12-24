@@ -15,7 +15,7 @@ use crate::{
 
 pub fn changelog(config: &LauncherConfig) -> Element<'static> {
     column![
-        text("0.5.2").size(40),
+        text("0.6.0").size(40),
         widget::container(
             column![
                 text("Discord Rich Presence").size(20),
@@ -36,7 +36,6 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Added customizable Discord Rich Presence."),
                 (0, "Improved Mod Management with dependency controls, quick uninstalling and more."),
                 (0, "Resource packs and shaders are now integrated into the Mods screen."),
-                (0, "Added playtime tracking and persistent running game detection."),
                 (0, "Major UX and performance improvements, alongside numerous bug fixes."),
             ],
             None,
@@ -69,7 +68,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
         section(
             "Mod Descriptions",
             &[
-                (0, "Mod Descriptions: now with cleaner UI, links and gallery viewer"),
+                (0, "Now with cleaner UI, links and gallery viewer"),
                 (1, "Mods menu: Right click -> Mod Details now takes you directly to description page"),
             ],
             Some(IMG_MOD_DESCRIPTION.clone()),
@@ -89,9 +88,6 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Improved control over dependencies now with deletion/toggling"),
                 (1, "Also you can now hover over a dependency mod to see what depends on it!"),
                 (0, "Added \"Copy ID\" context menu option in Mods list"),
-                (0, "Added a quick-uninstall button to Mod Store"),
-                (0, "Added a more visible toggler to mods list for enabling/disabling mods"),
-                (0, "Disabled mods now stay disabled when updating"),
                 (0, "Added a button to open the mods, resource packs or shader folder"),
             ],
             Some(IMG_MOD_MANAGE.clone()),
@@ -100,14 +96,18 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
         section(
             "Features",
             &[
-                (0, "Changed UI styling to be more skeuomorphic (gradients, gloss, depth)."),
-                (1, "Be sure to share your feedback in our discord!"),
                 (0, "Environment variables can now be set in instance settings (thanks @SreehariAnil)"),
                 (0, "Automatic changelog generation after updating mods, showing version changes (thanks @Void98)"),
                 (0, "Added success notification messages for common tasks (eg: installing/uninstalling mod loaders, importing/exporting presets)"),
+
                 (0, "New global launcher behavior on game launch:"),
                 (1, "Option to minimize (new), close, or do nothing after launching a game"),
                 (1, "Moved from per-instance settings to global launcher settings"),
+
+                (0, "Added --prelaunch-prefix YOURPREFIX CLI argument for launching game from CLI"),
+                (1, "Wraps the java command in YOURPREFIX command (eg: prime-run, gamemoderun, mangohud)"),
+                (1, "Already in UI, just exposed in CLI now"),
+
                 (0, "Added dynamic memory limits when allocating RAM to instances"),
                 (0, "Added first-class Nix support, including NixOS and Home Manager modules"),
                 (0, "Added launcher cache and asset cleanup controls, with CLI commands for cleaning selected data"),
@@ -123,21 +123,20 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Restyled many UI elements with a skeumorphic look; gradients, glow and all"),
                 (1, "Please do give feedback! We want to know your thoughts"),
                 (0, "Improved design of Launcher Settings, moved many things to new \"Launcher\" page"),
-            ],
-            None,
-        ),
-        section(
-            "Server Manager",
-            &[
-                (0, "(still experimental, enable with --enable-server-manager)"),
+                (0, "A few long downloads now show a percentage"),
                 (0, "Now servers and clients are unified in one list"),
-                (1, "List now updates in real time if your instances change on disk"),
+                (1, "Note: the server manager is still experimental, enable with `--enable-server-manager`"),
+                (0, "The instances list now updates in real time if your instances change on disk"),
             ],
             None,
         ),
         section(
             "Technical",
             &[
+                (-1, "macOS"),
+                (0, "Now uses my fork of lwjgl2 based on legacyfabric's fork: https://github.com/Mrmayman/lwjgl/"),
+                (0, "Fixed a GLFW window icon error that caused crashes on versions 1.13–1.18 (fixed using a Java agent)."),
+                (0, "Crashes on many versions, both old and new, should now be fixed."),
                 (-1, "Caching"),
                 (0, "Network requests use HTTP caching, with controls to clear or disable the cache."),
             ],
@@ -159,6 +158,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Fix error spam on LXQt"),
                 (0, "Reduced clashing between sidebar resizing and scrollbar in main menu"),
                 (0, "Fixed the launch button remaining stuck on “Launching…” if account refresh fails"),
+                (0, "Fixed 1.13-1.20.1 crashing when running in native Linux Wayland (instead of XWayland)"),
                 (-1, "Mods"),
                 (0, "Fixed major performance issues and memory usage in Mods screen and Mod Store when browsing large mod lists"),
                 (1, "Root cause: excessively high-resolution mod icons (up to 1080p/4K)"),

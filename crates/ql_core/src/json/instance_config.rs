@@ -66,7 +66,7 @@ pub struct InstanceConfigJson {
 
     /// Close launcher after client starts, **deprecated**
     // Since: v0.4
-    #[deprecated(since = "0.5.2", note = "Use launcher-wide settings instead")]
+    #[deprecated(since = "0.6.0", note = "Use launcher-wide settings instead")]
     close_on_start: Option<bool>,
     // Since: v0.4.2
     pub global_settings: Option<GlobalSettings>,
@@ -291,7 +291,7 @@ impl InstanceConfigJson {
             .or(self
                 .main_class_override
                 .as_ref()
-                .is_some_and(|n| !n.is_empty())
+                .is_some_and(|n| !n.trim().is_empty())
                 .then_some(MainClassMode::Custom))
     }
 
@@ -379,7 +379,7 @@ pub struct GlobalSettings {
     pub pre_launch_prefix: Option<Vec<String>>,
     /// This is an optional list of environment variables to set
     /// when launching the instance (e.g., "KEY=VALUE").
-    // Since: v0.5.2
+    // Since: v0.6.0
     pub env_vars: Option<Vec<String>>,
 
     #[serde(flatten)]
@@ -462,6 +462,12 @@ impl CustomJarConfig {
             autoset_main_class: false,
             _extra: HashMap::new(),
         }
+    }
+
+    /// Returns `true` if no custom jar is selected (empty name).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.name.trim().is_empty()
     }
 }
 

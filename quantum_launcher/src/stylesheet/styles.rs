@@ -229,11 +229,7 @@ impl LauncherTheme {
             background,
             border,
             scroller: widget::scrollable::Scroller {
-                color: mix(
-                    mix(self.get(Color::SecondDark), self.get(Color::Dark)),
-                    // self.get(Color::Dark),
-                    self.get(Color::SecondDark),
-                ),
+                color: lerp_color(self.get(Color::Dark), self.get(Color::SecondDark), 0.7),
                 border: self.get_border(Color::SecondDark),
             },
         };
@@ -460,6 +456,75 @@ impl LauncherTheme {
         self.style_scrollable(status, StyleScrollable::FlatDark)
     }
 
+    /// Invisible scrollable: no container box, no rail background or border,
+    /// only the scrollbar scroller is drawn.
+    pub fn style_scrollable_transparent(
+        &self,
+        status: widget::scrollable::Status,
+    ) -> widget::scrollable::Style {
+        let rail = |color: iced::Color| Rail {
+            background: None,
+            border: Border::default(),
+            scroller: widget::scrollable::Scroller {
+                color,
+                border: Border::default(),
+            },
+        };
+
+        let (vertical_rail, horizontal_rail) = match status {
+            widget::scrollable::Status::Active => {
+                let color = lerp_color(self.get(Color::Dark), self.get(Color::SecondDark), 0.7);
+                (rail(color), rail(color))
+            }
+            widget::scrollable::Status::Hovered {
+                is_vertical_scrollbar_hovered,
+                is_horizontal_scrollbar_hovered,
+            } => (
+                rail(if is_vertical_scrollbar_hovered {
+                    self.get(Color::Mid)
+                } else {
+                    self.get(Color::SecondDark)
+                }),
+                rail(if is_horizontal_scrollbar_hovered {
+                    self.get(Color::Mid)
+                } else {
+                    self.get(Color::SecondDark)
+                }),
+            ),
+            widget::scrollable::Status::Dragged {
+                is_vertical_scrollbar_dragged,
+                is_horizontal_scrollbar_dragged,
+            } => {
+                let dragged_color = self.get(Color::SecondLight);
+                let idle_color = mix(self.get(Color::Mid), self.get(Color::SecondDark));
+                (
+                    rail(if is_vertical_scrollbar_dragged {
+                        dragged_color
+                    } else {
+                        idle_color
+                    }),
+                    rail(if is_horizontal_scrollbar_dragged {
+                        dragged_color
+                    } else {
+                        idle_color
+                    }),
+                )
+            }
+        };
+
+        widget::scrollable::Style {
+            container: Style {
+                text_color: None,
+                background: None,
+                border: Border::default(),
+                shadow: iced::Shadow::default(),
+            },
+            gap: None,
+            vertical_rail,
+            horizontal_rail,
+        }
+    }
+
     fn style_scrollable(
         &self,
         status: widget::scrollable::Status,
@@ -603,7 +668,7 @@ impl LauncherTheme {
                     } else {
                         self.get_border_style(&style, color)
                     },
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
             widget::button::Status::Hovered => {
@@ -658,14 +723,14 @@ impl LauncherTheme {
                         _ => Color::White,
                     }),
                     border: self.get_border_style(&style, color),
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
             widget::button::Status::Pressed => widget::button::Style {
                 background: Some(self.get_bg(Color::Mid)),
                 text_color: self.get(Color::Dark),
                 border: self.get_border_style(&style, Color::White),
-                ..Default::default()
+                shadow: iced::Shadow::default(),
             },
             widget::button::Status::Disabled => {
                 let color = match style {
@@ -713,7 +778,7 @@ impl LauncherTheme {
                     } else {
                         self.get_border_style(&style, color)
                     },
-                    ..Default::default()
+                    shadow: iced::Shadow::default(),
                 }
             }
         }
@@ -879,12 +944,18 @@ fn radius(t: bool) -> f32 {
 }
 
 pub fn mix(color1: iced::Color, color2: iced::Color) -> iced::Color {
-    // Calculate the average of each RGBA component
-    let r = color1.r.midpoint(color2.r);
-    let g = color1.g.midpoint(color2.g);
-    let b = color1.b.midpoint(color2.b);
-    let a = color1.a.midpoint(color2.a);
+    lerp_color(color1, color2, 0.5)
+}
 
-    // Return a new Color with the blended RGBA values
-    iced::Color::from_rgba(r, g, b, a)
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+pub fn lerp_color(color1: iced::Color, color2: iced::Color, t: f32) -> iced::Color {
+    iced::Color::from_rgba(
+        lerp(color1.r, color2.r, t),
+        lerp(color1.g, color2.g, t),
+        lerp(color1.b, color2.b, t),
+        lerp(color1.a, color2.a, t),
+    )
 }

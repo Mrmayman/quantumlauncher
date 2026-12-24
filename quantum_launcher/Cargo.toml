@@ -1,6 +1,6 @@
 [package]
 name = "quantum_launcher"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 
 authors = ["Mrmayman <navneetkrishna22@gmail.com>"]
@@ -82,6 +82,7 @@ zip.workspace = true
 owo-colors.workspace = true
 clap.workspace = true
 terminal_size = "0.4"
+shlex.workspace = true
 
 # OS APIs
 notify = "8"

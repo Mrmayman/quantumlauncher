@@ -66,6 +66,7 @@ pub struct Launcher {
     pub log_scroll: isize,
     pub tick_timer: usize,
     pub is_launching_game: bool,
+    pub loader_install_from_create: bool,
 
     pub discord_ipc_client: Option<PresenceClient>,
     pub discord_connection_state: Arc<Mutex<PresenceConnectionState>>,
@@ -253,6 +254,7 @@ impl Launcher {
 
             is_log_open: false,
             is_launching_game: false,
+            loader_install_from_create: false,
 
             discord_ipc_client: None,
             discord_connection_state: Arc::new(Mutex::new(PresenceConnectionState::Uninitialized)),
@@ -308,6 +310,7 @@ impl Launcher {
 
             is_log_open: false,
             is_launching_game: false,
+            loader_install_from_create: false,
 
             log_scroll: 0,
             tick_timer: 0,
@@ -341,6 +344,7 @@ impl Launcher {
     }
 
     pub fn go_to_main_menu(&mut self, message: Option<InfoMessage>) -> Task<Message> {
+        self.loader_install_from_create = false;
         let message = message.or_else(|| self.pending_info_message.take());
         let mut menu_launch = MenuLaunch::new(message);
         menu_launch.resize_sidebar(SIDEBAR_WIDTH);
@@ -451,9 +455,12 @@ fn migration(version: &str) -> Result<(), String> {
     let version = version.strip_prefix("v").unwrap_or(version);
     let version = semver::Version::parse(version).strerr()?;
 
-    if version <= ver(0, 4, 2) && (cfg!(target_os = "windows") || cfg!(target_os = "macos")) {
-        // Mojang sneakily updated their Java 8 to fix certs.
-        // Let's redownload it.
+    // Mojang sneakily updated their Java 8 to fix certs.
+    // Let's redownload it.
+    let delete_java_8 = (version <= ver(0, 4, 2) && cfg!(target_os = "windows"))
+        || (version <= ver(0, 5, 1) && cfg!(target_os = "macos") && cfg!(target_arch = "x86_64"));
+
+    if delete_java_8 {
         let java_dir = LAUNCHER_DIR.join("java_installs/java_8");
         if java_dir.is_dir() {
             std::fs::remove_dir_all(&java_dir)

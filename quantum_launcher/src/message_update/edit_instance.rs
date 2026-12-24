@@ -77,15 +77,22 @@ impl Launcher {
                     config.java_override_version = Some(n);
                 });
             }
-            EditInstanceMessage::BrowseJavaOverride => {
-                if let Some(file) = rfd::FileDialog::new()
+            EditInstanceMessage::BrowseJavaOverrideStart => {
+                let f = rfd::AsyncFileDialog::new()
                     .set_title("Select Java Executable (./bin/java)")
-                    .pick_file()
-                {
-                    iflet_config!(c: &mut self.state, config, {
-                        config.java_override = Some(file.to_string_lossy().to_string());
-                    });
-                }
+                    .pick_file();
+                return Ok(Task::perform(f, |p| {
+                    if let Some(p) = p {
+                        EditInstanceMessage::BrowseJavaOverrideEnd(p.path().to_owned()).into()
+                    } else {
+                        Message::Nothing
+                    }
+                }));
+            }
+            EditInstanceMessage::BrowseJavaOverrideEnd(path) => {
+                iflet_config!(c: &mut self.state, config, {
+                    config.java_override = Some(path.to_string_lossy().to_string());
+                });
             }
             EditInstanceMessage::MemoryChanged(new_slider_value) => {
                 if let State::Launch(launch_menu) = &mut self.state
@@ -187,6 +194,7 @@ impl Launcher {
                 {
                     if path == REMOVE_JAR_NAME {
                         if let Some(jar) = &menu.config.custom_jar
+                            && !jar.is_empty()
                             && let Some(list) = &mut self.custom_jar
                         {
                             list.choices.retain(|n| *n != jar.name);
@@ -198,7 +206,17 @@ impl Launcher {
                             ));
                         }
                     } else if path == NONE_JAR_NAME {
-                        menu.config.custom_jar = None;
+                        if let Some(c) = &mut menu.config.custom_jar {
+                            c.name.clear();
+                        }
+                        if menu
+                            .config
+                            .custom_jar
+                            .as_ref()
+                            .is_some_and(|c| !c.autoset_main_class)
+                        {
+                            menu.config.custom_jar = None;
+                        }
                     } else if path == OPEN_FOLDER_JAR_NAME {
                         return Ok(Task::done(Message::CoreOpenPath(
                             LAUNCHER_DIR.join("custom_jars"),
@@ -227,6 +245,19 @@ impl Launcher {
                     menu.config.main_class_override = name;
                     if let Some(c) = &mut menu.config.custom_jar {
                         c.autoset_main_class = autos;
+                    } else if autos {
+                        let mut custom_jar = CustomJarConfig::new(String::new());
+                        custom_jar.autoset_main_class = true;
+                        menu.config.custom_jar = Some(custom_jar);
+                    }
+                    if !autos
+                        && menu
+                            .config
+                            .custom_jar
+                            .as_ref()
+                            .is_some_and(CustomJarConfig::is_empty)
+                    {
+                        menu.config.custom_jar = None;
                     }
                 }
             }
@@ -317,7 +348,11 @@ impl Launcher {
         let (sender, receiver) = std::sync::mpsc::channel();
         let bar = ProgressBar::with_recv(receiver);
         let instance = self.instance().clone();
-        self.state = State::Create(MenuCreateInstance::DownloadingInstance(bar, instance.kind));
+        self.state = State::Create(MenuCreateInstance::DownloadingInstance(
+            bar,
+            instance.kind,
+            crate::state::CreateInstanceLoader::default(),
+        ));
 
         Task::perform(
             ql_instances::repeat_stage(instance, stage, Some(sender)),
@@ -337,6 +372,7 @@ impl Launcher {
         if let State::Launch(menu) = &mut self.state
             && let Some(edit) = &mut menu.edit_instance
             && let Some(jar) = &edit.config.custom_jar
+            && !jar.is_empty()
             && !choices.contains(&jar.name)
         {
             self.autosave.remove(&AutoSaveKind::InstanceConfig);
@@ -458,7 +494,8 @@ impl EditInstanceMessage {
             EditInstanceMessage::RenameEdit(_) |
             EditInstanceMessage::RenameApply | // ?
             EditInstanceMessage::CustomJarLoaded(_) |
-            EditInstanceMessage::ConfigSaved(_) => false,
+            EditInstanceMessage::ConfigSaved(_) |
+            EditInstanceMessage::BrowseJavaOverrideStart => false,
 
             EditInstanceMessage::MemoryChanged(_) |
             EditInstanceMessage::MemoryInputChanged(_) |
@@ -475,7 +512,7 @@ impl EditInstanceMessage {
             EditInstanceMessage::WindowWidthChanged(_) |
             EditInstanceMessage::WindowHeightChanged(_) |
             EditInstanceMessage::CustomJarPathChanged(_) |
-            EditInstanceMessage::BrowseJavaOverride => true,
+            EditInstanceMessage::BrowseJavaOverrideEnd(_) => true,
         }
     }
 }

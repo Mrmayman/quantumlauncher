@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use iced::{
     Alignment, Length,
@@ -7,7 +7,10 @@ use iced::{
 use ql_core::{Instance, InstanceKind};
 
 use crate::{
-    config::sidebar::{FolderId, SidebarFolder, SidebarNode, SidebarNodeKind, SidebarSelection},
+    config::sidebar::{
+        FolderId, SidebarFolder, SidebarNode, SidebarNodeKind, SidebarSelection,
+        folder_is_expanded_in_search, node_included,
+    },
     icons,
     menu_renderer::{
         CTXI_SIZE, Element, FONT_MONO, ctx_button_icon, ctxbox, offset,
@@ -34,6 +37,12 @@ pub enum NodeMode {
     Dragged,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct NodeSearch<'a> {
+    pub query: &'a str,
+    pub expanded: &'a HashMap<FolderId, bool>,
+}
+
 impl NodeMode {
     fn get_space(self) -> widget::Space {
         widget::Space::with_width(match self {
@@ -46,8 +55,16 @@ impl NodeMode {
         self,
         inner: impl Into<Element<'a>>,
     ) -> widget::Button<'a, Message, LauncherTheme> {
+        self.get_button_styled(inner, StyleButton::FlatExtraDark)
+    }
+
+    fn get_button_styled<'a>(
+        self,
+        inner: impl Into<Element<'a>>,
+        style: StyleButton,
+    ) -> widget::Button<'a, Message, LauncherTheme> {
         widget::button(row![self.get_space(), inner.into()])
-            .style(|n: &LauncherTheme, status| n.style_button(status, StyleButton::FlatExtraDark))
+            .style(move |n: &LauncherTheme, status| n.style_button(status, style))
             .padding(0)
             .width(Length::Fill)
     }
@@ -59,10 +76,16 @@ impl Launcher {
         menu: &'a MenuLaunch,
         node: &'a SidebarNode,
         mode: NodeMode,
+        search: Option<NodeSearch<'a>>,
     ) -> Element<'a> {
         // Tbh should be careful about careless heap allocations
         let selection = SidebarSelection::from_node(node);
         let is_selected = self.node_is_instance_selected(node);
+        let is_highlighted = matches!(menu.modal, Some(LaunchModal::SSearch(_)))
+            && menu
+                .sidebar_search_highlight
+                .as_ref()
+                .is_some_and(|n| node == n);
 
         let show_drag_handle = !matches!(
             menu.modal,
@@ -71,9 +94,9 @@ impl Launcher {
 
         let button: Element = match &node.kind {
             SidebarNodeKind::Instance(kind) => {
-                self.get_node_instance(node, &selection, mode, is_selected, *kind)
+                self.get_node_instance(node, &selection, mode, is_selected, *kind, is_highlighted)
             }
-            SidebarNodeKind::Folder(f) => self.get_node_folder(node, &selection, mode, f),
+            SidebarNodeKind::Folder(f) => self.get_node_folder(node, &selection, mode, f, search),
         };
 
         widget::stack!(
@@ -92,12 +115,18 @@ impl Launcher {
         selection: &SidebarSelection,
         mode: NodeMode,
         folder: &'a SidebarFolder,
+        search: Option<NodeSearch<'a>>,
     ) -> Element<'a> {
         let State::Launch(menu) = &self.state else {
             return widget::Column::new().into();
         };
 
-        let view = Self::create_folder_view(node, folder);
+        let is_expanded = if let Some(search) = search {
+            folder_is_expanded_in_search(node, folder, search.query, search.expanded)
+        } else {
+            folder.is_expanded
+        };
+        let view = Self::create_folder_view(node, is_expanded);
 
         match mode {
             NodeMode::InTree(nesting) => {
@@ -120,9 +149,22 @@ impl Launcher {
                 };
 
                 column![inner]
-                    .push_maybe(folder.is_expanded.then(|| {
-                        widget::column(folder.children.iter().map(|node| {
-                            self.get_node_rendered(menu, node, NodeMode::InTree(nesting + 1))
+                    .push_maybe(is_expanded.then(|| {
+                        let include_all = search
+                            .is_some_and(|s| s.expanded.get(&folder.id).copied() == Some(true));
+                        widget::column(folder.children.iter().filter_map(|node| {
+                            if let Some(s) = search
+                                && !include_all
+                                && !node_included(node, s.query)
+                            {
+                                return None;
+                            }
+                            Some(self.get_node_rendered(
+                                menu,
+                                node,
+                                NodeMode::InTree(nesting + 1),
+                                search,
+                            ))
                         }))
                     }))
                     .into()
@@ -138,6 +180,7 @@ impl Launcher {
         mode: NodeMode,
         is_selected: bool,
         kind: InstanceKind,
+        is_highlighted: bool,
     ) -> Element<'a> {
         let State::Launch(menu) = &self.state else {
             return widget::Column::new().into();
@@ -158,12 +201,21 @@ impl Launcher {
         ));
 
         match mode {
-            NodeMode::InTree(_) => mode
-                .get_button(view.push_maybe(drag_drop_receiver(menu, selection, node)))
+            NodeMode::InTree(_) => {
+                let style = if is_highlighted {
+                    StyleButton::FlatDark
+                } else {
+                    StyleButton::FlatExtraDark
+                };
+                mode.get_button_styled(
+                    view.push_maybe(drag_drop_receiver(menu, selection, node)),
+                    style,
+                )
                 .on_press_maybe((!is_selected).then(|| {
                     MainMenuMessage::InstanceSelected(Instance::new(&node.name, kind)).into()
                 }))
-                .into(),
+                .into()
+            }
             NodeMode::Dragged => drag_tooltip(row![mode.get_space(), view]).into(),
         }
     }
@@ -200,7 +252,7 @@ impl Launcher {
                 .as_ref()
                 .and_then(|n| n.get_node(being_dragged))
             {
-                let node = self.get_node_rendered(menu, node, NodeMode::Dragged);
+                let node = self.get_node_rendered(menu, node, NodeMode::Dragged, None);
                 let (x, y) = self.window_state.mouse_pos;
                 let (winwidth, winheight) = self.window_state.size;
                 Some(offset(
@@ -273,9 +325,9 @@ impl Launcher {
 
     fn create_folder_view<'a>(
         node: &'a SidebarNode,
-        folder: &SidebarFolder,
+        is_expanded: bool,
     ) -> widget::Stack<'a, Message, LauncherTheme> {
-        let text = if folder.is_expanded {
+        let text = if is_expanded {
             widget::text(&*node.name)
         } else {
             widget::text!("{}...", node.name)
@@ -291,7 +343,7 @@ impl Launcher {
                 fill_mode: widget::rule::FillMode::Full,
             });
 
-        let expand_sign = widget::text(if folder.is_expanded { "- " } else { "+ " })
+        let expand_sign = widget::text(if is_expanded { "- " } else { "+ " })
             .font(FONT_MONO)
             .size(14)
             .style(move |t: &LauncherTheme| t.style_text(Color::Light));

@@ -4,20 +4,42 @@ use crate::{
     JsonDownloadError, download,
     json::{V_1_12_2, V_A_1_0_15},
 };
-use cfg_if::cfg_if;
 use chrono::DateTime;
 use serde::Deserialize;
 
 static MANIFEST: LazyLock<tokio::sync::RwLock<Option<Manifest>>> =
     LazyLock::new(|| tokio::sync::RwLock::new(None));
 
-const BETTERJSONS_BORKED: &[(&str, &str)] = &[
-    ("26.2-pre1", "26.2-pre-1"),
+pub(super) const BETTERJSONS_BORKED: &[(&str, &str)] = &[
+    ("26.2-pre1", "26.2-pre-1"), // Broken due to launchwrapper main class instead of main
+    // ------------
+    // Broken because they bundle LWJGL 3.3.3 instead of 3.4.1
     ("26.1-snap11", "26.1-snapshot-11"),
     ("26.1-snap10", "26.1-snapshot-10"),
     ("26.1-snap9", "26.1-snapshot-9"),
     ("26.1-snap8", "26.1-snapshot-8"),
+    // ------------
 ];
+
+const SNAPSHOT_PREFIXES: &[&str] = &[
+    "26.1-snap",
+    "18w",
+    "19w",
+    "20w",
+    "21w",
+    "22w",
+    "23w",
+    "24w",
+    "25w",
+];
+
+const APRIL_FOOLS: &[&str] = &[
+    "3D Shareware v1.34",
+    "20w14infinite",
+    "22w13oneblockatatime",
+    "25w14craftmine",
+];
+const APRIL_FOOLS_PREFIXES: &[&str] = &["23w13a_or_b", "24w14potato", "1.RV"];
 
 /// An official Minecraft version manifest
 /// (list of all versions and their download links)
@@ -31,17 +53,11 @@ impl Manifest {
     /// Downloads a complete manifest by combining:
     /// - A *curated, but outdated* manifest
     ///   ([BetterJSONs](https://mcphackers.org/BetterJSONs/version_manifest_v2.json)).
-    /// - An *up-to-date but unpolished* manifest:
-    ///   Platform-dependent URLs (see below)
+    /// - An *up-to-date but unpolished* manifest: <https://launchermeta.mojang.com/mc/game/version_manifest_v2.json>
     ///
     /// This ensures a consistent, high-quality manifest by preserving curated data
     /// for older versions (up to `1.21.11`) and appending newer versions
     /// from the official or forked manifests.
-    ///
-    /// # Platform-specific URLs
-    /// - ARM64 linux: <https://raw.githubusercontent.com/theofficialgman/piston-meta-arm64/refs/heads/main/mc/game/version_manifest_v2.json>
-    /// - ARM32 linux: <https://raw.githubusercontent.com/theofficialgman/piston-meta-arm32/refs/heads/main/mc/game/version_manifest_v2.json>
-    /// - Other platforms: <https://launchermeta.mojang.com/mc/game/version_manifest_v2.json>
     ///
     /// # Errors
     /// Returns an error if either file cannot be downloaded or parsed into JSON.
@@ -56,22 +72,12 @@ impl Manifest {
 
     #[allow(unused)]
     async fn load() -> Result<Manifest, JsonDownloadError> {
-        const ARM64: &str = "https://raw.githubusercontent.com/theofficialgman/piston-meta-arm64/refs/heads/main/mc/game/version_manifest_v2.json";
-        const ARM32: &str = "https://raw.githubusercontent.com/theofficialgman/piston-meta-arm32/refs/heads/main/mc/game/version_manifest_v2.json";
-
         // An out-of-date but curated manifest
         const OLDER_VERSIONS_JSON: &str =
             "https://mcphackers.org/BetterJSONs/version_manifest_v2.json";
-
         // An up-to-date manifest that lacks some fixes/polish
-        cfg_if!(if #[cfg(feature = "simulate_linux_arm64")] { use ARM64 as NEWER_VERSIONS_JSON;
-        } else if #[cfg(feature = "simulate_linux_arm32")] { use ARM32 as NEWER_VERSIONS_JSON;
-        } else if #[cfg(all(target_os = "linux", target_arch = "aarch64"))] { use ARM64 as NEWER_VERSIONS_JSON;
-        } else if #[cfg(all(target_os = "linux", target_arch = "arm"))] { use ARM32 as NEWER_VERSIONS_JSON;
-        } else {
-            const NEWER_VERSIONS_JSON: &str =
-                "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
-        });
+        const NEWER_VERSIONS_JSON: &str =
+            "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
 
         let old = download(OLDER_VERSIONS_JSON).uncached();
         let new = download(NEWER_VERSIONS_JSON).uncached();
@@ -85,6 +91,23 @@ impl Manifest {
             let is_already_lwjgl3 = n.releaseTime > last_lwjgl2;
             !(n.id.ends_with("-lwjgl3") && is_already_lwjgl3)
         });
+
+        // BetterJSONs doesn't label their versions properly
+        for version in &mut older_manifest.versions {
+            // This exact order of transformation is important
+            if APRIL_FOOLS.contains(&version.id.as_str())
+                || APRIL_FOOLS_PREFIXES
+                    .iter()
+                    .any(|n| version.id.starts_with(n))
+            {
+                version.r#type = "april-fools".to_owned();
+            } else if version.id.contains("-pre")
+                || version.id.contains("-rc")
+                || SNAPSHOT_PREFIXES.iter().any(|n| version.id.starts_with(n))
+            {
+                version.r#type = "snapshot".to_owned();
+            }
+        }
 
         for &(borked, working) in BETTERJSONS_BORKED {
             let Some(working_version) = newer_manifest.find_name(working).cloned() else {

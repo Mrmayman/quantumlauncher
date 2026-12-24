@@ -14,8 +14,18 @@ use tokio::fs;
 
 use super::{DownloadError, GameDownloader};
 
-const MACOS_X64_LWJGL_294: &str = "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-osx.jar";
-const MACOS_ARM_LWJGL_294: &str = "https://github.com/Dungeons-Guide/lwjgl/releases/download/2.9.4-20150209-mmachina.2-syeyoung.1/lwjgl-platform-2.9.4-nightly-20150209-natives-osx-arm64.jar";
+mod macos_lwjgl {
+    pub const OLD_BIN_1: &str = "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-osx.jar";
+    pub const OLD_BIN_2: &str = "https://github.com/MinecraftMachina/lwjgl/releases/download/2.9.4-20150209-mmachina.2/lwjgl-platform-2.9.4-nightly-20150209-natives-osx.jar";
+
+    #[cfg(any(target_arch = "aarch64", feature = "simulate_macos_arm64"))]
+    pub const LWJGL_BIN: &str = "https://github.com/Mrmayman/lwjgl/releases/download/macos-1/lwjgl2.9_natives_macOS_aarch64.zip";
+    #[cfg(not(any(target_arch = "aarch64", feature = "simulate_macos_arm64")))]
+    pub const LWJGL_BIN: &str = "https://github.com/Mrmayman/lwjgl/releases/download/macos-1/lwjgl2.9_natives_macOS_x86_64.zip";
+
+    #[cfg(target_os = "macos")]
+    pub const LWJGL_JAR: &str = "https://github.com/Mrmayman/lwjgl/releases/download/macos-1/lwjgl-2.9.4+legacyfabric.18.jar";
+}
 
 impl GameDownloader {
     pub async fn download_libraries(&mut self) -> Result<(), DownloadError> {
@@ -116,7 +126,7 @@ impl GameDownloader {
                 .await?;
         }
 
-        // 2. Download and extract the native classifier (lwjgl2 / theofficialgman).
+        // 2. Download and extract the native classifier (lwjgl2).
         if let Some(url) = library.get_native_url() {
             self.download_native_classifier(url).await?;
         }
@@ -152,10 +162,24 @@ impl GameDownloader {
     ) -> Result<Vec<u8>, DownloadError> {
         let lib_file_path = libraries_dir.join(PathBuf::from(artifact.get_path()));
 
+        let mut url = artifact.url.clone();
+        patch_url(&mut url);
+
+        let expected_size = artifact.expected_size();
         if self.force_library_redownload {
-            ql_core::libraries::redownload_library_file(&artifact.url, &lib_file_path).await?;
+            ql_core::libraries::redownload_library_file_with_size(
+                &url,
+                &lib_file_path,
+                expected_size,
+            )
+            .await?;
         } else {
-            ql_core::libraries::download_library_file(&artifact.url, &lib_file_path).await?;
+            ql_core::libraries::download_library_file_with_size(
+                &url,
+                &lib_file_path,
+                expected_size,
+            )
+            .await?;
         }
 
         Ok(fs::read(&lib_file_path).await.path(lib_file_path)?)
@@ -174,28 +198,7 @@ impl GameDownloader {
     }
 
     async fn extract_file(&self, mut url: String) -> Result<(), DownloadError> {
-        if url
-            == "https://github.com/theofficialgman/lwjgl3-binaries-arm64/raw/lwjgl-3.1.6/lwjgl-jemalloc-natives-linux.jar"
-        {
-            "https://github.com/theofficialgman/lwjgl3-binaries-arm64/raw/lwjgl-3.1.6/lwjgl-jemalloc-patched-natives-linux-arm64.jar".clone_into(&mut url);
-        }
-        if (cfg!(target_arch = "aarch64") && url == MACOS_X64_LWJGL_294)
-            || url
-                == "https://github.com/MinecraftMachina/lwjgl/releases/download/2.9.4-20150209-mmachina.2/lwjgl-platform-2.9.4-nightly-20150209-natives-osx.jar"
-        {
-            MACOS_ARM_LWJGL_294.clone_into(&mut url);
-        }
-
-        #[cfg(any(
-            feature = "simulate_linux_arm64",
-            all(target_os = "linux", target_arch = "aarch64")
-        ))]
-        if url.ends_with("lwjgl-core-natives-linux.jar") {
-            url = url.replace(
-                "lwjgl-core-natives-linux.jar",
-                "lwjgl-natives-linux-arm64.jar",
-            );
-        }
+        patch_url(&mut url);
 
         if !self
             .already_downloaded_natives
@@ -257,9 +260,13 @@ impl GameDownloader {
                     name.bright_black()
                 );
 
-                if let Err(err) =
-                    file_utils::extract_zip_archive(Cursor::new(jar_file), &natives_path, true)
-                        .await
+                if let Err(err) = file_utils::extract_zip_archive_filtered(
+                    Cursor::new(jar_file),
+                    &natives_path,
+                    true,
+                    move |p| !p.starts_with("META-INF"),
+                )
+                .await
                 {
                     err!("Couldn't extract main jar: {err}");
                 }
@@ -274,10 +281,58 @@ impl GameDownloader {
                 "3: based on name".yellow(),
                 name.bright_black()
             );
-            self.extract_file(artifact.url.clone()).await?;
+            let mut url = artifact.url.clone();
+            patch_url(&mut url);
+
+            if self
+                .already_downloaded_natives
+                .lock()
+                .await
+                .insert(url.clone())
+            {
+                file_utils::extract_zip_archive_filtered(
+                    Cursor::new(jar_file),
+                    &natives_path,
+                    true,
+                    move |p| !p.starts_with("META-INF"),
+                )
+                .await
+                .map_err(|n| DownloadError::NativesExtractError(n, url))?;
+            }
         }
 
         Ok(())
+    }
+}
+
+/// Rewrites known-broken or platform-specific library URLs to working mirrors.
+fn patch_url(url: &mut String) {
+    if *url
+        == "https://github.com/theofficialgman/lwjgl3-binaries-arm64/raw/lwjgl-3.1.6/lwjgl-jemalloc-natives-linux.jar"
+    {
+        "https://github.com/theofficialgman/lwjgl3-binaries-arm64/raw/lwjgl-3.1.6/lwjgl-jemalloc-patched-natives-linux-arm64.jar".clone_into(url);
+    }
+
+    // macOS lwjgl2: use the patched lwjgl2 fork natives (both x86_64 and aarch64).
+    if *url == macos_lwjgl::OLD_BIN_1 || *url == macos_lwjgl::OLD_BIN_2 {
+        macos_lwjgl::LWJGL_BIN.clone_into(url);
+    }
+    #[cfg(target_os = "macos")]
+    if *url
+        == "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar"
+    {
+        macos_lwjgl::LWJGL_JAR.clone_into(url);
+    }
+
+    #[cfg(any(
+        feature = "simulate_linux_arm64",
+        all(target_os = "linux", target_arch = "aarch64")
+    ))]
+    if url.ends_with("lwjgl-core-natives-linux.jar") {
+        *url = url.replace(
+            "lwjgl-core-natives-linux.jar",
+            "lwjgl-natives-linux-arm64.jar",
+        );
     }
 }
 

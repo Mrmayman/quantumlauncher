@@ -28,26 +28,55 @@ pub fn get_libraries_dir() -> PathBuf {
 /// - Downloads to a temporary file and atomically renames it into place, so
 ///   an interrupted download never leaves a corrupt library behind.
 pub async fn download_library_file(url: &str, dest: &Path) -> Result<(), DownloadFileError> {
-    download_library_file_inner(url, dest, false).await
+    download_library_file_inner(url, dest, None, false).await
+}
+
+pub async fn download_library_file_with_size(
+    url: &str,
+    dest: &Path,
+    expected_size: Option<u64>,
+) -> Result<(), DownloadFileError> {
+    download_library_file_inner(url, dest, expected_size, false).await
 }
 
 /// Like [`download_library_file`], but always downloads the file, even if it
 /// already exists. Used by "Reinstall Libraries".
 pub async fn redownload_library_file(url: &str, dest: &Path) -> Result<(), DownloadFileError> {
-    download_library_file_inner(url, dest, true).await
+    download_library_file_inner(url, dest, None, true).await
+}
+
+pub async fn redownload_library_file_with_size(
+    url: &str,
+    dest: &Path,
+    expected_size: Option<u64>,
+) -> Result<(), DownloadFileError> {
+    download_library_file_inner(url, dest, expected_size, true).await
+}
+
+async fn is_valid_existing(dest: &Path, expected_size: Option<u64>) -> bool {
+    if !exists(dest).await {
+        return false;
+    }
+    if let Some(expected) = expected_size {
+        match tokio::fs::metadata(dest).await {
+            Ok(meta) => meta.len() == expected,
+            Err(_) => false,
+        }
+    } else {
+        true
+    }
 }
 
 async fn download_library_file_inner(
     url: &str,
     dest: &Path,
+    expected_size: Option<u64>,
     force: bool,
 ) -> Result<(), DownloadFileError> {
-    if !force && exists(dest).await {
+    if !force && is_valid_existing(dest, expected_size).await {
         return Ok(());
     }
 
-    // Serialize downloads of the same file within this process. If another
-    // task is already downloading it, this waits for that download to finish.
     let lock = {
         let mut in_flight = IN_FLIGHT.lock().await;
         in_flight
@@ -56,10 +85,8 @@ async fn download_library_file_inner(
             .clone()
     };
 
-    let result = download_locked(url, dest, force, &lock).await;
+    let result = download_locked(url, dest, expected_size, force, &lock).await;
 
-    // Drop our reference before checking whether anyone else still needs the
-    // entry, so an idle entry can be cleaned up.
     drop(lock);
     let mut in_flight = IN_FLIGHT.lock().await;
     if let Some(entry) = in_flight.get(dest)
@@ -74,13 +101,13 @@ async fn download_library_file_inner(
 async fn download_locked(
     url: &str,
     dest: &Path,
+    expected_size: Option<u64>,
     force: bool,
     lock: &Mutex<()>,
 ) -> Result<(), DownloadFileError> {
     let _guard = lock.lock().await;
 
-    // Another task may have downloaded it while we were waiting.
-    if !force && exists(dest).await {
+    if !force && is_valid_existing(dest, expected_size).await {
         return Ok(());
     }
 
@@ -94,10 +121,13 @@ async fn download_locked(
     tokio::fs::create_dir_all(parent).await.path(parent)?;
 
     let temp = temp_path(dest);
-    // Remove leftovers from a previous interrupted download.
     _ = tokio::fs::remove_file(&temp).await;
 
-    if let Err(err) = download(url).uncached().path(&temp).await {
+    if let Err(err) = download(url)
+        .uncached()
+        .path_with_size(&temp, expected_size)
+        .await
+    {
         _ = tokio::fs::remove_file(&temp).await;
         return Err(err);
     }

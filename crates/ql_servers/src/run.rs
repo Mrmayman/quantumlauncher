@@ -123,27 +123,29 @@ impl ServerLauncher {
     }
 
     async fn get_server_jar(&self) -> Result<PathBuf, ServerError> {
-        Ok(if let Some(custom_jar) = &self.config.custom_jar {
+        if let Some(custom_jar) = &self.config.custom_jar
+            && !custom_jar.is_empty()
+        {
             // Should I prioritize Fabric/Forge/Paper over a custom JAR?
-            PathBuf::from(&custom_jar.name)
-        } else {
-            let regular = self.dir.join("server.jar");
-            match self.config.mod_type {
-                Loader::Fabric | Loader::Quilt => self.dir.join("fabric-server-launch.jar"),
-                Loader::Forge => find_forge_shim_file(&self.dir)
-                    .await
-                    .ok_or(ServerError::NoForgeShimFound)?,
-                Loader::Paper => self.dir.join("paper_server.jar"),
-                Loader::OptiFine => {
-                    debug_assert!(false, "Optifine can't run on servers");
-                    regular
-                }
-                Loader::NeoForge
-                | Loader::Vanilla
-                | Loader::Liteloader
-                | Loader::Modloader
-                | Loader::Rift => regular,
+            return Ok(PathBuf::from(&custom_jar.name));
+        }
+
+        let regular = self.dir.join("server.jar");
+        Ok(match self.config.mod_type {
+            Loader::Fabric | Loader::Quilt => self.dir.join("fabric-server-launch.jar"),
+            Loader::Forge => find_forge_shim_file(&self.dir)
+                .await
+                .ok_or(ServerError::NoForgeShimFound)?,
+            Loader::Paper => self.dir.join("paper_server.jar"),
+            Loader::OptiFine => {
+                debug_assert!(false, "Optifine can't run on servers");
+                regular
             }
+            Loader::NeoForge
+            | Loader::Vanilla
+            | Loader::Liteloader
+            | Loader::Modloader
+            | Loader::Rift => regular,
         })
     }
 

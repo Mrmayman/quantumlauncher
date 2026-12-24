@@ -7,12 +7,16 @@ use futures::StreamExt;
 use http_cache_reqwest::{CACacheManager, Cache, CacheMode, HttpCache, HttpCacheOptions};
 use reqwest::Client;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
+use tokio::io::AsyncWriteExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    DownloadFileError, IntoIoError, IntoJsonError, JsonDownloadError, LAUNCHER_CACHE_DIR,
-    RequestError, retry,
+    DownloadFileError, IntoIoError, IntoJsonError, IoError, JsonDownloadError, LAUNCHER_CACHE_DIR,
+    RETRY_LIMIT, RequestError, retry,
 };
+
+pub const QL_USER_AGENT: &str =
+    "Mrmayman/quantumlauncher (https://mrmayman.github.io/quantumlauncher)";
 
 pub static CLIENT: OnceLock<ClientWithMiddleware> = OnceLock::new();
 pub static CLIENT_UNCACHED: LazyLock<Client> = LazyLock::new(Client::new);
@@ -37,10 +41,7 @@ macro_rules! populate_agent {
         match $self.user_agent {
             UserAgentKind::None => {}
             UserAgentKind::Ql => {
-                $get = $get.header(
-                    "User-Agent",
-                    "Mrmayman/quantumlauncher (https://mrmayman.github.io/quantumlauncher)",
-                );
+                $get = $get.header("User-Agent", QL_USER_AGENT);
             }
             UserAgentKind::Spoofed => {
                 $get = $get.header(
@@ -87,7 +88,6 @@ impl DownloadRequest<'_> {
             populate_agent!(self, get);
             get.send().await?
         };
-
         check_for_success(&response)?;
         Ok(response)
     }
@@ -98,6 +98,46 @@ impl DownloadRequest<'_> {
             Ok(response.bytes().await?.to_vec())
         })
         .await
+    }
+
+    pub async fn bytes_with_progress(
+        &self,
+        mut progress: impl FnMut(f32),
+    ) -> Result<Vec<u8>, RequestError> {
+        for attempt in 0..=RETRY_LIMIT {
+            let result = async {
+                progress(0.0);
+                let response = self.send().await?;
+                let total = response.content_length();
+
+                let mut stream = response.bytes_stream();
+                let mut bytes = Vec::new();
+                let mut downloaded = 0u64;
+
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk?;
+                    downloaded += chunk.len() as u64;
+                    bytes.extend_from_slice(&chunk);
+
+                    if let Some(total) = total.filter(|&n| n > 0) {
+                        let percentage =
+                            (downloaded as f64 / total as f64 * 100.0).min(100.0) as f32;
+
+                        progress(percentage);
+                    }
+                }
+
+                progress(100.0);
+                Ok(bytes)
+            }
+            .await;
+
+            if result.is_ok() || attempt == RETRY_LIMIT {
+                return result;
+            }
+        }
+
+        unreachable!()
     }
 
     pub async fn string(&self) -> Result<String, RequestError> {
@@ -127,6 +167,14 @@ impl DownloadRequest<'_> {
     /// - Redirect loop detected
     /// - Redirect limit exhausted.
     pub async fn path(&self, path: impl AsRef<std::path::Path>) -> Result<(), DownloadFileError> {
+        self.path_with_size(path, None).await
+    }
+
+    pub async fn path_with_size(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        expected_size: Option<u64>,
+    ) -> Result<(), DownloadFileError> {
         retry(|| async {
             let response = self.send().await?;
 
@@ -143,16 +191,102 @@ impl DownloadRequest<'_> {
             }
 
             let mut file = tokio::fs::File::create(&path).await.path(path)?;
-            tokio::io::copy(&mut stream, &mut file)
+            let copied = tokio::io::copy(&mut stream, &mut file)
                 .await
-                .map_err(|error| crate::IoError::FromUrl {
+                .map_err(|error| IoError::FromUrl {
                     error,
                     path: path.to_owned(),
                     url: self.url.to_owned(),
                 })?;
+
+            file.flush().await.map_err(|error| IoError::FromUrl {
+                error,
+                path: path.to_owned(),
+                url: self.url.to_owned(),
+            })?;
+
+            if let Some(expected) = expected_size
+                && copied != expected
+            {
+                return Err(IoError::FromUrl {
+                    error: std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!("downloaded {copied} bytes, expected {expected} bytes"),
+                    ),
+                    path: path.to_owned(),
+                    url: self.url.to_owned(),
+                }
+                .into());
+            }
+
             Ok(())
         })
         .await
+    }
+
+    /// Downloads a file directly to the specified path, reporting progress
+    /// as a percentage from 0.0 to 100.0.
+    pub async fn path_with_progress(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        mut progress: impl FnMut(f32),
+    ) -> Result<(), DownloadFileError> {
+        let path = path.as_ref();
+
+        for attempt in 0..=RETRY_LIMIT {
+            let result = async {
+                progress(0.0);
+                let response = self.send().await?;
+                let total = response.content_length();
+
+                if let Some(parent) = path.parent()
+                    && !parent.is_dir()
+                {
+                    tokio::fs::create_dir_all(parent).await.path(parent)?;
+                }
+
+                let mut file = tokio::fs::File::create(path).await.path(path)?;
+
+                let mut stream = response.bytes_stream();
+                let mut downloaded = 0u64;
+
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk.map_err(RequestError::ReqwestError)?;
+                    downloaded += chunk.len() as u64;
+
+                    tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+                        .await
+                        .map_err(|error| crate::IoError::FromUrl {
+                            error,
+                            path: path.to_owned(),
+                            url: self.url.to_owned(),
+                        })?;
+
+                    if let Some(total) = total.filter(|&n| n > 0) {
+                        let percentage =
+                            (downloaded as f64 / total as f64 * 100.0).min(100.0) as f32;
+
+                        progress(percentage);
+                    }
+                }
+
+                file.flush().await.map_err(|error| IoError::FromUrl {
+                    error,
+                    path: path.to_owned(),
+                    url: self.url.to_owned(),
+                })?;
+
+                progress(100.0);
+                Ok(())
+            }
+            .await;
+
+            if result.is_ok() || attempt == RETRY_LIMIT {
+                return result;
+            }
+        }
+
+        unreachable!()
     }
 }
 

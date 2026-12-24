@@ -121,7 +121,7 @@ jobs:
         run: |
           set -xe
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.event.inputs.create_release }}" == "false" ]]; then
-            echo "profile=release-test" >> $GITHUB_OUTPUT
+            echo "profile=release-dbg" >> $GITHUB_OUTPUT
           else
             echo "profile=release" >> $GITHUB_OUTPUT
           fi
