@@ -12,6 +12,7 @@ static MANIFEST: LazyLock<tokio::sync::RwLock<Option<Manifest>>> =
 
 const BETTERJSONS_BORKED: &[(&str, &str)] = &[
     ("26.2-pre1", "26.2-pre-1"),
+    ("26.1-pre1", "26.1-pre-1"),
     ("26.1-snap11", "26.1-snapshot-11"),
     ("26.1-snap10", "26.1-snapshot-10"),
     ("26.1-snap9", "26.1-snapshot-9"),
@@ -123,17 +124,29 @@ impl Manifest {
             );
         }
 
-        let l1 = &older_manifest.latest.release;
-        let l2 = &newer_manifest.latest.release;
-        if let Some(ver1) = older_manifest.find_name(l1)
-            && let Some(ver2) = newer_manifest.find_name(l2)
-            && ver1.releaseTime < ver2.releaseTime
-            && older_manifest.find_name(l2).is_some()
-        {
-            older_manifest.latest.release = l2.clone();
-        }
+        older_manifest.fix_latest_release(&newer_manifest.latest.release);
 
         Ok(older_manifest)
+    }
+
+    /// Makes sure `latest.release` points to a version that's in the list.
+    ///
+    /// BetterJSONs may use names like `26.3-lwjgl3` there,
+    /// which are filtered out of the list in [`Manifest::load`].
+    fn fix_latest_release(&mut self, official: &str) {
+        let current = &self.latest.release;
+        let fixed = [
+            official,
+            current,
+            current.strip_suffix("-lwjgl3").unwrap_or(current),
+        ]
+        .into_iter()
+        .find(|n| self.find_name(n).is_some())
+        .map(str::to_owned);
+
+        if let Some(fixed) = fixed {
+            self.latest.release = fixed;
+        }
     }
 
     /// Looks up a version by its name.
@@ -220,5 +233,44 @@ fn take_versions_newer_than(
         vec[..pos].to_vec()
     } else {
         vec.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn latest_release(latest: &str, versions: &[&str], official: &str) -> Option<String> {
+        let mut manifest = Manifest {
+            latest: Latest {
+                release: latest.to_owned(),
+            },
+            versions: versions
+                .iter()
+                .map(|id| ManifestVersion {
+                    id: (*id).to_owned(),
+                    r#type: "release".to_owned(),
+                    url: String::new(),
+                    releaseTime: DateTime::parse_from_rfc3339(V_1_12_2).unwrap(),
+                })
+                .collect(),
+        };
+        manifest.fix_latest_release(official);
+        manifest.get_latest_release().map(|n| n.id.clone())
+    }
+
+    #[test]
+    fn latest_release_is_in_list() {
+        // A snapshot being first in the list shouldn't matter
+        let versions = &["26.5-snapshot-1", "26.4.1", "26.4-snap5", "26.3"];
+        assert_eq!(
+            latest_release("26.3-lwjgl3", versions, "26.4.1").as_deref(),
+            Some("26.4.1")
+        );
+        // Official one isn't in the list
+        assert_eq!(
+            latest_release("26.3-lwjgl3", versions, "26.6").as_deref(),
+            Some("26.3")
+        );
     }
 }

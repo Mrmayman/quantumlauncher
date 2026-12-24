@@ -169,8 +169,6 @@ impl VersionDetails {
         all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm"))
     ))]
     fn fix_linux_arm_natives(&mut self) {
-        use crate::json::V_LAST_LINUX_ARM;
-
         let substr = if cfg!(feature = "simulate_linux_arm64") {
             "linux-arm64"
         } else if cfg!(feature = "simulate_linux_arm32") {
@@ -180,10 +178,6 @@ impl VersionDetails {
         } else {
             "linux-arm32"
         };
-
-        if self.is_before_or_eq(V_LAST_LINUX_ARM) {
-            return;
-        }
 
         if self
             .libraries
