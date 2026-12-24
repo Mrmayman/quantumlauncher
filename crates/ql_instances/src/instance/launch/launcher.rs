@@ -553,7 +553,7 @@ impl GameLauncher {
                 self.config
                     .main_class_override
                     .clone()
-                    .filter(|n| !n.is_empty())
+                    .filter(|n| !n.trim().is_empty())
             })
     }
 

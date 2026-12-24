@@ -194,6 +194,7 @@ impl Launcher {
                 {
                     if path == REMOVE_JAR_NAME {
                         if let Some(jar) = &menu.config.custom_jar
+                            && !jar.is_empty()
                             && let Some(list) = &mut self.custom_jar
                         {
                             list.choices.retain(|n| *n != jar.name);
@@ -205,7 +206,17 @@ impl Launcher {
                             ));
                         }
                     } else if path == NONE_JAR_NAME {
-                        menu.config.custom_jar = None;
+                        if let Some(c) = &mut menu.config.custom_jar {
+                            c.name.clear();
+                        }
+                        if menu
+                            .config
+                            .custom_jar
+                            .as_ref()
+                            .is_some_and(|c| !c.autoset_main_class)
+                        {
+                            menu.config.custom_jar = None;
+                        }
                     } else if path == OPEN_FOLDER_JAR_NAME {
                         return Ok(Task::done(Message::CoreOpenPath(
                             LAUNCHER_DIR.join("custom_jars"),
@@ -234,6 +245,19 @@ impl Launcher {
                     menu.config.main_class_override = name;
                     if let Some(c) = &mut menu.config.custom_jar {
                         c.autoset_main_class = autos;
+                    } else if autos {
+                        let mut custom_jar = CustomJarConfig::new(String::new());
+                        custom_jar.autoset_main_class = true;
+                        menu.config.custom_jar = Some(custom_jar);
+                    }
+                    if !autos
+                        && menu
+                            .config
+                            .custom_jar
+                            .as_ref()
+                            .is_some_and(CustomJarConfig::is_empty)
+                    {
+                        menu.config.custom_jar = None;
                     }
                 }
             }
@@ -348,6 +372,7 @@ impl Launcher {
         if let State::Launch(menu) = &mut self.state
             && let Some(edit) = &mut menu.edit_instance
             && let Some(jar) = &edit.config.custom_jar
+            && !jar.is_empty()
             && !choices.contains(&jar.name)
         {
             self.autosave.remove(&AutoSaveKind::InstanceConfig);

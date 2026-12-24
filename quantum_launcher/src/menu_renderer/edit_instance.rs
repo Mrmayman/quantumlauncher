@@ -384,6 +384,7 @@ Heavy modpacks / High settings: 4-8 GB+"
                     self.config
                         .custom_jar
                         .as_ref()
+                        .filter(|n| !n.is_empty())
                         .map_or_else(|| NONE_JAR_NAME.to_owned(), |n| n.name.clone()),
                 ),
                 |t| EditInstanceMessage::CustomJarPathChanged(t).into(),

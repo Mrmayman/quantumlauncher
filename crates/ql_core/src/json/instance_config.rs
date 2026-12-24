@@ -291,7 +291,7 @@ impl InstanceConfigJson {
             .or(self
                 .main_class_override
                 .as_ref()
-                .is_some_and(|n| !n.is_empty())
+                .is_some_and(|n| !n.trim().is_empty())
                 .then_some(MainClassMode::Custom))
     }
 
@@ -462,6 +462,12 @@ impl CustomJarConfig {
             autoset_main_class: false,
             _extra: HashMap::new(),
         }
+    }
+
+    /// Returns `true` if no custom jar is selected (empty name).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.name.trim().is_empty()
     }
 }
 
