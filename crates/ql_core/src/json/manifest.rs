@@ -4,7 +4,6 @@ use crate::{
     JsonDownloadError, download,
     json::{V_1_12_2, V_A_1_0_15},
 };
-use cfg_if::cfg_if;
 use chrono::DateTime;
 use serde::Deserialize;
 
@@ -51,17 +50,11 @@ impl Manifest {
     /// Downloads a complete manifest by combining:
     /// - A *curated, but outdated* manifest
     ///   ([BetterJSONs](https://mcphackers.org/BetterJSONs/version_manifest_v2.json)).
-    /// - An *up-to-date but unpolished* manifest:
-    ///   Platform-dependent URLs (see below)
+    /// - An *up-to-date but unpolished* manifest: <https://launchermeta.mojang.com/mc/game/version_manifest_v2.json>
     ///
     /// This ensures a consistent, high-quality manifest by preserving curated data
     /// for older versions (up to `1.21.11`) and appending newer versions
     /// from the official or forked manifests.
-    ///
-    /// # Platform-specific URLs
-    /// - ARM64 linux: <https://raw.githubusercontent.com/theofficialgman/piston-meta-arm64/refs/heads/main/mc/game/version_manifest_v2.json>
-    /// - ARM32 linux: <https://raw.githubusercontent.com/theofficialgman/piston-meta-arm32/refs/heads/main/mc/game/version_manifest_v2.json>
-    /// - Other platforms: <https://launchermeta.mojang.com/mc/game/version_manifest_v2.json>
     ///
     /// # Errors
     /// Returns an error if either file cannot be downloaded or parsed into JSON.
@@ -76,22 +69,12 @@ impl Manifest {
 
     #[allow(unused)]
     async fn load() -> Result<Manifest, JsonDownloadError> {
-        const ARM64: &str = "https://raw.githubusercontent.com/theofficialgman/piston-meta-arm64/refs/heads/main/mc/game/version_manifest_v2.json";
-        const ARM32: &str = "https://raw.githubusercontent.com/theofficialgman/piston-meta-arm32/refs/heads/main/mc/game/version_manifest_v2.json";
-
         // An out-of-date but curated manifest
         const OLDER_VERSIONS_JSON: &str =
             "https://mcphackers.org/BetterJSONs/version_manifest_v2.json";
-
         // An up-to-date manifest that lacks some fixes/polish
-        cfg_if!(if #[cfg(feature = "simulate_linux_arm64")] { use ARM64 as NEWER_VERSIONS_JSON;
-        } else if #[cfg(feature = "simulate_linux_arm32")] { use ARM32 as NEWER_VERSIONS_JSON;
-        } else if #[cfg(all(target_os = "linux", target_arch = "aarch64"))] { use ARM64 as NEWER_VERSIONS_JSON;
-        } else if #[cfg(all(target_os = "linux", target_arch = "arm"))] { use ARM32 as NEWER_VERSIONS_JSON;
-        } else {
-            const NEWER_VERSIONS_JSON: &str =
-                "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
-        });
+        const NEWER_VERSIONS_JSON: &str =
+            "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
 
         let old = download(OLDER_VERSIONS_JSON).uncached();
         let new = download(NEWER_VERSIONS_JSON).uncached();

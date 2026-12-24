@@ -126,7 +126,7 @@ impl GameDownloader {
                 .await?;
         }
 
-        // 2. Download and extract the native classifier (lwjgl2 / theofficialgman).
+        // 2. Download and extract the native classifier (lwjgl2).
         if let Some(url) = library.get_native_url() {
             self.download_native_classifier(url).await?;
         }

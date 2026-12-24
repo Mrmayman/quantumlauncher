@@ -150,11 +150,86 @@ impl VersionDetails {
         // TODO: More fields in the future
     }
 
-    fn fix(&mut self) {
+    pub fn fix(&mut self) {
         if self.minimumLauncherVersion.is_none() {
             self.minimumLauncherVersion = Some(3);
         }
+        #[cfg(any(
+            feature = "simulate_linux_arm64",
+            feature = "simulate_linux_arm32",
+            all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm"))
+        ))]
+        self.fix_linux_arm_natives();
         // More fixes in the future
+    }
+
+    #[cfg(any(
+        feature = "simulate_linux_arm64",
+        feature = "simulate_linux_arm32",
+        all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm"))
+    ))]
+    fn fix_linux_arm_natives(&mut self) {
+        use crate::json::V_LAST_LINUX_ARM;
+
+        let substr = if cfg!(feature = "simulate_linux_arm64") {
+            "linux-arm64"
+        } else if cfg!(feature = "simulate_linux_arm32") {
+            "linux-arm32"
+        } else if cfg!(target_pointer_width = "64") {
+            "linux-arm64"
+        } else {
+            "linux-arm32"
+        };
+
+        if self.is_before_or_eq(V_LAST_LINUX_ARM) {
+            return;
+        }
+
+        if self
+            .libraries
+            .iter()
+            .filter_map(|n| n.name.as_ref())
+            .any(|n| n.starts_with("org.lwjgl") && n.contains(substr))
+        {
+            return;
+        }
+
+        // A regression in BetterJSONs, and an inadequacy in mojang JSONs.
+        for lib in &mut self.libraries {
+            let Some(name) = &mut lib.name else { continue };
+            if !name.starts_with("org.lwjgl") || !name.ends_with("natives-linux") {
+                continue;
+            }
+            let Some(downloads) = &mut lib.downloads else {
+                continue;
+            };
+            let Some(artifact) = &mut downloads.artifact else {
+                continue;
+            };
+
+            let split: Vec<_> = name.split(':').collect();
+            let libname = split[1];
+            let libver = split[2];
+            let libver = libver.split('-').next().unwrap_or(libver);
+
+            let new_url = format!(
+                "https://build.lwjgl.org/release/{libver}/bin/{libname}/{libname}-natives-{substr}.jar"
+            );
+            artifact.url = new_url;
+            if let Some(name_stripped) = name.strip_suffix("linux") {
+                *name = format!("{name_stripped}{substr}")
+            }
+
+            if let Some(rules) = &mut lib.rules {
+                for rule in rules {
+                    if let Some(os) = &mut rule.os
+                        && os.name.as_ref().is_some_and(|n| n == "linux")
+                    {
+                        os.arch = Some(Arch::current().json_name().to_owned())
+                    }
+                }
+            }
+        }
     }
 
     #[must_use]
@@ -218,7 +293,7 @@ impl VersionDetails {
     }
 }
 
-fn normalize_game_id(id: &str) -> Cow<'_, str> {
+pub(super) fn normalize_game_id(id: &str) -> Cow<'_, str> {
     if !id.starts_with('2') {
         return Cow::Borrowed(id);
     }
@@ -234,129 +309,6 @@ fn normalize_game_id(id: &str) -> Cow<'_, str> {
         Cow::Owned(id.replace("-pre", "-pre-"))
     } else {
         Cow::Borrowed(id)
-    }
-}
-
-#[test]
-fn test_normalize_game_id() {
-    assert_eq!(normalize_game_id("1.21.1"), "1.21.1");
-    assert_eq!(normalize_game_id("1.21.1-pre1"), "1.21.1-pre1");
-    assert_eq!(normalize_game_id("26.1-pre1"), "26.1-pre-1");
-}
-
-#[cfg(test)]
-mod library_tests {
-    use super::*;
-
-    fn parse(json: &str) -> Library {
-        serde_json::from_str(json).expect("valid library json")
-    }
-
-    #[test]
-    fn arch_from_name() {
-        assert_eq!(Arch::from_name("natives-linux-arm64"), Some(Arch::Arm64));
-        assert_eq!(Arch::from_name("natives-linux-aarch_64"), Some(Arch::Arm64));
-        assert_eq!(Arch::from_name("natives-linux-arm32"), Some(Arch::Arm32));
-        assert_eq!(Arch::from_name("natives-windows-x86"), Some(Arch::X86));
-        assert_eq!(
-            Arch::from_name("natives-windows-x86_64"),
-            Some(Arch::X86_64)
-        );
-        assert_eq!(Arch::from_name("natives-linux"), None);
-    }
-
-    #[test]
-    fn arch_matches_name() {
-        assert!(Arch::X86_64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux"));
-        assert!(!Arch::Arm64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux"));
-        assert!(Arch::Arm64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"));
-        assert!(!Arch::X86_64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-windows-x86"));
-        assert!(Arch::X86.matches_name("org.lwjgl:lwjgl:3.3.3:natives-windows-x86"));
-        // Architecture-independent libraries are allowed everywhere.
-        assert!(
-            Arch::Arm64.matches_name("io.netty:netty-transport-native-unix-common:4.2.7.Final")
-        );
-    }
-
-    #[test]
-    fn mojang_lwjgl3_natives() {
-        // Mojang omits `os.arch`; the architecture is encoded in the name.
-        let generic = parse(&format!(
-            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
-        ));
-        let arm = parse(&format!(
-            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux-arm64","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
-        ));
-
-        match Arch::current() {
-            Arch::X86_64 => {
-                assert!(generic.is_allowed());
-                assert!(!arm.is_allowed());
-            }
-            Arch::Arm64 => {
-                assert!(!generic.is_allowed());
-                assert!(arm.is_allowed());
-            }
-            _ => {}
-        }
-    }
-
-    #[test]
-    fn betterjsons_lwjgl3_natives() {
-        let generic = parse(&format!(
-            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
-        ));
-        let arm = parse(&format!(
-            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux-arm64","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}","arch":"aarch64"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
-        ));
-
-        match Arch::current() {
-            Arch::X86_64 => {
-                assert!(generic.is_allowed());
-                assert!(!arm.is_allowed());
-            }
-            Arch::Arm64 => {
-                assert!(!generic.is_allowed());
-                assert!(arm.is_allowed());
-            }
-            _ => {}
-        }
-    }
-
-    #[test]
-    fn lwjgl2_classifiers() {
-        let lib = parse(&format!(
-            r#"{{"name":"org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209","natives":{{"{OS_NAME}":"natives-{OS_NAME}","{OS_NAME}-arm64":"natives-{OS_NAME}-arm64","{OS_NAME}-arm32":"natives-{OS_NAME}-arm32"}},"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}},"classifiers":{{"natives-{OS_NAME}":{{"sha1":"","size":1,"url":"https://example.com/natives.jar"}},"natives-{OS_NAME}-arm64":{{"sha1":"","size":1,"url":"https://example.com/natives-arm64.jar"}},"natives-{OS_NAME}-arm32":{{"sha1":"","size":1,"url":"https://example.com/natives-arm32.jar"}}}}}}}}"#
-        ));
-
-        assert!(lib.is_allowed());
-        let url = lib.get_native_url().expect("native url");
-        match Arch::current() {
-            Arch::Arm64 => assert!(url.contains("arm64")),
-            Arch::Arm32 => assert!(url.contains("arm32")),
-            Arch::X86_64 => assert!(!url.contains("arm")),
-            _ => {}
-        }
-    }
-
-    #[test]
-    fn theofficialgman_arm_classifiers() {
-        let lib = parse(&format!(
-            r#"{{"name":"org.lwjgl:lwjgl:3.3.3","natives":{{"{OS_NAME}":"natives-{OS_NAME}"}},"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}},"classifiers":{{"natives-{OS_NAME}":{{"sha1":"","size":1,"url":"https://example.com/lwjgl-natives-linux-arm64.jar"}}}}}}}}"#
-        ));
-
-        match Arch::current() {
-            Arch::Arm64 => {
-                assert!(lib.is_allowed());
-                assert!(lib.get_native_url().is_some());
-            }
-            Arch::X86_64 => {
-                // The main artifact is still allowed, but there are no natives.
-                assert!(lib.is_allowed());
-                assert!(lib.get_native_url().is_none());
-            }
-            _ => {}
-        }
     }
 }
 
@@ -587,8 +539,6 @@ impl Library {
     ///   `rules[].os.arch` set for non-x86_64 builds.
     /// - **Mojang lwjgl3**: one library per native variant, but `rules` only
     ///   contain `os.name`; the architecture is encoded in the library name.
-    /// - **theofficialgman (ARM) lwjgl3**: `downloads.classifiers` whose URL
-    ///   contains the target architecture.
     #[must_use]
     pub fn is_allowed(&self) -> bool {
         match &self.rules {
@@ -638,7 +588,7 @@ impl Library {
 
     /// Returns the URL of the native classifier that applies to the current
     /// platform, for libraries that use the `natives` + `downloads.classifiers`
-    /// format (BetterJSONs lwjgl2 and theofficialgman's ARM builds).
+    /// format (BetterJSONs lwjgl2).
     #[must_use]
     pub fn get_native_url(&self) -> Option<String> {
         let natives = self.natives.as_ref()?;
@@ -754,7 +704,7 @@ impl Arch {
     /// Parses the architecture mentioned in a library name or URL.
     /// Returns `None` if no architecture is mentioned.
     #[must_use]
-    fn from_name(name: &str) -> Option<Self> {
+    pub(super) fn from_name(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase();
         if name.contains("aarch64") || name.contains("aarch_64") || name.contains("arm64") {
             Some(Self::Arm64)

@@ -5,6 +5,8 @@ pub mod optifine;
 pub mod asset_index;
 pub mod instance_config;
 pub mod manifest;
+#[cfg(test)]
+mod tests;
 pub mod version;
 
 pub use fabric::FabricJSON;
@@ -30,3 +32,4 @@ pub const V_PAULSCODE_LAST: &str = "2019-03-14T14:26:23+00:00";
 /// Last version with Texture Packs instead of Resource Packs
 pub const V_LAST_TEXTUREPACK: &str = "2013-06-08T00:32:01+00:00";
 pub const V_1_19: &str = "2026-07-11T14:52:10+00:00";
+pub const V_LAST_LINUX_ARM: &str = "2026-03-13T12:55:35+00:00";

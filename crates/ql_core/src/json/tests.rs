@@ -1,0 +1,107 @@
+use crate::json::version::normalize_game_id;
+
+#[test]
+fn test_normalize_game_id() {
+    assert_eq!(normalize_game_id("1.21.1"), "1.21.1");
+    assert_eq!(normalize_game_id("1.21.1-pre1"), "1.21.1-pre1");
+    assert_eq!(normalize_game_id("26.1-pre1"), "26.1-pre-1");
+}
+
+#[cfg(test)]
+mod library_tests {
+    use crate::{
+        OS_NAME,
+        json::version::{Arch, Library},
+    };
+
+    fn parse(json: &str) -> Library {
+        serde_json::from_str(json).expect("valid library json")
+    }
+
+    #[test]
+    fn arch_from_name() {
+        assert_eq!(Arch::from_name("natives-linux-arm64"), Some(Arch::Arm64));
+        assert_eq!(Arch::from_name("natives-linux-aarch_64"), Some(Arch::Arm64));
+        assert_eq!(Arch::from_name("natives-linux-arm32"), Some(Arch::Arm32));
+        assert_eq!(Arch::from_name("natives-windows-x86"), Some(Arch::X86));
+        assert_eq!(
+            Arch::from_name("natives-windows-x86_64"),
+            Some(Arch::X86_64)
+        );
+        assert_eq!(Arch::from_name("natives-linux"), None);
+    }
+
+    #[test]
+    fn arch_matches_name() {
+        assert!(Arch::X86_64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux"));
+        assert!(!Arch::Arm64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux"));
+        assert!(Arch::Arm64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-linux-arm64"));
+        assert!(!Arch::X86_64.matches_name("org.lwjgl:lwjgl:3.3.3:natives-windows-x86"));
+        assert!(Arch::X86.matches_name("org.lwjgl:lwjgl:3.3.3:natives-windows-x86"));
+        // Architecture-independent libraries are allowed everywhere.
+        assert!(
+            Arch::Arm64.matches_name("io.netty:netty-transport-native-unix-common:4.2.7.Final")
+        );
+    }
+
+    #[test]
+    fn mojang_lwjgl3_natives() {
+        // Mojang omits `os.arch`; the architecture is encoded in the name.
+        let generic = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+        let arm = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux-arm64","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+
+        match Arch::current() {
+            Arch::X86_64 => {
+                assert!(generic.is_allowed());
+                assert!(!arm.is_allowed());
+            }
+            Arch::Arm64 => {
+                assert!(!generic.is_allowed());
+                assert!(arm.is_allowed());
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn betterjsons_lwjgl3_natives() {
+        let generic = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+        let arm = parse(&format!(
+            r#"{{"name":"org.lwjgl:lwjgl:3.3.3:natives-linux-arm64","rules":[{{"action":"allow","os":{{"name":"{OS_NAME}","arch":"aarch64"}}}}],"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}}}}}}"#
+        ));
+
+        match Arch::current() {
+            Arch::X86_64 => {
+                assert!(generic.is_allowed());
+                assert!(!arm.is_allowed());
+            }
+            Arch::Arm64 => {
+                assert!(!generic.is_allowed());
+                assert!(arm.is_allowed());
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn lwjgl2_classifiers() {
+        let lib = parse(&format!(
+            r#"{{"name":"org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209","natives":{{"{OS_NAME}":"natives-{OS_NAME}","{OS_NAME}-arm64":"natives-{OS_NAME}-arm64","{OS_NAME}-arm32":"natives-{OS_NAME}-arm32"}},"downloads":{{"artifact":{{"path":"x","sha1":"","size":1,"url":"https://example.com/x.jar"}},"classifiers":{{"natives-{OS_NAME}":{{"sha1":"","size":1,"url":"https://example.com/natives.jar"}},"natives-{OS_NAME}-arm64":{{"sha1":"","size":1,"url":"https://example.com/natives-arm64.jar"}},"natives-{OS_NAME}-arm32":{{"sha1":"","size":1,"url":"https://example.com/natives-arm32.jar"}}}}}}}}"#
+        ));
+
+        assert!(lib.is_allowed());
+        let url = lib.get_native_url().expect("native url");
+        match Arch::current() {
+            Arch::Arm64 => assert!(url.contains("arm64")),
+            Arch::Arm32 => assert!(url.contains("arm32")),
+            Arch::X86_64 => assert!(!url.contains("arm")),
+            _ => {}
+        }
+    }
+}

@@ -348,7 +348,9 @@ impl GameDownloader {
         if let Some(sender) = sender {
             _ = sender.send(DownloadProgress::DownloadingVersionJson);
         }
-        Ok(download(&version.url).json().await?)
+        let mut json: VersionDetails = download(&version.url).json().await?;
+        json.fix();
+        Ok(json)
     }
 
     async fn new_get_instance_dir(instance_name: &str) -> Result<Option<PathBuf>, IoError> {
