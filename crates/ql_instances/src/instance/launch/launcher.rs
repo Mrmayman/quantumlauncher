@@ -292,10 +292,15 @@ impl GameLauncher {
         {
             if self.version_json.is_lwjgl3() {
                 args.push("-XstartOnFirstThread".to_owned());
-                if !self.version_json.is_after_or_eq(ql_core::json::V_1_19) {
-                    args.push(super::glfw_fix::agent().await?);
-                }
             }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        if !self
+            .version_json
+            .is_after_or_eq(ql_core::json::V_LAST_GLFW_BUG)
+        {
+            args.push(super::glfw_fix::agent().await?);
         }
 
         self.java_arguments_betacraft(&mut args);

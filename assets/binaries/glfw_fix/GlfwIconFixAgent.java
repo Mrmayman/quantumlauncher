@@ -1,15 +1,22 @@
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
+import java.util.Locale;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-public final class MacGlfwIconFixAgent {
+public final class GlfwIconFixAgent {
     public static void premain(String agentArgs, Instrumentation inst) {
-        if (!System.getProperty("os.name", "").toLowerCase().contains("mac")) {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        boolean isMac = os.contains("mac");
+        boolean isWaylandLinux = os.contains("linux")
+                && System.getenv("WAYLAND_DISPLAY") != null
+                && !"x11".equalsIgnoreCase(System.getenv("GLFW_PLATFORM"));
+
+        if (!isMac && !isWaylandLinux) {
             return;
         }
 
