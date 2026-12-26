@@ -112,7 +112,7 @@ impl Launcher {
                         .into_iter()
                         .map(|n| {
                             let test_state = TestState {
-                                selected: true,
+                                selected: ESSENTIAL.contains(&n.name.as_str()),
                                 kind: n.kind,
                                 results: HashMap::new(),
                                 fails: HashMap::new(),
