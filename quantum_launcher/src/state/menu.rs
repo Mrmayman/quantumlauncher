@@ -847,7 +847,7 @@ pub struct MenuLauncherSettings {
 
     pub outmsg: Option<String>,
     pub outmsg_at: SettingsOutmsg,
-    pub return_to_test_suite: bool,
+    pub waiting_for_resize: bool,
 }
 
 pub enum SettingsOutmsg {

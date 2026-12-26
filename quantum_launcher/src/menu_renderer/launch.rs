@@ -20,7 +20,7 @@ use crate::{
     menu_renderer::DISCORD,
     state::{
         AccountMessage, CreateInstanceMessage, InstanceLog, LaunchTab, Launcher,
-        LauncherSettingsMessage, ManageModsMessage, MenuLaunch, Message, State,
+        LauncherSettingsMessage, ManageModsMessage, MenuLaunch, Message, State, TestSuiteMessage,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -112,6 +112,17 @@ impl Launcher {
                 menu.get_tab_selector(decor),
                 widget::horizontal_rule(1).style(barthin)
             ]
+            .push_maybe(crate::cli::is_test_mode().then(|| -> Element {
+                widget::container(
+                    button_with_icon(icons::wrench_s(12), "Return to Test Suite", 12)
+                        .padding([4, 8])
+                        .on_press(TestSuiteMessage::Open.into()),
+                )
+                .width(Length::Fill)
+                .padding([7, 10])
+                .style(|t: &LauncherTheme| t.style_container_sharp_box(0.0, Color::ExtraDark))
+                .into()
+            }))
             .push_maybe(
                 menu.message
                     .as_ref()

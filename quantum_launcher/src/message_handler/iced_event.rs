@@ -1,5 +1,4 @@
 use crate::message_handler::arrow_keys::InstSelectOperation;
-use crate::message_update::MSG_RESIZE;
 use crate::state::{
     AutoSaveKind, CreateInstanceMessage, InfoMessage, LaunchMessage, LaunchTab, Launcher,
     LauncherSettingsMessage, LauncherSettingsTab, MainMenuMessage, ManageModsMessage,
@@ -40,13 +39,10 @@ impl Launcher {
 
                     // Clear the "Resize the window to apply changes"
                     // after changing UI scale
-                    if let State::GenericMessage(msg) = &self.state
-                        && msg == MSG_RESIZE
+                    if let State::LauncherSettings(menu) = &mut self.state
+                        && menu.waiting_for_resize
                     {
-                        return self.update(
-                            LauncherSettingsMessage::Open(LauncherSettingsTab::UserInterface)
-                                .into(),
-                        );
+                        menu.waiting_for_resize = false;
                     }
                 }
                 iced::window::Event::FileHovered(_) => {
@@ -327,9 +323,7 @@ impl Launcher {
             return (true, Task::none());
         }
 
-        if affect
-            && let State::LauncherSettings(menu) = &self.state
-            && menu.return_to_test_suite
+        if affect && matches!(self.state, State::LauncherSettings(_)) && crate::cli::is_test_mode()
         {
             self.state = State::TestSuite;
             return (true, Task::none());

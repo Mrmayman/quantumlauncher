@@ -50,7 +50,7 @@ impl Launcher {
                     self.state = State::TestSuite;
                     return Task::none();
                 }
-                if !LAUNCHER_DIR.ends_with("tests") && !crate::cli::is_test_mode() {
+                if !crate::cli::is_test_mode() {
                     self.state = State::TestSuiteWarning;
                     return Task::none();
                 }

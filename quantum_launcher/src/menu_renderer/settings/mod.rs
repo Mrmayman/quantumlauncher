@@ -5,11 +5,13 @@ use iced::{
     widget::{self, column, row},
 };
 
-use super::{Element, back_button, sidebar, sidebar_button};
+use super::{
+    Element, back_button, back_to_launch_screen, button_with_icon, sidebar, sidebar_button, tooltip,
+};
 use crate::{
     config::LauncherConfig,
     icons,
-    message_update::PresenceConnectionState,
+    message_update::{MSG_RESIZE, PresenceConnectionState},
     state::{LauncherSettingsMessage, LauncherSettingsTab, MenuLauncherSettings, Message},
     stylesheet::{
         styles::{LauncherTheme, LauncherThemeColor},
@@ -36,16 +38,34 @@ impl MenuLauncherSettings {
         config: &'a LauncherConfig,
         discord_connection_state: &Mutex<PresenceConnectionState>,
     ) -> Element<'a> {
+        if self.waiting_for_resize {
+            return column![widget::text(MSG_RESIZE)].padding(10).into();
+        }
+
+        let is_test_mode = crate::cli::is_test_mode();
+        let back = if is_test_mode {
+            button_with_icon(icons::back_s(13), "Back to Test Suite", 14)
+        } else {
+            back_button()
+        };
+        let return_to_launcher = is_test_mode.then(|| {
+            tooltip(
+                button_with_icon(icons::qm_s(12), "Open Launcher", 12)
+                    .on_press(back_to_launch_screen(None)),
+                widget::text("Open the main launcher screen instead of\nreturning to the test suite.\nOnly for advanced use!").size(12),
+                widget::tooltip::Position::Right,
+            )
+        });
+
         row![
             sidebar(
                 "MenuLauncherSettings:sidebar",
                 Some(
-                    column![
-                        back_button().on_press(LauncherSettingsMessage::Back.into()),
-                        Self::get_heading()
-                    ]
-                    .spacing(10)
-                    .into()
+                    column![back.on_press(LauncherSettingsMessage::Back.into())]
+                        .push_maybe(return_to_launcher)
+                        .push(Self::get_heading())
+                        .spacing(10)
+                        .into()
                 ),
                 LauncherSettingsTab::ALL.iter().map(|tab| {
                     let text = widget::text(tab.to_string());
