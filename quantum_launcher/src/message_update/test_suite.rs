@@ -129,6 +129,9 @@ impl Launcher {
                     filters_open: false,
                     jobs: TestJobs::default(),
                     installed,
+                    hovered: None,
+                    confirm_delete: None,
+                    pending_delete: None,
                     visible_versions: Vec::new(),
                     fail_count: 0,
                     selected_count: 0,
@@ -184,6 +187,8 @@ impl Launcher {
                     if !n.shown_categories.remove(&kind) {
                         n.shown_categories.insert(kind);
                     }
+                    n.hovered = None;
+                    n.confirm_delete = None;
                     n.grid_scroll = 0.0;
                     n.refresh();
                 }
@@ -195,6 +200,9 @@ impl Launcher {
             TestSuiteMessage::ChangeTab(tab) => {
                 if let Some(n) = &mut self.test_suite {
                     n.tab = tab;
+                    n.hovered = None;
+                    n.confirm_delete = None;
+                    n.pending_delete = None;
                     n.grid_scroll = 0.0;
                     n.refresh();
                 }
@@ -206,15 +214,20 @@ impl Launcher {
             TestSuiteMessage::ToggleFilters => {
                 if let Some(n) = &mut self.test_suite {
                     n.filters_open = !n.filters_open;
+                    n.hovered = None;
+                    n.confirm_delete = None;
                 }
             }
             TestSuiteMessage::GridScrolled(offset) => {
                 if let Some(n) = &mut self.test_suite {
                     n.grid_scroll = offset;
+                    n.hovered = None;
+                    n.confirm_delete = None;
                 }
             }
             TestSuiteMessage::ToggleSelectAll => {
                 if let Some(n) = &mut self.test_suite {
+                    n.confirm_delete = None;
                     let all_selected = n.all_selected;
                     let categories = &n.shown_categories;
                     for version in n.versions.values_mut() {
@@ -227,6 +240,7 @@ impl Launcher {
             }
             TestSuiteMessage::SelectEssential => {
                 if let Some(n) = &mut self.test_suite {
+                    n.confirm_delete = None;
                     let categories = &n.shown_categories;
                     for (name, version) in &mut n.versions {
                         if categories.contains(&version.kind) {
@@ -240,6 +254,7 @@ impl Launcher {
                 let Some(menu) = &mut self.test_suite else {
                     return Task::none();
                 };
+                menu.confirm_delete = None;
                 let versions: Vec<String> = menu
                     .versions
                     .iter()
@@ -258,6 +273,7 @@ impl Launcher {
                 let Some(menu) = &mut self.test_suite else {
                     return Task::none();
                 };
+                menu.confirm_delete = None;
                 menu.restart_failed();
                 menu.refresh();
                 let records = menu.records();
@@ -268,6 +284,7 @@ impl Launcher {
                 let Some(menu) = &mut self.test_suite else {
                     return Task::none();
                 };
+                menu.confirm_delete = None;
                 menu.start_version(&version);
                 menu.refresh();
                 let records = menu.records();
@@ -285,6 +302,77 @@ impl Launcher {
                 }
                 menu.refresh();
                 return save_test_records(menu.records());
+            }
+            TestSuiteMessage::RowHovered(name) => {
+                if let Some(n) = &mut self.test_suite {
+                    n.hovered = Some(name);
+                }
+            }
+            TestSuiteMessage::RowUnhovered(name) => {
+                if let Some(n) = &mut self.test_suite {
+                    if n.hovered.as_deref() == Some(&name) {
+                        n.hovered = None;
+                    }
+                    if n.confirm_delete.as_deref() == Some(&name) {
+                        n.confirm_delete = None;
+                    }
+                }
+            }
+            TestSuiteMessage::DeleteVersion(name) => {
+                let result = {
+                    let Some(n) = &mut self.test_suite else {
+                        return Task::none();
+                    };
+                    if n.confirm_delete.as_deref() == Some(&name) {
+                        n.delete_instances(&[name])
+                    } else {
+                        n.confirm_delete = Some(name);
+                        Ok(())
+                    }
+                };
+                if let Err(err) = result {
+                    self.set_error(err);
+                }
+            }
+            TestSuiteMessage::DeleteSelected => {
+                let result = {
+                    let Some(n) = &mut self.test_suite else {
+                        return Task::none();
+                    };
+                    let versions = n.deletable_selected();
+                    if versions.is_empty() {
+                        return Task::none();
+                    }
+                    if versions.len() > 1 {
+                        n.confirm_delete = None;
+                        n.pending_delete = Some(versions);
+                        return Task::none();
+                    }
+                    n.delete_instances(&versions)
+                };
+                if let Err(err) = result {
+                    self.set_error(err);
+                }
+            }
+            TestSuiteMessage::ConfirmDelete => {
+                let result = {
+                    let Some(n) = &mut self.test_suite else {
+                        return Task::none();
+                    };
+                    let Some(versions) = n.pending_delete.take() else {
+                        return Task::none();
+                    };
+                    n.delete_instances(&versions)
+                };
+                if let Err(err) = result {
+                    self.set_error(err);
+                }
+            }
+            TestSuiteMessage::CancelDelete => {
+                if let Some(n) = &mut self.test_suite {
+                    n.pending_delete = None;
+                    n.confirm_delete = None;
+                }
             }
             TestSuiteMessage::JobDone { job, result } => {
                 let Some(menu) = &mut self.test_suite else {

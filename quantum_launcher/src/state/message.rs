@@ -518,6 +518,12 @@ pub enum TestSuiteMessage {
     RestartFailed,
     StartVersion(String),
     ClearRecords,
+    RowHovered(String),
+    RowUnhovered(String),
+    DeleteVersion(String),
+    DeleteSelected,
+    ConfirmDelete,
+    CancelDelete,
     JobDone {
         job: TestJob,
         result: Result<(), TestFail>,

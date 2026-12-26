@@ -10,10 +10,10 @@ use crate::{
     icons,
     menu_renderer::{
         Column, Element, FONT_DEFAULT, FONT_MONO, barthin, button_with_icon, ctxbox,
-        style_button_color, tooltip, tsubtitle,
+        style_button_color, tooltip, tsubtitle, widgets::SplitWrap,
     },
     state::{
-        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, RunningJob,
+        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, Message, RunningJob,
         TEST_SUITE_GRID_SCROLL_ID, TestJob, TestJobProgress, TestLoaders, TestResult, TestState,
         TestStatus, TestSuiteMessage, TestSuiteTab,
     },
@@ -45,7 +45,8 @@ impl MenuTestSuite {
         ]
         .width(Length::Fill);
 
-        self.render_filters_overlay(main)
+        let main = self.render_filters_overlay(main);
+        self.render_delete_overlay(main)
     }
 
     fn view_top_bar(&self) -> Element<'_> {
@@ -149,10 +150,13 @@ impl MenuTestSuite {
 
     fn view_filters_button(&self) -> Element<'_> {
         widget::button(
-            row![icons::filter_s(12), widget::text("Filters").size(13)]
-                .align_y(Alignment::Center)
-                .spacing(6)
-                .padding(1),
+            row![
+                icons::filter_s(12),
+                widget::text("Filters").size(13).wrapping(Wrapping::None)
+            ]
+            .align_y(Alignment::Center)
+            .spacing(6)
+            .padding(1),
         )
         .padding([4, 8])
         .style(|t: &LauncherTheme, s| {
@@ -216,6 +220,55 @@ impl MenuTestSuite {
         .into()
     }
 
+    fn render_delete_overlay<'a>(&'a self, base: Element<'a>) -> Element<'a> {
+        let Some(versions) = &self.pending_delete else {
+            return base;
+        };
+        let count = versions.len();
+        let modal = ctxbox(
+            column![
+                widget::text!("Delete {count} instances?").size(16),
+                widget::text("This removes their downloaded files. Test results are kept.")
+                    .size(12)
+                    .style(tsubtitle),
+                row![
+                    widget::button(
+                        row![icons::cross_s(12), widget::text("Cancel").size(12)]
+                            .align_y(Alignment::Center)
+                            .spacing(6),
+                    )
+                    .padding([4, 8])
+                    .on_press(TestSuiteMessage::CancelDelete.into()),
+                    widget::button(
+                        row![icons::bin_s(12), widget::text("Delete").size(12)]
+                            .align_y(Alignment::Center)
+                            .spacing(6),
+                    )
+                    .padding([4, 8])
+                    .style(|_, status| {
+                        style_button_color(status, (0x72, 0x22, 0x24), (0x9f, 0x2c, 0x2f))
+                    })
+                    .on_press(TestSuiteMessage::ConfirmDelete.into()),
+                ]
+                .spacing(8),
+            ]
+            .spacing(10),
+        );
+
+        widget::stack!(
+            base,
+            widget::mouse_area(
+                widget::container(modal)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+            )
+            .on_press(Message::Nothing)
+        )
+        .into()
+    }
+
     fn view_select_bar(&self) -> Element<'_> {
         let select_all = widget::button(
             widget::text(if self.all_selected {
@@ -255,12 +308,38 @@ impl MenuTestSuite {
 
         let clear_results = has_results.then(|| {
             widget::button(
-                row![icons::bin_s(12), widget::text("Clear Results").size(12)]
-                    .align_y(Alignment::Center)
-                    .spacing(6),
+                row![
+                    icons::deselectall_s(12),
+                    widget::text("Reset Results").size(12)
+                ]
+                .align_y(Alignment::Center)
+                .spacing(6),
             )
             .padding([4, 8])
             .on_press(TestSuiteMessage::ClearRecords.into())
+        });
+
+        let delete_count = self
+            .versions
+            .iter()
+            .filter(|(name, state)| state.selected && self.is_deletable(name, state))
+            .count();
+
+        let delete_selected = (delete_count > 0).then(|| {
+            tooltip(
+                widget::button(
+                    row![
+                        icons::bin_s(12),
+                        widget::text!("Delete Selected ({delete_count})").size(12)
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(6),
+                )
+                .padding([4, 8])
+                .on_press(TestSuiteMessage::DeleteSelected.into()),
+                widget::text("Only downloaded, idle instances are deleted").size(12),
+                Position::Bottom,
+            )
         });
 
         let restart_failed = (self.fail_count > 0).then(|| {
@@ -284,20 +363,32 @@ impl MenuTestSuite {
                 .style(tsubtitle)
         });
 
+        let mut left: Vec<Element<'_>> = Vec::new();
+        if let Some(jobs_label) = jobs_label {
+            left.push(jobs_label.into());
+        }
+        left.push(select_all.into());
+        left.push(select_essential.into());
+        if let Some(delete_selected) = delete_selected {
+            left.push(delete_selected.into());
+        }
+
+        let mut right: Vec<Element<'_>> = Vec::new();
+        if let Some(clear_results) = clear_results {
+            right.push(clear_results.into());
+        }
+        if let Some(restart_failed) = restart_failed {
+            right.push(restart_failed.into());
+        }
+        if let Some(start_selected) = start_selected {
+            right.push(start_selected.into());
+        }
+
         widget::container(
-            widget::Row::new()
-                .push_maybe(jobs_label)
-                .push(row![select_all, select_essential].spacing(5))
-                .push(widget::horizontal_space())
-                .push(
-                    widget::Row::new()
-                        .push_maybe(clear_results)
-                        .push_maybe(restart_failed)
-                        .push_maybe(start_selected)
-                        .spacing(5),
-                )
-                .align_y(Alignment::Center)
-                .spacing(10),
+            SplitWrap::new(left, right)
+                .spacing(5)
+                .vertical_spacing(5)
+                .group_gap(12),
         )
         .padding([6, 10])
         .style(|t: &LauncherTheme| t.style_container_sharp_box(0.0, Color::Dark))
@@ -518,6 +609,34 @@ impl MenuTestSuite {
             .and_then(|job| job.progress.as_ref())
             .map(TestJobProgress::view_tiny);
 
+        let deletable = self.is_deletable(name, state);
+        let confirming = self.confirm_delete.as_deref() == Some(name);
+        let hovered = self.hovered.as_deref() == Some(name);
+        let delete_slot: Element = if confirming && deletable {
+            tooltip(
+                widget::button(icons::checkmark_s(12))
+                    .padding([2, 4])
+                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+                    .on_press(TestSuiteMessage::DeleteVersion(name.to_owned()).into()),
+                widget::text("Click again to delete").size(12),
+                Position::FollowCursor,
+            )
+            .into()
+        } else if hovered && deletable {
+            tooltip(
+                widget::button(icons::bin_s(12))
+                    .padding([2, 4])
+                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+                    .on_press(TestSuiteMessage::DeleteVersion(name.to_owned()).into()),
+                widget::text("Delete instance").size(12),
+                Position::FollowCursor,
+            )
+            .into()
+        } else {
+            widget::Space::with_width(20).into()
+        };
+        let delete_slot = widget::container(delete_slot).center_x(Length::Fixed(20.0));
+
         let name_text = widget::text(name)
             .size(12)
             .width(Length::Fill)
@@ -534,7 +653,7 @@ impl MenuTestSuite {
             name_text.into()
         };
 
-        widget::container(
+        let entry = widget::container(
             row![
                 widget::checkbox("", state.selected)
                     .size(12)
@@ -547,17 +666,23 @@ impl MenuTestSuite {
             .push_maybe(tiny_progress)
             .push_maybe(action_button)
             .push(row(status_boxes).spacing(2))
+            .push(delete_slot)
             .align_y(Alignment::Center)
             .spacing(6),
         )
         .padding([3, 6])
         .height(Length::Fixed(ROW_HEIGHT))
+        .width(Length::Fill)
         .style(move |t: &LauncherTheme| widget::container::Style {
             background: all_success.then_some(t.get_bg(Color::Dark)),
             border,
             ..Default::default()
-        })
-        .into()
+        });
+
+        widget::mouse_area(entry)
+            .on_enter(TestSuiteMessage::RowHovered(name.to_owned()).into())
+            .on_exit(TestSuiteMessage::RowUnhovered(name.to_owned()).into())
+            .into()
     }
 }
 

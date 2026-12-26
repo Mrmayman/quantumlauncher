@@ -27,6 +27,11 @@ pub struct MenuTestSuite {
     pub filters_open: bool,
     pub jobs: TestJobs,
     pub installed: Option<HashSet<String>>,
+    pub hovered: Option<String>,
+    /// Row awaiting a second click to delete.
+    pub confirm_delete: Option<String>,
+    /// Versions awaiting confirmation in the bulk delete modal.
+    pub pending_delete: Option<Vec<String>>,
 
     // Cached:
     pub visible_versions: Vec<String>,
@@ -84,6 +89,16 @@ impl MenuTestSuite {
                 .visible_versions
                 .iter()
                 .all(|name| self.versions.get(name).is_some_and(|state| state.selected));
+
+        let confirm_stale = self.confirm_delete.as_ref().is_some_and(|name| {
+            !self
+                .versions
+                .get(name)
+                .is_some_and(|state| self.is_deletable(name, state))
+        });
+        if confirm_stale {
+            self.confirm_delete = None;
+        }
     }
 
     /// Loads previous test results from disk, if present and valid.
@@ -198,6 +213,9 @@ impl MenuTestSuite {
     pub fn enqueue_job(&mut self, job: TestJob) {
         let is_create = matches!(job, TestJob::CreateInstance { .. });
         let version = job.version();
+        if self.confirm_delete.as_deref() == Some(version) {
+            self.confirm_delete = None;
+        }
         self.set_status(version, TestStatus::Queued);
         if is_create && let Some(state) = self.versions.get_mut(version) {
             state.error = None;
@@ -231,6 +249,53 @@ impl MenuTestSuite {
         }
         let name = sanitize_instance_name(version.to_owned());
         installed.contains(&name)
+    }
+
+    pub fn is_deletable(&self, name: &str, state: &TestState) -> bool {
+        state.status == TestStatus::Idle && self.is_downloaded(name)
+    }
+
+    /// Selected versions that can currently be deleted.
+    pub fn deletable_selected(&self) -> Vec<String> {
+        self.versions
+            .iter()
+            .filter(|(name, state)| state.selected && self.is_deletable(name, state))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// Deletes the downloaded files for `versions`, keeping test results.
+    pub fn delete_instances(&mut self, versions: &[String]) -> Result<(), String> {
+        let mut error = None;
+        for version in versions {
+            let deletable = self
+                .versions
+                .get(version)
+                .is_some_and(|state| self.is_deletable(version, state));
+            if !deletable {
+                continue;
+            }
+
+            let instance_name = sanitize_instance_name(version.clone());
+            let path = Instance::client(&instance_name).get_instance_path();
+            if let Err(err) = std::fs::remove_dir_all(&path)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                error.get_or_insert(format!("Could not delete {version}: {err}"));
+                continue;
+            }
+            if let Some(installed) = &mut self.installed {
+                installed.remove(&instance_name);
+                installed.remove(version);
+            }
+        }
+        self.confirm_delete = None;
+        self.pending_delete = None;
+        self.refresh();
+        match error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     /// Starts testing `version`, downloading it first if needed.
