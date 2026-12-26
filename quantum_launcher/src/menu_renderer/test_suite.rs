@@ -13,14 +13,16 @@ use crate::{
         style_button_color, tooltip, tsubtitle,
     },
     state::{
-        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, RunningJob, TestJob,
-        TestJobProgress, TestLoaders, TestResult, TestState, TestStatus, TestSuiteMessage,
-        TestSuiteTab,
+        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, RunningJob,
+        TEST_SUITE_GRID_SCROLL_ID, TestJob, TestJobProgress, TestLoaders, TestResult, TestState,
+        TestStatus, TestSuiteMessage, TestSuiteTab,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
 
 const BOX_WIDTH: f32 = 18.0;
+const ROW_HEIGHT: f32 = 28.0;
+const OVERSCAN_ROWS: usize = 3;
 
 fn fail_color() -> iced::Color {
     iced::Color::from_rgb8(0xe3, 0x44, 0x59)
@@ -403,17 +405,47 @@ impl MenuTestSuite {
             .into();
         }
 
-        let entries = self.visible_versions.iter().filter_map(|name| {
-            let state = self.versions.get(name)?;
-            Some(self.view_entry(name, state))
-        });
+        widget::responsive(move |size| self.view_grid_content(size.height)).into()
+    }
 
-        widget::scrollable(widget::column(entries))
+    fn view_grid_content(&self, viewport_height: f32) -> Element<'_> {
+        let total = self.visible_versions.len();
+        let total_height = total as f32 * ROW_HEIGHT;
+        let offset = self
+            .grid_scroll
+            .clamp(0.0, (total_height - viewport_height).max(0.0));
+
+        let first = ((offset / ROW_HEIGHT).floor() as usize).saturating_sub(OVERSCAN_ROWS);
+        let last_visible = ((offset + viewport_height) / ROW_HEIGHT).ceil() as usize;
+        let last = last_visible.saturating_add(OVERSCAN_ROWS).min(total);
+
+        let entries = self.visible_versions[first..last]
+            .iter()
+            .filter_map(|name| {
+                let state = self.versions.get(name)?;
+                Some(self.view_entry(name, state))
+            });
+
+        let mut content = widget::Column::new().width(Length::Fill);
+        if first > 0 {
+            content = content.push(widget::Space::with_height(first as f32 * ROW_HEIGHT));
+        }
+        content = content.extend(entries);
+        if last < total {
+            content = content.push(widget::Space::with_height(
+                (total - last) as f32 * ROW_HEIGHT,
+            ));
+        }
+
+        widget::scrollable(content)
             .style(LauncherTheme::style_scrollable_flat_extra_dark)
             .width(Length::Fill)
             .height(Length::Fill)
-            .id(widget::scrollable::Id::new("MenuTestSuite:grid"))
+            .id(widget::scrollable::Id::new(TEST_SUITE_GRID_SCROLL_ID))
             .spacing(0)
+            .on_scroll(|viewport| {
+                TestSuiteMessage::GridScrolled(viewport.absolute_offset().y).into()
+            })
             .into()
     }
 
@@ -519,6 +551,7 @@ impl MenuTestSuite {
             .spacing(6),
         )
         .padding([3, 6])
+        .height(Length::Fixed(ROW_HEIGHT))
         .style(move |t: &LauncherTheme| widget::container::Style {
             background: all_success.then_some(t.get_bg(Color::Dark)),
             border,

@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::ProgressBar;
 
+pub const TEST_SUITE_GRID_SCROLL_ID: &str = "MenuTestSuite:grid";
+
 pub struct MenuTestSuite {
     pub versions: IndexMap<String, TestState>,
     pub versions_forge: Option<HashSet<String>>,
@@ -31,6 +33,8 @@ pub struct MenuTestSuite {
     pub fail_count: usize,
     pub selected_count: usize,
     pub all_selected: bool,
+    /// Scroll offset of the virtualized version grid.
+    pub grid_scroll: f32,
 }
 
 impl MenuTestSuite {
@@ -56,6 +60,9 @@ impl MenuTestSuite {
             .map(|(name, _)| name.clone())
             .collect();
         self.visible_versions = visible;
+        if self.visible_versions.is_empty() {
+            self.grid_scroll = 0.0;
+        }
 
         self.fail_count = self
             .versions

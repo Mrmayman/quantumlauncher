@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use iced::Task;
+use iced::{Task, widget::scrollable};
 use ql_core::{
     InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntryKind, err, json::forge::ForgeVersionsJson,
 };
@@ -17,8 +17,8 @@ use crate::{
     },
     state::{
         Launcher, LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State,
-        TestFail, TestJob, TestJobProgress, TestJobs, TestLoaders, TestRecord, TestState,
-        TestStatus, TestSuiteMessage, TestSuiteTab,
+        TEST_SUITE_GRID_SCROLL_ID, TestFail, TestJob, TestJobProgress, TestJobs, TestLoaders,
+        TestRecord, TestState, TestStatus, TestSuiteMessage, TestSuiteTab,
     },
 };
 
@@ -133,6 +133,7 @@ impl Launcher {
                     fail_count: 0,
                     selected_count: 0,
                     all_selected: false,
+                    grid_scroll: 0.0,
                 };
                 menu.load_records();
                 menu.refresh();
@@ -183,18 +184,33 @@ impl Launcher {
                     if !n.shown_categories.remove(&kind) {
                         n.shown_categories.insert(kind);
                     }
+                    n.grid_scroll = 0.0;
                     n.refresh();
                 }
+                return scrollable::scroll_to(
+                    scrollable::Id::new(TEST_SUITE_GRID_SCROLL_ID),
+                    scrollable::AbsoluteOffset::default(),
+                );
             }
             TestSuiteMessage::ChangeTab(tab) => {
                 if let Some(n) = &mut self.test_suite {
                     n.tab = tab;
+                    n.grid_scroll = 0.0;
                     n.refresh();
                 }
+                return scrollable::scroll_to(
+                    scrollable::Id::new(TEST_SUITE_GRID_SCROLL_ID),
+                    scrollable::AbsoluteOffset::default(),
+                );
             }
             TestSuiteMessage::ToggleFilters => {
                 if let Some(n) = &mut self.test_suite {
                     n.filters_open = !n.filters_open;
+                }
+            }
+            TestSuiteMessage::GridScrolled(offset) => {
+                if let Some(n) = &mut self.test_suite {
+                    n.grid_scroll = offset;
                 }
             }
             TestSuiteMessage::ToggleSelectAll => {

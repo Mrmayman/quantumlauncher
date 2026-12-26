@@ -511,6 +511,7 @@ pub enum TestSuiteMessage {
     ToggleCategory(ListEntryKind),
     ChangeTab(TestSuiteTab),
     ToggleFilters,
+    GridScrolled(f32),
     ToggleSelectAll,
     SelectEssential,
     StartSelected,
