@@ -26,6 +26,9 @@ impl Launcher {
             }
 
             Message::CoreTryQuit => {
+                if crate::cli::is_test_mode() {
+                    return Task::none();
+                }
                 let safe_to_exit = self.instances.safe_to_quit()
                     && (self.key_escape_back(false).0 || matches!(self.state, State::Launch(_)));
 
@@ -84,6 +87,7 @@ impl Launcher {
             Message::InstallPaper(msg) => return self.update_install_paper(msg),
             Message::ModDescription(msg) => return self.update_mod_description(msg),
             Message::CreateInstance(msg) => return self.update_create_instance(msg),
+            Message::TestSuite(msg) => return self.update_test_suite(msg),
             Message::Shortcut(msg) => match self.update_shortcut(msg) {
                 Ok(n) => return n,
                 Err(e) => self.set_error(e),
@@ -420,6 +424,11 @@ impl Launcher {
             self.unselect_instance();
         }
 
+        if kind == InstanceKind::Client
+            && let Some(menu) = &mut self.test_suite
+        {
+            menu.installed = list.iter().cloned().collect();
+        }
         self.instances.list_loaded(list, kind);
     }
 

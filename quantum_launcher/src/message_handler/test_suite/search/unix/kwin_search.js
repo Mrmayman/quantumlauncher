@@ -1,4 +1,3 @@
-const TARGET_PID = __TARGET_PID__;
 const CALLBACK_IFACE = "__CALLBACK_IFACE__";
 const POLL_INTERVAL_MS = __POLL_INTERVAL_MS__;
 
@@ -11,16 +10,13 @@ function check() {
         ? workspace.windowList()
         : workspace.clientList();
 
-    const found = windows.some(w => w.pid === TARGET_PID);
-    if (found) {
-        timer.stop();
-    }
+    const pids = windows.map(w => w.pid).join(",");
     callDBus(
         CALLBACK_IFACE,
         "/Result",
         CALLBACK_IFACE,
         "Report",
-        found
+        pids
     );
 }
 

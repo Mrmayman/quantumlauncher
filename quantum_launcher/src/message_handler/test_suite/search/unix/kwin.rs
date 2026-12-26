@@ -1,14 +1,12 @@
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ql_core::err;
-
-use crate::search::kill_proc;
 
 const SEARCH_SCRIPT_TEMPLATE: &str = include_str!("kwin_search.js");
 
@@ -16,31 +14,28 @@ const SEARCH_SCRIPT_TEMPLATE: &str = include_str!("kwin_search.js");
 const POLL_INTERVAL_MS: u32 = 100;
 
 struct Session {
-    pid: u32,
     qdbus: &'static str,
     script_name: String,
     script_obj: String,
     temp_path: PathBuf,
     monitor: Child,
-    found: Arc<AtomicBool>,
+    found: Arc<Mutex<HashSet<u32>>>,
     reader: Option<JoinHandle<()>>,
 }
 
 impl Session {
-    fn start(pid: u32) -> Option<Self> {
+    fn start() -> Option<Self> {
         let qdbus = qdbus()?;
 
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let callback_iface = format!("org.ql.KwinSearch_{pid}_{nonce}");
-        let script_name = format!("ql_search_{pid}_{nonce}");
+        let callback_iface = format!("org.ql.KwinSearch_{nonce}");
+        let script_name = format!("ql_search_{nonce}");
 
-        // Render the JS with the target PID, a unique callback interface and
-        // the polling interval.
+        // Render the JS with a unique callback interface and the polling interval.
         let js_code = SEARCH_SCRIPT_TEMPLATE
-            .replace("__TARGET_PID__", &pid.to_string())
             .replace("__CALLBACK_IFACE__", &callback_iface)
             .replace("__POLL_INTERVAL_MS__", &POLL_INTERVAL_MS.to_string());
 
@@ -96,16 +91,21 @@ impl Session {
         let script_obj = format!("/Scripting/Script{script_id}");
 
         // Drain the monitor on a background thread so polling never blocks on
-        // it; we only care about the most recent report.
-        let found = Arc::new(AtomicBool::new(false));
+        // it; we only care about the most recent list of window PIDs.
+        let found = Arc::new(Mutex::new(HashSet::new()));
         let reader = {
             let found = Arc::clone(&found);
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    match line.trim() {
-                        "boolean true" => found.store(true, Ordering::SeqCst),
-                        "boolean false" => found.store(false, Ordering::SeqCst),
-                        _ => {}
+                    let line = line.trim();
+                    if let Some(rest) = line.strip_prefix("string \"")
+                        && let Some(rest) = rest.strip_suffix('"')
+                    {
+                        let pids: HashSet<u32> = rest
+                            .split(',')
+                            .filter_map(|n| n.trim().parse().ok())
+                            .collect();
+                        *found.lock().unwrap_or_else(|e| e.into_inner()) = pids;
                     }
                 }
             })
@@ -119,7 +119,6 @@ impl Session {
             .status();
 
         Some(Self {
-            pid,
             qdbus,
             script_name,
             script_obj,
@@ -130,8 +129,11 @@ impl Session {
         })
     }
 
-    fn found(&self) -> bool {
-        self.found.load(Ordering::SeqCst)
+    fn found(&self, pid: u32) -> bool {
+        self.found
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&pid)
     }
 }
 
@@ -144,10 +146,7 @@ impl Drop for Session {
             let _ = reader.join();
         }
 
-        // Unload the script, then wait for KWin to actually drop it. Script
-        // ids are derived from the number of live scripts, so loading the next
-        // script before this one is gone could make the two collide on the
-        // same D-Bus object path.
+        // Unload the script, then wait for KWin to actually drop it.
         let _ = Command::new(self.qdbus)
             .args(["org.kde.KWin", &self.script_obj, "org.kde.kwin.Script.stop"])
             .stdout(Stdio::null())
@@ -200,28 +199,32 @@ pub fn cleanup() {
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
+pub fn search_for_window(pid: u32) -> bool {
     let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-
-    // Reuse the loaded script while polling the same process; only reload when
-    // the target changes (i.e. a new instance was launched).
-    if session.as_ref().is_none_or(|s| s.pid != pid) {
-        *session = None;
-        *session = Session::start(pid);
+    if session.is_none() {
+        *session = Session::start();
     }
-
-    session.as_ref().is_some_and(Session::found) && kill_proc(pid, sys)
+    session.as_ref().is_some_and(|s| s.found(pid))
 }
 
 fn qdbus() -> Option<&'static str> {
-    if which::which("qdbus6").is_ok() {
+    if which("qdbus6") {
         Some("qdbus6")
-    } else if which::which("qdbus").is_ok() {
+    } else if which("qdbus") {
         Some("qdbus")
     } else {
         err!("Neither qdbus6 nor qdbus is installed; cannot query KWin.");
         None
     }
+}
+
+fn which(name: &str) -> bool {
+    Command::new(name)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok()
 }
 
 fn run_qdbus(qdbus: &str, args: &[&str]) -> Option<String> {

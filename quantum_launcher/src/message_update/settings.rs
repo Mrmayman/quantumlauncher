@@ -16,6 +16,15 @@ impl Launcher {
             LauncherSettingsMessage::Open(tab) => {
                 self.go_to_launcher_settings(tab);
             }
+            LauncherSettingsMessage::Back => {
+                if let State::LauncherSettings(menu) = &self.state
+                    && menu.return_to_test_suite
+                {
+                    self.state = State::TestSuite;
+                } else {
+                    return self.go_to_main_menu(None);
+                }
+            }
             LauncherSettingsMessage::ColorSchemePicked(color) => {
                 self.config.ui_theme = Some(color);
                 self.theme.color = color;

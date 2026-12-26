@@ -8,27 +8,14 @@ use core_graphics::window::{
     CGWindowListCopyWindowInfo, kCGWindowListOptionAll, kCGWindowNumber, kCGWindowOwnerPID,
 };
 
-use crate::search::kill_proc;
-
 /// Nothing to clean up on this platform.
 pub fn cleanup() {}
 
-/// Returns `true` if a window owned by `pid` exists; if so, kills the process.
-pub fn search_for_window(pid: u32, sys: &sysinfo::System) -> bool {
-    let all_windows = get_all_windows_with_pids();
-
-    let wins: Vec<u32> = all_windows
+/// Returns `true` if a window owned by `pid` exists.
+pub fn search_for_window(pid: u32) -> bool {
+    get_all_windows_with_pids()
         .into_iter()
-        .filter(|&(_, window_pid)| window_pid == pid)
-        .map(|(window_id, _)| window_id)
-        .collect();
-
-    if wins.is_empty() {
-        return false;
-    }
-
-    kill_proc(pid, sys);
-    true
+        .any(|(_, window_pid)| window_pid == pid)
 }
 
 /// Enumerates every window currently known to the window server and returns

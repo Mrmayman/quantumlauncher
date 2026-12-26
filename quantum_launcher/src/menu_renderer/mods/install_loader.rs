@@ -163,13 +163,13 @@ impl MenuInstallFabric {
 fn install_fabric_main<'a>(
     selected_instance: &Instance,
     backend: &'a fabric::BackendType,
-    fabric_version: &'a str,
+    selected_fabric_version: &'a str,
     fabric_versions: &'a FabricVersionList,
 ) -> widget::Column<'a, Message, LauncherTheme> {
     let picker = version_picker(
         fabric_versions,
         *backend,
-        Some(fabric_version),
+        Some(selected_fabric_version),
         Some("Version:"),
         |b| InstallFabricMessage::ChangeBackend(b).into(),
         |n| InstallFabricMessage::VersionSelected(n.loader.version).into(),
