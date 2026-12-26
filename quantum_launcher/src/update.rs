@@ -9,7 +9,7 @@ use owo_colors::OwoColorize;
 use crate::launcher_update::UpdateCheckInfo;
 use crate::state::{
     AutoSaveKind, CustomJarState, InfoMessage, Launcher, ManageModsMessage, MenuExportInstance,
-    MenuLicense, MenuWelcome, Message, ProgressBar, State,
+    MenuLicense, MenuTestSuite, MenuWelcome, Message, ProgressBar, State,
 };
 
 impl Launcher {
@@ -427,7 +427,7 @@ impl Launcher {
         if kind == InstanceKind::Client
             && let Some(menu) = &mut self.test_suite
         {
-            menu.installed = list.iter().cloned().collect();
+            menu.installed = Some(MenuTestSuite::filter_installed(list.iter().cloned()));
         }
         self.instances.list_loaded(list, kind);
     }

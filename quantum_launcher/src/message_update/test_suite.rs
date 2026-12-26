@@ -105,8 +105,7 @@ impl Launcher {
                 let installed = self
                     .instances
                     .list_get(InstanceKind::Client)
-                    .map(|n| n.iter().cloned().collect())
-                    .unwrap_or_default();
+                    .map(|n| MenuTestSuite::filter_installed(n.iter().cloned()));
                 let mut menu = MenuTestSuite {
                     versions: versions
                         .into_iter()
@@ -142,22 +141,30 @@ impl Launcher {
 
                 return Task::batch([load_forge, load_neoforge]);
             }
-            TestSuiteMessage::LoadedForge(items) => match items {
-                Ok(items) => {
-                    if let Some(n) = &mut self.test_suite {
-                        n.versions_forge = Some(items);
+            TestSuiteMessage::LoadedForge(items) => {
+                let items = match items {
+                    Ok(items) => items,
+                    Err(err) => {
+                        self.set_error(err);
+                        HashSet::new()
                     }
+                };
+                if let Some(n) = &mut self.test_suite {
+                    n.versions_forge = Some(items);
                 }
-                Err(err) => self.set_error(err),
-            },
-            TestSuiteMessage::LoadedNeoforge(items) => match items {
-                Ok(items) => {
-                    if let Some(n) = &mut self.test_suite {
-                        n.versions_neoforge = Some(items);
+            }
+            TestSuiteMessage::LoadedNeoforge(items) => {
+                let items = match items {
+                    Ok(items) => items,
+                    Err(err) => {
+                        self.set_error(err);
+                        HashSet::new()
                     }
+                };
+                if let Some(n) = &mut self.test_suite {
+                    n.versions_neoforge = Some(items);
                 }
-                Err(err) => self.set_error(err),
-            },
+            }
             TestSuiteMessage::ToggleLoader(loader, enabled) => {
                 if let Some(n) = &mut self.test_suite {
                     n.loaders.set(loader, enabled);

@@ -230,10 +230,11 @@ impl MenuTestSuite {
             .padding([4, 8])
             .on_press(TestSuiteMessage::SelectEssential.into());
 
-        let any_selected_idle = self
-            .versions
-            .iter()
-            .any(|(_, state)| state.selected && state.status == TestStatus::Idle);
+        let any_selected_idle = self.is_ready()
+            && self
+                .versions
+                .iter()
+                .any(|(_, state)| state.selected && state.status == TestStatus::Idle);
 
         let start_selected = any_selected_idle.then(|| {
             widget::button(
@@ -455,23 +456,23 @@ impl MenuTestSuite {
                 view_status_box(loader, active, state.result(loader), running)
             });
 
-        let action_button = if !self.is_downloaded(name) {
-            Some(
-                widget::button(icons::download_s(12))
-                    .padding([2, 4])
-                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
-                    .on_press_maybe(
-                        (state.status == TestStatus::Idle)
-                            .then_some(TestSuiteMessage::StartVersion(name.to_owned()).into()),
-                    ),
-            )
-        } else {
-            (state.status == TestStatus::Idle).then(|| {
+        let can_start = state.status == TestStatus::Idle && self.is_ready();
+        let action_button = if self.is_downloaded(name) {
+            can_start.then(|| {
                 widget::button(icons::play_s(12))
                     .padding([2, 4])
                     .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
                     .on_press(TestSuiteMessage::StartVersion(name.to_owned()).into())
             })
+        } else {
+            Some(
+                widget::button(icons::download_s(12))
+                    .padding([2, 4])
+                    .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
+                    .on_press_maybe(
+                        can_start.then_some(TestSuiteMessage::StartVersion(name.to_owned()).into()),
+                    ),
+            )
         };
 
         let status_label = state

@@ -6,9 +6,10 @@ use std::{
 
 use indexmap::IndexMap;
 use ql_core::{
-    DownloadProgress, GenericProgress, LAUNCHER_DIR, ListEntryKind, Loader,
+    DownloadProgress, GenericProgress, Instance, LAUNCHER_DIR, ListEntryKind, Loader,
     is_instance_name_sanitized, sanitize_instance_name,
 };
+use ql_instances::DOWNLOAD_LOCK_FILE;
 use serde::{Deserialize, Serialize};
 
 use crate::state::ProgressBar;
@@ -23,7 +24,7 @@ pub struct MenuTestSuite {
     pub tab: TestSuiteTab,
     pub filters_open: bool,
     pub jobs: TestJobs,
-    pub installed: HashSet<String>,
+    pub installed: Option<HashSet<String>>,
 
     // Cached:
     pub visible_versions: Vec<String>,
@@ -33,6 +34,19 @@ pub struct MenuTestSuite {
 }
 
 impl MenuTestSuite {
+    /// Filters out instances whose download is still incomplete.
+    pub fn filter_installed(names: impl IntoIterator<Item = String>) -> HashSet<String> {
+        names
+            .into_iter()
+            .filter(|name| {
+                !Instance::client(name)
+                    .get_instance_path()
+                    .join(DOWNLOAD_LOCK_FILE)
+                    .exists()
+            })
+            .collect()
+    }
+
     /// Recomputes all cached data. Call after any state change.
     pub fn refresh(&mut self) {
         let visible: Vec<String> = self
@@ -131,6 +145,13 @@ impl MenuTestSuite {
         records
     }
 
+    /// Whether the compatibility lists and instance list have finished loading.
+    pub fn is_ready(&self) -> bool {
+        self.versions_forge.is_some()
+            && self.versions_neoforge.is_some()
+            && self.installed.is_some()
+    }
+
     /// Whether `loader` can be tested on `version`.
     pub fn supports(&self, version: &str, loader: TestLoaders) -> bool {
         match loader {
@@ -192,31 +213,41 @@ impl MenuTestSuite {
     }
 
     pub fn is_downloaded(&self, version: &str) -> bool {
-        if self.installed.contains(version) {
+        let Some(installed) = &self.installed else {
+            return false;
+        };
+        if installed.contains(version) {
             return true;
         }
         if is_instance_name_sanitized(version) {
             return false;
         }
         let name = sanitize_instance_name(version.to_owned());
-        self.installed.contains(&name)
+        installed.contains(&name)
     }
 
     /// Starts testing `version`, downloading it first if needed.
     ///
     /// Re-runs only failed loaders if any, otherwise restarts from scratch.
     pub fn start_version(&mut self, version: &str) {
-        let Some(state) = self.versions.get_mut(version) else {
+        if !self.is_ready() {
+            return;
+        }
+        let Some(state) = self.versions.get(version) else {
             return;
         };
         if state.status != TestStatus::Idle {
             return;
         }
 
-        let failed: Vec<TestLoaders> = TestLoaders::ALL_LOADERS
-            .into_iter()
+        let failed: Vec<TestLoaders> = self
+            .expected_loaders(version)
             .filter(|&loader| state.result(loader) == TestResult::Failed)
             .collect();
+
+        let Some(state) = self.versions.get_mut(version) else {
+            return;
+        };
 
         if failed.is_empty() {
             state.results.clear();
@@ -285,8 +316,9 @@ impl MenuTestSuite {
                     state.error = Some(truncate_fail(err));
                     return None;
                 }
-                self.installed
-                    .insert(sanitize_instance_name(version.clone()));
+                if let Some(installed) = &mut self.installed {
+                    installed.insert(sanitize_instance_name(version.clone()));
+                }
                 self.next_job(&version)
             }
             TestJob::Launch { loader, .. } => {
