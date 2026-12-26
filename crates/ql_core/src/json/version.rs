@@ -220,6 +220,7 @@ impl VersionDetails {
                 "https://build.lwjgl.org/release/{libver}/bin/{libname}/{libname}-natives-{substr}.jar"
             );
             artifact.url = new_url;
+            artifact.size = 0; // Zero skips the check
             if let Some(name_stripped) = name.strip_suffix("linux") {
                 *name = format!("{name_stripped}{substr}")
             }
@@ -513,7 +514,7 @@ impl Library {
                 Some(LibraryDownloadArtifact {
                     path: Some(flib.get_path()),
                     sha1: String::new(),
-                    size: serde_json::Number::from_u128(0).unwrap(),
+                    size: 0,
                     url: flib.get_url()?,
                 })
             }
@@ -917,7 +918,7 @@ impl Debug for RuleOS {
 pub struct LibraryDownloadArtifact {
     path: Option<String>,
     sha1: String,
-    size: serde_json::Number,
+    size: u64,
     pub url: String,
 }
 
@@ -930,7 +931,7 @@ impl Debug for LibraryDownloadArtifact {
         }
         s = s.field("url", &self.url);
         s = s.field("sha1", &self.sha1);
-        s = s.field("size", &self.size.as_i64());
+        s = s.field("size", &self.size);
         s.finish()
     }
 }
@@ -938,7 +939,7 @@ impl Debug for LibraryDownloadArtifact {
 impl LibraryDownloadArtifact {
     #[must_use]
     pub fn expected_size(&self) -> Option<u64> {
-        self.size.as_u64().filter(|&s| s > 0)
+        (self.size > 0).then_some(self.size)
     }
 
     #[must_use]

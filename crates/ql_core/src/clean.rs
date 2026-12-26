@@ -163,6 +163,9 @@ pub async fn assets_dir() -> Result<u64, JsonFileError> {
     let mut cleaned_size = 0;
 
     let objects_dir = assets_dir.join("objects");
+    if !exists(&objects_dir).await {
+        return Ok(0);
+    }
     let mut objects = fs::read_dir(&objects_dir).await.path(&objects_dir)?;
     while let Some(next) = objects.next_entry().await.path(&objects_dir)? {
         let o_dir_path = next.path();
