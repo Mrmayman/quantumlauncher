@@ -109,7 +109,7 @@ impl Library {
             return Ok(());
         };
         let path = libraries_dir.join(self.get_path());
-        crate::libraries::redownload_library_file(&url, &path).await?;
+        crate::libraries::download_library_file(&url, &path).await?;
         Ok(())
     }
 }

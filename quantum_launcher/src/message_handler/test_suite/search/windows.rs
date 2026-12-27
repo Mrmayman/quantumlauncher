@@ -11,7 +11,7 @@ pub fn cleanup() {}
 pub fn search_for_window(pid: u32) -> bool {
     get_all_windows_with_pids()
         .into_iter()
-        .any(|&(_, window_pid)| window_pid == pid)
+        .any(|(_, window_pid)| window_pid == pid)
 }
 
 fn get_all_windows_with_pids() -> Vec<(HWND, u32)> {
