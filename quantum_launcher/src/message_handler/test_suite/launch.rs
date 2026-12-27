@@ -1,6 +1,8 @@
 use std::{process::ExitStatus, sync::Arc, time::Duration};
 
-use ql_core::{Instance, IntoStringError, read_log::Diagnostic, sanitize_instance_name};
+use ql_core::{
+    Instance, IntoStringError, json::GlobalSettings, read_log::Diagnostic, sanitize_instance_name,
+};
 use ql_mod_manager::loaders::uninstall_loader;
 
 use crate::state::{TestFail, TestLoaders};
@@ -13,6 +15,8 @@ pub async fn launch_test_instance(
     version: String,
     loader: TestLoaders,
     timeout: Duration,
+    global_settings: Option<GlobalSettings>,
+    extra_java_args: Vec<String>,
 ) -> Result<(), TestFail> {
     let instance_name = sanitize_instance_name(version);
     let instance = Instance::client(&instance_name);
@@ -30,8 +34,8 @@ pub async fn launch_test_instance(
         None,
         None,
         None,
-        None,
-        Vec::new(),
+        global_settings,
+        extra_java_args,
     )
     .await
     .map_err(|err| TestFail::new(part.as_str(), err.to_string()))?;

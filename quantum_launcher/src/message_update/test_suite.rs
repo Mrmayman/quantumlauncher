@@ -8,7 +8,8 @@ use std::{
 
 use iced::{Task, widget::scrollable};
 use ql_core::{
-    InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntryKind, err, json::forge::ForgeVersionsJson,
+    InstanceKind, IntoStringError, LAUNCHER_DIR, ListEntryKind, err,
+    json::{GlobalSettings, forge::ForgeVersionsJson},
 };
 
 use crate::{
@@ -441,6 +442,9 @@ impl Launcher {
         let mut tasks = Vec::new();
         let timeout = Duration::from_secs(menu.timeout_secs);
 
+        let global_settings = self.config.global_settings.clone();
+        let extra_java_args = self.config.extra_java_args.clone().unwrap_or_default();
+
         while menu.jobs.running.len() < MAX_CONCURRENT_INSTALLS {
             let Some(job) = menu.jobs.pop_install() else {
                 break;
@@ -454,7 +458,12 @@ impl Launcher {
                 }
                 TestJob::Launch { .. } => {}
             }
-            let (running, task) = start_job(job, timeout);
+            let (running, task) = start_job(
+                job,
+                timeout,
+                global_settings.clone(),
+                extra_java_args.clone(),
+            );
             menu.jobs.running.push(running);
             tasks.push(task);
         }
@@ -466,7 +475,12 @@ impl Launcher {
             if let TestJob::Launch { version, loader } = &job {
                 menu.set_status(version, TestStatus::Launching(*loader));
             }
-            let (running, task) = start_job(job, timeout);
+            let (running, task) = start_job(
+                job,
+                timeout,
+                global_settings.clone(),
+                extra_java_args.clone(),
+            );
             menu.jobs.running_launches.push(running);
             tasks.push(task);
         }
@@ -521,7 +535,12 @@ fn save_test_records(records: HashMap<String, TestRecord>) -> Task<Message> {
     )
 }
 
-fn start_job(job: TestJob, timeout: Duration) -> (RunningJob, Task<Message>) {
+fn start_job(
+    job: TestJob,
+    timeout: Duration,
+    global_settings: Option<GlobalSettings>,
+    extra_java_args: Vec<String>,
+) -> (RunningJob, Task<Message>) {
     let started = Instant::now();
     let msg_job = job.clone();
     let (progress, future): (Option<TestJobProgress>, JobFuture) = match &job {
@@ -542,7 +561,13 @@ fn start_job(job: TestJob, timeout: Duration) -> (RunningJob, Task<Message>) {
             (Some(progress), future)
         }
         TestJob::Launch { version, loader } => {
-            let future = Box::pin(launch_test_instance(version.clone(), *loader, timeout));
+            let future = Box::pin(launch_test_instance(
+                version.clone(),
+                *loader,
+                timeout,
+                global_settings,
+                extra_java_args,
+            ));
             (None, future)
         }
     };
