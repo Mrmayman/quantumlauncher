@@ -16,10 +16,11 @@ use crate::{
         create_test_instance, install_test_loader, launch_test_instance,
     },
     state::{
-        LAUNCH_TIMEOUT_DEFAULT_SECS, LAUNCH_TIMEOUT_MAX_SECS, LAUNCH_TIMEOUT_MIN_SECS, Launcher,
-        LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State,
-        TEST_SUITE_GRID_SCROLL_ID, TestFail, TestJob, TestJobProgress, TestJobs, TestLoaders,
-        TestRecord, TestState, TestStatus, TestSuiteMessage, TestSuiteTab,
+        LAUNCH_CONCURRENCY_MAX, LAUNCH_CONCURRENCY_MIN, LAUNCH_TIMEOUT_DEFAULT_SECS,
+        LAUNCH_TIMEOUT_MAX_SECS, LAUNCH_TIMEOUT_MIN_SECS, Launcher, LauncherSettingsTab,
+        MenuTestSuite, Message, ProgressBar, RunningJob, State, TEST_SUITE_GRID_SCROLL_ID,
+        TestFail, TestJob, TestJobProgress, TestJobs, TestLoaders, TestRecord, TestState,
+        TestStatus, TestSuiteMessage, TestSuiteTab,
     },
 };
 
@@ -129,10 +130,10 @@ impl Launcher {
                     loaders: TestLoaders::all(),
                     shown_categories: ListEntryKind::ALL.iter().copied().collect(),
                     tab: TestSuiteTab::default(),
-                    filters_open: false,
-                    info_open: false,
+                    modal: None,
                     timeout_secs: LAUNCH_TIMEOUT_DEFAULT_SECS,
                     timeout_input: LAUNCH_TIMEOUT_DEFAULT_SECS.to_string(),
+                    launch_concurrency: default_launch_concurrency(),
                     jobs: TestJobs::default(),
                     installed,
                     hovered: None,
@@ -217,18 +218,22 @@ impl Launcher {
                     scrollable::AbsoluteOffset::default(),
                 );
             }
-            TestSuiteMessage::ToggleFilters => {
+            TestSuiteMessage::ToggleModal(m) => {
                 if let Some(n) = &mut self.test_suite {
-                    n.filters_open = !n.filters_open;
-                    n.hovered = None;
-                    n.confirm_delete = None;
+                    n.toggle_modal(m);
+                    return scrollable::scroll_to(
+                        scrollable::Id::new(TEST_SUITE_GRID_SCROLL_ID),
+                        scrollable::AbsoluteOffset {
+                            x: 0.0,
+                            y: n.grid_scroll,
+                        },
+                    );
                 }
             }
-            TestSuiteMessage::ToggleInfo => {
-                if let Some(n) = &mut self.test_suite {
-                    n.info_open = !n.info_open;
-                    n.hovered = None;
-                    n.confirm_delete = None;
+            TestSuiteMessage::LaunchConcurrencyChanged(n) => {
+                if let Some(menu) = &mut self.test_suite {
+                    menu.launch_concurrency =
+                        (n.round() as usize).clamp(LAUNCH_CONCURRENCY_MIN, LAUNCH_CONCURRENCY_MAX);
                 }
             }
             TestSuiteMessage::TimeoutChanged(secs) => {
@@ -454,8 +459,7 @@ impl Launcher {
             tasks.push(task);
         }
 
-        let max_launches = max_concurrent_launches();
-        while menu.jobs.running_launches.len() < max_launches {
+        while menu.jobs.running_launches.len() < menu.launch_concurrency {
             let Some(job) = menu.jobs.pop_launch() else {
                 break;
             };
@@ -482,9 +486,9 @@ impl Launcher {
     }
 }
 
-fn max_concurrent_launches() -> usize {
+fn default_launch_concurrency() -> usize {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    (threads / 4).clamp(1, 4)
+    (threads / 4).clamp(LAUNCH_CONCURRENCY_MIN, LAUNCH_CONCURRENCY_MAX)
 }
 
 type JobFuture = Pin<Box<dyn Future<Output = Result<(), TestFail>> + Send>>;

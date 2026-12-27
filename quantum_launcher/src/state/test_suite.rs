@@ -18,6 +18,8 @@ pub const TEST_SUITE_GRID_SCROLL_ID: &str = "MenuTestSuite:grid";
 pub const LAUNCH_TIMEOUT_DEFAULT_SECS: u64 = 60;
 pub const LAUNCH_TIMEOUT_MIN_SECS: u64 = 10;
 pub const LAUNCH_TIMEOUT_MAX_SECS: u64 = 300;
+pub const LAUNCH_CONCURRENCY_MIN: usize = 1;
+pub const LAUNCH_CONCURRENCY_MAX: usize = 4;
 
 pub struct MenuTestSuite {
     pub versions: IndexMap<String, TestState>,
@@ -27,10 +29,11 @@ pub struct MenuTestSuite {
     pub loaders: TestLoaders,
     pub shown_categories: HashSet<ListEntryKind>,
     pub tab: TestSuiteTab,
-    pub filters_open: bool,
-    pub info_open: bool,
+    /// At most one dropdown/popover is open at a time.
+    pub modal: Option<TestModal>,
     pub timeout_secs: u64,
     pub timeout_input: String,
+    pub launch_concurrency: usize,
     pub jobs: TestJobs,
     pub installed: Option<HashSet<String>>,
     pub hovered: Option<String>,
@@ -49,6 +52,17 @@ pub struct MenuTestSuite {
 }
 
 impl MenuTestSuite {
+    /// Opens `modal`, or closes it if already open. Only one modal is open at a time.
+    pub fn toggle_modal(&mut self, modal: TestModal) {
+        self.modal = if self.modal == Some(modal) {
+            None
+        } else {
+            Some(modal)
+        };
+        self.hovered = None;
+        self.confirm_delete = None;
+    }
+
     /// Filters out instances whose download is still incomplete.
     pub fn filter_installed(names: impl IntoIterator<Item = String>) -> HashSet<String> {
         names
@@ -318,10 +332,14 @@ impl MenuTestSuite {
             return;
         }
 
-        let failed: Vec<TestLoaders> = self
-            .expected_loaders(version)
-            .filter(|&loader| state.result(loader) == TestResult::Failed)
-            .collect();
+        let downloaded = self.is_downloaded(version);
+        let failed: Vec<TestLoaders> = if downloaded {
+            self.expected_loaders(version)
+                .filter(|&loader| state.result(loader) == TestResult::Failed)
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let Some(state) = self.versions.get_mut(version) else {
             return;
@@ -338,14 +356,14 @@ impl MenuTestSuite {
         }
         state.error = None;
 
-        let job = if let Some(&loader) = failed.first() {
-            Some(Self::job_for_loader(version.to_owned(), loader))
-        } else if self.is_downloaded(version) {
-            self.next_job(version)
-        } else {
+        let job = if !downloaded {
             Some(TestJob::CreateInstance {
                 version: version.to_owned(),
             })
+        } else if let Some(&loader) = failed.first() {
+            Some(Self::job_for_loader(version.to_owned(), loader))
+        } else {
+            self.next_job(version)
         };
         if let Some(job) = job {
             self.enqueue_job(job);
@@ -602,6 +620,12 @@ impl std::fmt::Display for TestSuiteTab {
             TestSuiteTab::Jobs => "Jobs",
         })
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TestModal {
+    Filters,
+    Info,
 }
 
 bitflags::bitflags! {

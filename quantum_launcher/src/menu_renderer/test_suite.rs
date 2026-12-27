@@ -13,10 +13,10 @@ use crate::{
         style_button_color, tooltip, tsubtitle, widgets::SplitWrap,
     },
     state::{
-        LAUNCH_TIMEOUT_MAX_SECS, LAUNCH_TIMEOUT_MIN_SECS, Launcher, LauncherSettingsMessage,
-        LauncherSettingsTab, MenuTestSuite, Message, RunningJob, TEST_SUITE_GRID_SCROLL_ID,
-        TestJob, TestJobProgress, TestLoaders, TestResult, TestState, TestStatus, TestSuiteMessage,
-        TestSuiteTab,
+        LAUNCH_CONCURRENCY_MAX, LAUNCH_CONCURRENCY_MIN, LAUNCH_TIMEOUT_MAX_SECS,
+        LAUNCH_TIMEOUT_MIN_SECS, Launcher, LauncherSettingsMessage, LauncherSettingsTab,
+        MenuTestSuite, Message, RunningJob, TEST_SUITE_GRID_SCROLL_ID, TestJob, TestJobProgress,
+        TestLoaders, TestModal, TestResult, TestState, TestStatus, TestSuiteMessage, TestSuiteTab,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -128,19 +128,19 @@ impl MenuTestSuite {
             .style(|t: &LauncherTheme, s| {
                 t.style_button(
                     s,
-                    if self.info_open {
+                    if self.modal == Some(TestModal::Info) {
                         StyleButton::Round
                     } else {
                         StyleButton::RoundDark
                     },
                 )
             })
-            .on_press(TestSuiteMessage::ToggleInfo.into())
+            .on_press(TestSuiteMessage::ToggleModal(TestModal::Info).into())
             .into()
     }
 
     fn render_info_overlay<'a>(&'a self, base: Element<'a>) -> Element<'a> {
-        if !self.info_open {
+        if self.modal != Some(TestModal::Info) {
             return base;
         }
 
@@ -183,6 +183,18 @@ impl MenuTestSuite {
             .spacing(6),
         ];
 
+        let concurrency = column![
+            widget::text!("Concurrent Launches ({})", self.launch_concurrency)
+                .size(13)
+                .style(tsubtitle),
+            widget::slider(
+                LAUNCH_CONCURRENCY_MIN as f32..=LAUNCH_CONCURRENCY_MAX as f32,
+                self.launch_concurrency as f32,
+                |n| TestSuiteMessage::LaunchConcurrencyChanged(n).into(),
+            )
+            .step(1.0_f32),
+        ];
+
         let has_results = self
             .versions
             .values()
@@ -210,6 +222,8 @@ impl MenuTestSuite {
                         info,
                         widget::horizontal_rule(1).style(barthin),
                         timeout,
+                        widget::horizontal_rule(1).style(barthin),
+                        concurrency,
                         widget::horizontal_rule(1).style(barthin),
                         row![
                             widget::button(
@@ -250,19 +264,19 @@ impl MenuTestSuite {
         .style(|t: &LauncherTheme, s| {
             t.style_button(
                 s,
-                if self.filters_open {
+                if self.modal == Some(TestModal::Filters) {
                     StyleButton::Round
                 } else {
                     StyleButton::RoundDark
                 },
             )
         })
-        .on_press(TestSuiteMessage::ToggleFilters.into())
+        .on_press(TestSuiteMessage::ToggleModal(TestModal::Filters).into())
         .into()
     }
 
     fn render_filters_overlay<'a>(&'a self, base: Column<'a>) -> Element<'a> {
-        if !self.filters_open || self.tab == TestSuiteTab::Jobs {
+        if self.modal != Some(TestModal::Filters) || self.tab == TestSuiteTab::Jobs {
             return base.into();
         }
 

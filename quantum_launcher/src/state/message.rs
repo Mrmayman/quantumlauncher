@@ -8,7 +8,7 @@ use crate::{
     message_handler::ForgeKind,
     state::{
         CreateInstanceFabricVersionsKey, CreateInstanceTab, InfoMessage, LaunchModal,
-        MenuEditModsModal, SidebarScroll, TestFail, TestJob, TestLoaders, TestSuiteTab,
+        MenuEditModsModal, SidebarScroll, TestFail, TestJob, TestLoaders, TestModal, TestSuiteTab,
     },
     stylesheet::styles::{LauncherThemeColor, LauncherThemeLightness},
 };
@@ -510,9 +510,9 @@ pub enum TestSuiteMessage {
     ToggleVersion(String),
     ToggleCategory(ListEntryKind),
     ChangeTab(TestSuiteTab),
-    ToggleFilters,
-    ToggleInfo,
+    ToggleModal(TestModal),
     TimeoutChanged(f32),
+    LaunchConcurrencyChanged(f32),
     TimeoutInput(String),
     TimeoutInputSubmit,
     GridScrolled(f32),
