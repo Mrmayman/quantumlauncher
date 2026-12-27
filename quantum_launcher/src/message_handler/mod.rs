@@ -33,6 +33,7 @@ pub const SIDEBAR_LIMIT_LEFT: f32 = 135.0;
 
 mod arrow_keys;
 mod iced_event;
+pub mod test_suite;
 
 impl Launcher {
     pub fn on_selecting_instance(&mut self) -> Task<Message> {

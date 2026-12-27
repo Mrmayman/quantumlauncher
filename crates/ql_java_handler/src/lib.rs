@@ -57,9 +57,10 @@ use json::{
 };
 use owo_colors::OwoColorize;
 use std::{
+    collections::HashMap,
     env::consts::ARCH,
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc::Sender},
+    sync::{Arc, LazyLock, Mutex, mpsc::Sender},
 };
 use thiserror::Error;
 use tokio::fs;
@@ -146,6 +147,17 @@ pub async fn get_java_binary(
     java_install_progress_sender: Option<&Sender<GenericProgress>>,
 ) -> Result<PathBuf, JavaInstallError> {
     let java_dir = LAUNCHER_DIR.join("java_installs").join(version.to_string());
+
+    // Serialize installs of the same Java version within this process.
+    let lock = {
+        let mut locks = INSTALL_LOCKS.lock().await;
+        locks
+            .entry(java_dir.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    };
+    let _guard = lock.lock().await;
+
     let is_incomplete_install = exists(java_dir.join("install.lock")).await;
 
     if !exists(&java_dir).await || is_incomplete_install {
@@ -156,6 +168,10 @@ pub async fn get_java_binary(
     let bin_path = find_java_bin_in_dir(name, &java_dir).await?;
     Ok(canonicalize_a(&bin_path).await)
 }
+
+/// Installs currently in progress, keyed by install directory.
+static INSTALL_LOCKS: LazyLock<tokio::sync::Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(HashMap::new()));
 
 /// Intelligently searches the given path for the given Java binary name, and returns a `PathBuf` to if found.
 ///

@@ -707,12 +707,21 @@ impl LaunchedProcess {
     }
 }
 
+const DISALLOWED_INSTANCE_NAME_CHARS: &[char] = &[
+    '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\'', '\0', '\u{7F}',
+];
+
+fn is_disallowed_instance_name_char(c: char) -> bool {
+    DISALLOWED_INSTANCE_NAME_CHARS.contains(&c) || ('\u{1}'..='\u{1F}').contains(&c)
+}
+
 #[must_use]
 pub fn sanitize_instance_name(mut name: String) -> String {
-    let mut disallowed = vec![
-        '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\'', '\0', '\u{7F}',
-    ];
-    disallowed.extend('\u{1}'..='\u{1F}');
-    name.retain(|c| !disallowed.contains(&c));
+    name.retain(|c| !is_disallowed_instance_name_char(c));
     name.trim().to_owned()
+}
+
+#[must_use]
+pub fn is_instance_name_sanitized(name: &str) -> bool {
+    name.trim() == name && !name.chars().any(is_disallowed_instance_name_char)
 }

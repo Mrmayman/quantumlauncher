@@ -847,6 +847,7 @@ pub struct MenuLauncherSettings {
 
     pub outmsg: Option<String>,
     pub outmsg_at: SettingsOutmsg,
+    pub waiting_for_resize: bool,
 }
 
 pub enum SettingsOutmsg {
@@ -1040,7 +1041,8 @@ pub enum State {
         url: String,
     },
     CreateShortcut(MenuShortcut),
-
+    TestSuite,
+    TestSuiteWarning,
     License(MenuLicense),
 }
 

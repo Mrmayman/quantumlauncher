@@ -1,6 +1,5 @@
 use crate::{
     config::UiWindowDecorations,
-    message_update::MSG_RESIZE,
     state::{AutoSaveKind, Launcher, LauncherSettingsMessage, LauncherSettingsTab, Message, State},
 };
 use iced::Task;
@@ -16,6 +15,13 @@ impl Launcher {
             LauncherSettingsMessage::Open(tab) => {
                 self.go_to_launcher_settings(tab);
             }
+            LauncherSettingsMessage::Back => {
+                if crate::cli::is_test_mode() {
+                    self.state = State::TestSuite;
+                } else {
+                    return self.go_to_main_menu(None);
+                }
+            }
             LauncherSettingsMessage::ColorSchemePicked(color) => {
                 self.config.ui_theme = Some(color);
                 self.theme.color = color;
@@ -30,9 +36,9 @@ impl Launcher {
                 self.theme.alpha = opacity;
             }
             LauncherSettingsMessage::UiScaleApply => {
-                if let State::LauncherSettings(menu) = &self.state {
+                if let State::LauncherSettings(menu) = &mut self.state {
                     self.config.ui_scale = Some(menu.temp_scale);
-                    self.state = State::GenericMessage(MSG_RESIZE.to_owned());
+                    menu.waiting_for_resize = true;
                 }
             }
             LauncherSettingsMessage::UiIdleFps(fps) => {

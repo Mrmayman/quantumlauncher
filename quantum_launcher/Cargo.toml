@@ -69,6 +69,8 @@ rfd.workspace = true     # File picker
 constcat = "0.6"
 rand = "0.10"            # Instance folder unique id
 sysinfo.workspace = true # Dynamic min/max RAM allocation
+bitflags = "2"
+indexmap = "2"
 
 # For Discord Rich Presence management
 filthy-rich = "1"
@@ -94,4 +96,13 @@ notify-rust = { version = "4", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62.*", features = ["Win32_System_Console"] }
+windows = { version = "0.62.*", features = [
+    "Win32_System_Console",
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = { version = "0.25", features = ["catalina"] }
+core-foundation = "0.10"

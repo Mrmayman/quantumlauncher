@@ -5,7 +5,7 @@ use ql_core::{
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
-pub struct MclogsResponse {
+struct MclogsResponse {
     success: bool,
     // pub id: Option<String>,
     url: Option<String>,
@@ -43,6 +43,14 @@ pub async fn upload_log(content: String, instance: Instance) -> Result<String, S
             key: "loader",
             value: config.mod_type.to_string(),
             label: "Mod Loader",
+        });
+    }
+
+    if instance.is_server() {
+        metadata.push(Metadata {
+            key: "is_server",
+            value: "true".to_owned(),
+            label: "Is Server?",
         });
     }
 

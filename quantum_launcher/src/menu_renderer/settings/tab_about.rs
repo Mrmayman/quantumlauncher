@@ -4,9 +4,9 @@ use ql_core::WEBSITE;
 use crate::{
     icons,
     menu_renderer::{
-        Column, DISCORD, GITHUB, MATRIX, button_with_icon, settings::IMG_ICED, underline,
+        Column, DISCORD, GITHUB, MATRIX, button_with_icon, settings::IMG_ICED, tooltip, underline,
     },
-    state::Message,
+    state::{Message, TestSuiteMessage},
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
 
@@ -52,6 +52,12 @@ pub(super) fn view() -> Column<'static> {
         .spacing(5),
         menus,
         links,
+        tooltip(
+            button_with_icon(icons::download_s(14), "Test Suite...", 14)
+                .on_press(TestSuiteMessage::Open.into()),
+            "Intended for developers!",
+            widget::tooltip::Position::Bottom,
+        ),
         widget::button(widget::image(IMG_ICED.clone()).height(40))
             .on_press(Message::CoreOpenLink("https://iced.rs".to_owned()))
             .padding(5)

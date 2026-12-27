@@ -16,6 +16,7 @@ mod presets;
 mod recommended;
 mod settings;
 mod shortcuts;
+mod test_suite;
 
 use crate::state::{
     self, GameLogMessage, InfoMessage, InstallFabricMessage, InstallOptifineMessage,
@@ -307,6 +308,7 @@ impl Launcher {
             arg_split_by_space: true,
             outmsg: None,
             outmsg_at: state::SettingsOutmsg::Assets,
+            waiting_for_resize: false,
         });
     }
 

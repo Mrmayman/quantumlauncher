@@ -8,7 +8,6 @@ members = [
     "crates/ql_auth",
     # Binaries
     "quantum_launcher",
-    "tests",
     # Utility Libraries
     "crates/ql_java_handler",
     "crates/ezshortcut",

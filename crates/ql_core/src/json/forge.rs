@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Deserialize)]
 pub struct ForgeVersionsJson {
-    promos: HashMap<String, String>,
+    pub promos: HashMap<String, String>,
 }
 
 impl ForgeVersionsJson {
