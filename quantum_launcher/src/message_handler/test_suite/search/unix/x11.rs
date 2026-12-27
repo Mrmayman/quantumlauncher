@@ -6,7 +6,7 @@ use ql_core::err;
 use super::kwin;
 
 pub fn search_for_window(pid: u32) -> bool {
-    let is_wl = std::env::var("WAYLAND_DISPLAY").is_ok();
+    let is_wl = std::env::var("WAYLAND_DISPLAY").is_ok_and(|n| !n.is_empty());
 
     if !has_xdotool() {
         return is_wl && kwin::search_for_window(pid);

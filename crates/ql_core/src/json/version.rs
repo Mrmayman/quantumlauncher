@@ -184,7 +184,7 @@ impl VersionDetails {
         if self.is_before_or_eq(V_LAST_LINUX_ARM)
             && !crate::json::manifest::BETTERJSONS_BORKED
                 .iter()
-                .any(|n| n.0 == self.id)
+                .any(|n| n.0 == self.id || n.1 == self.id)
         {
             return;
         }
@@ -601,6 +601,15 @@ impl Library {
         let classifiers = downloads.classifiers.as_ref()?;
 
         let arch = Arch::current();
+
+        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+        if self
+            .name
+            .as_ref()
+            .is_some_and(|n| n == "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209")
+        {
+            return Some("https://files.betacraft.uk/launcher/v2/assets/libraries/lwjgl/lwjgl-2.9.6-natives-windows-aarch64.jar".to_owned());
+        }
 
         for key in self.native_keys() {
             let Some(classifier_name) = natives.get(&key) else {

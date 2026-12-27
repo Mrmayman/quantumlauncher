@@ -644,9 +644,9 @@ impl TestLoaders {
     pub const ALL_LOADERS: [TestLoaders; 5] = [
         Self::VANILLA,
         Self::FABRIC,
+        Self::QUILT,
         Self::FORGE,
         Self::NEOFORGE,
-        Self::QUILT,
     ];
 
     pub fn short_name(self) -> &'static str {
