@@ -5,16 +5,8 @@
 ### Build steps
 
 ```sh
-# on macOS
-cp ~/Library/Application\ Support/QuantumLauncher/libraries/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar .
-# on Linux
-cp ~/.local/share/QuantumLauncher/libraries/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar .
-
 rm -rf build && mkdir -p build
-# preferably JDK 8
-javac -source 8 -target 8 -cp asm-9.10.1.jar GlfwIconFixAgent.java -d build
-
-(cd build && jar xf ../asm-9.10.1.jar)
+javac -source 8 -target 8 GlfwIconFixAgent.java -d build
 
 cat > MANIFEST.MF <<'EOF'
 Manifest-Version: 1.0
@@ -22,5 +14,5 @@ Premain-Class: GlfwIconFixAgent
 EOF
 
 jar cfm glfw-icon-fix.jar MANIFEST.MF -C build .
-rm -rf build MANIFEST.MF asm-9.10.1.jar
+rm -rf build MANIFEST.MF
 ```

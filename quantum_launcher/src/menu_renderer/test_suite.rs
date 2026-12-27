@@ -222,8 +222,9 @@ impl MenuTestSuite {
 
     fn render_delete_overlay<'a>(&'a self, base: Element<'a>) -> Element<'a> {
         let Some(versions) = &self.pending_delete else {
-            return base;
+            return widget::stack!(base).into();
         };
+
         let count = versions.len();
         let modal = ctxbox(
             column![

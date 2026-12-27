@@ -40,6 +40,8 @@ const ESSENTIAL: &[&str] = &[
     "1.20.5",
     "26.1-snap1",
     "26.1-snapshot-11",
+    "26.2-pre-1",
+    "26.4.1",
 ];
 
 impl Launcher {
