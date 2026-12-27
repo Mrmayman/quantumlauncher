@@ -13,9 +13,10 @@ use crate::{
         style_button_color, tooltip, tsubtitle, widgets::SplitWrap,
     },
     state::{
-        Launcher, LauncherSettingsMessage, LauncherSettingsTab, MenuTestSuite, Message, RunningJob,
-        TEST_SUITE_GRID_SCROLL_ID, TestJob, TestJobProgress, TestLoaders, TestResult, TestState,
-        TestStatus, TestSuiteMessage, TestSuiteTab,
+        LAUNCH_TIMEOUT_MAX_SECS, LAUNCH_TIMEOUT_MIN_SECS, Launcher, LauncherSettingsMessage,
+        LauncherSettingsTab, MenuTestSuite, Message, RunningJob, TEST_SUITE_GRID_SCROLL_ID,
+        TestJob, TestJobProgress, TestLoaders, TestResult, TestState, TestStatus, TestSuiteMessage,
+        TestSuiteTab,
     },
     stylesheet::{color::Color, styles::LauncherTheme, widgets::StyleButton},
 };
@@ -46,6 +47,7 @@ impl MenuTestSuite {
         .width(Length::Fill);
 
         let main = self.render_filters_overlay(main);
+        let main = self.render_info_overlay(main);
         self.render_delete_overlay(main)
     }
 
@@ -70,7 +72,6 @@ impl MenuTestSuite {
                 .push(widget::horizontal_space())
                 .push(self.view_info_button())
                 .push_maybe((self.tab != TestSuiteTab::Jobs).then(|| self.view_filters_button()))
-                .push(self.view_settings_button())
                 .align_y(Alignment::Center)
                 .padding([0, 15])
                 .spacing(10),
@@ -122,6 +123,27 @@ impl MenuTestSuite {
     }
 
     fn view_info_button(&self) -> Element<'_> {
+        widget::button(icons::lines_s(12))
+            .padding([5, 9])
+            .style(|t: &LauncherTheme, s| {
+                t.style_button(
+                    s,
+                    if self.info_open {
+                        StyleButton::Round
+                    } else {
+                        StyleButton::RoundDark
+                    },
+                )
+            })
+            .on_press(TestSuiteMessage::ToggleInfo.into())
+            .into()
+    }
+
+    fn render_info_overlay<'a>(&'a self, base: Element<'a>) -> Element<'a> {
+        if !self.info_open {
+            return base;
+        }
+
         let info = column![
             widget::text!("OS: {} ({})", std::env::consts::OS, std::env::consts::ARCH).size(12),
             widget::text!("Launcher Version: {LAUNCHER_VERSION_NAME}").size(12),
@@ -137,15 +159,81 @@ impl MenuTestSuite {
         ]
         .spacing(2);
 
-        tooltip(icons::file_info_s(12), info, Position::Bottom).into()
-    }
+        let timeout = column![
+            widget::text!("Launch Timeout ({}s)", self.timeout_secs)
+                .size(13)
+                .style(tsubtitle),
+            row![
+                widget::slider(
+                    LAUNCH_TIMEOUT_MIN_SECS as f32..=LAUNCH_TIMEOUT_MAX_SECS as f32,
+                    self.timeout_secs as f32,
+                    |n| TestSuiteMessage::TimeoutChanged(n).into(),
+                )
+                .step(1.0_f32)
+                .shift_step(5.0_f32),
+                widget::text_input("60", &self.timeout_input)
+                    .on_input(|n| TestSuiteMessage::TimeoutInput(n).into())
+                    .on_submit(TestSuiteMessage::TimeoutInputSubmit.into())
+                    .padding([3, 5])
+                    .width(48)
+                    .size(12),
+                widget::text("s").size(12).style(tsubtitle),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(6),
+        ];
 
-    fn view_settings_button(&self) -> Element<'_> {
-        widget::button(icons::gear_s(14))
+        let has_results = self
+            .versions
+            .values()
+            .any(|state| !state.results.is_empty() || state.error.is_some());
+
+        let reset = has_results.then(|| {
+            widget::button(
+                row![
+                    icons::deselectall_s(12),
+                    widget::text("Reset Results").size(12)
+                ]
+                .align_y(Alignment::Center)
+                .spacing(6),
+            )
             .padding([4, 8])
-            .style(|t: &LauncherTheme, s| t.style_button(s, StyleButton::RoundDark))
-            .on_press(LauncherSettingsMessage::Open(LauncherSettingsTab::default()).into())
-            .into()
+            .on_press(TestSuiteMessage::ClearRecords.into())
+        });
+
+        widget::stack!(
+            base,
+            column![
+                widget::Space::with_height(40),
+                ctxbox(
+                    column![
+                        info,
+                        widget::horizontal_rule(1).style(barthin),
+                        timeout,
+                        widget::horizontal_rule(1).style(barthin),
+                        row![
+                            widget::button(
+                                row![icons::gear_s(12), widget::text("Open Settings").size(12)]
+                                    .align_y(Alignment::Center)
+                                    .spacing(6),
+                            )
+                            .padding([4, 8])
+                            .on_press(
+                                LauncherSettingsMessage::Open(LauncherSettingsTab::default())
+                                    .into()
+                            )
+                        ]
+                        .push_maybe(reset)
+                        .spacing(5)
+                    ]
+                    .spacing(5)
+                )
+                .width(260),
+            ]
+            .width(Length::Fill)
+            .align_x(Alignment::End)
+        )
+        .into()
     }
 
     fn view_filters_button(&self) -> Element<'_> {
@@ -302,24 +390,6 @@ impl MenuTestSuite {
             .on_press(TestSuiteMessage::StartSelected.into())
         });
 
-        let has_results = self
-            .versions
-            .values()
-            .any(|state| !state.results.is_empty() || state.error.is_some());
-
-        let clear_results = has_results.then(|| {
-            widget::button(
-                row![
-                    icons::deselectall_s(12),
-                    widget::text("Reset Results").size(12)
-                ]
-                .align_y(Alignment::Center)
-                .spacing(6),
-            )
-            .padding([4, 8])
-            .on_press(TestSuiteMessage::ClearRecords.into())
-        });
-
         let delete_count = self
             .versions
             .iter()
@@ -375,9 +445,6 @@ impl MenuTestSuite {
         }
 
         let mut right: Vec<Element<'_>> = Vec::new();
-        if let Some(clear_results) = clear_results {
-            right.push(clear_results.into());
-        }
         if let Some(restart_failed) = restart_failed {
             right.push(restart_failed.into());
         }

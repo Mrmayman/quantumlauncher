@@ -3,7 +3,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use iced::{Task, widget::scrollable};
@@ -16,7 +16,8 @@ use crate::{
         create_test_instance, install_test_loader, launch_test_instance,
     },
     state::{
-        Launcher, LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State,
+        LAUNCH_TIMEOUT_DEFAULT_SECS, LAUNCH_TIMEOUT_MAX_SECS, LAUNCH_TIMEOUT_MIN_SECS, Launcher,
+        LauncherSettingsTab, MenuTestSuite, Message, ProgressBar, RunningJob, State,
         TEST_SUITE_GRID_SCROLL_ID, TestFail, TestJob, TestJobProgress, TestJobs, TestLoaders,
         TestRecord, TestState, TestStatus, TestSuiteMessage, TestSuiteTab,
     },
@@ -129,6 +130,9 @@ impl Launcher {
                     shown_categories: ListEntryKind::ALL.iter().copied().collect(),
                     tab: TestSuiteTab::default(),
                     filters_open: false,
+                    info_open: false,
+                    timeout_secs: LAUNCH_TIMEOUT_DEFAULT_SECS,
+                    timeout_input: LAUNCH_TIMEOUT_DEFAULT_SECS.to_string(),
                     jobs: TestJobs::default(),
                     installed,
                     hovered: None,
@@ -218,6 +222,34 @@ impl Launcher {
                     n.filters_open = !n.filters_open;
                     n.hovered = None;
                     n.confirm_delete = None;
+                }
+            }
+            TestSuiteMessage::ToggleInfo => {
+                if let Some(n) = &mut self.test_suite {
+                    n.info_open = !n.info_open;
+                    n.hovered = None;
+                    n.confirm_delete = None;
+                }
+            }
+            TestSuiteMessage::TimeoutChanged(secs) => {
+                if let Some(n) = &mut self.test_suite {
+                    n.timeout_secs = (secs.round() as u64)
+                        .clamp(LAUNCH_TIMEOUT_MIN_SECS, LAUNCH_TIMEOUT_MAX_SECS);
+                    n.timeout_input = n.timeout_secs.to_string();
+                }
+            }
+            TestSuiteMessage::TimeoutInput(input) => {
+                if let Some(n) = &mut self.test_suite {
+                    if let Ok(secs) = input.parse::<u64>() {
+                        n.timeout_secs =
+                            secs.clamp(LAUNCH_TIMEOUT_MIN_SECS, LAUNCH_TIMEOUT_MAX_SECS);
+                    }
+                    n.timeout_input = input;
+                }
+            }
+            TestSuiteMessage::TimeoutInputSubmit => {
+                if let Some(n) = &mut self.test_suite {
+                    n.timeout_input = n.timeout_secs.to_string();
                 }
             }
             TestSuiteMessage::GridScrolled(offset) => {
@@ -402,6 +434,7 @@ impl Launcher {
         };
 
         let mut tasks = Vec::new();
+        let timeout = Duration::from_secs(menu.timeout_secs);
 
         while menu.jobs.running.len() < MAX_CONCURRENT_INSTALLS {
             let Some(job) = menu.jobs.pop_install() else {
@@ -416,7 +449,7 @@ impl Launcher {
                 }
                 TestJob::Launch { .. } => {}
             }
-            let (running, task) = start_job(job);
+            let (running, task) = start_job(job, timeout);
             menu.jobs.running.push(running);
             tasks.push(task);
         }
@@ -429,7 +462,7 @@ impl Launcher {
             if let TestJob::Launch { version, loader } = &job {
                 menu.set_status(version, TestStatus::Launching(*loader));
             }
-            let (running, task) = start_job(job);
+            let (running, task) = start_job(job, timeout);
             menu.jobs.running_launches.push(running);
             tasks.push(task);
         }
@@ -484,7 +517,7 @@ fn save_test_records(records: HashMap<String, TestRecord>) -> Task<Message> {
     )
 }
 
-fn start_job(job: TestJob) -> (RunningJob, Task<Message>) {
+fn start_job(job: TestJob, timeout: Duration) -> (RunningJob, Task<Message>) {
     let started = Instant::now();
     let msg_job = job.clone();
     let (progress, future): (Option<TestJobProgress>, JobFuture) = match &job {
@@ -505,7 +538,7 @@ fn start_job(job: TestJob) -> (RunningJob, Task<Message>) {
             (Some(progress), future)
         }
         TestJob::Launch { version, loader } => {
-            let future = Box::pin(launch_test_instance(version.clone(), *loader));
+            let future = Box::pin(launch_test_instance(version.clone(), *loader, timeout));
             (None, future)
         }
     };

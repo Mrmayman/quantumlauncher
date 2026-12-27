@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::state::ProgressBar;
 
 pub const TEST_SUITE_GRID_SCROLL_ID: &str = "MenuTestSuite:grid";
+pub const LAUNCH_TIMEOUT_DEFAULT_SECS: u64 = 60;
+pub const LAUNCH_TIMEOUT_MIN_SECS: u64 = 10;
+pub const LAUNCH_TIMEOUT_MAX_SECS: u64 = 300;
 
 pub struct MenuTestSuite {
     pub versions: IndexMap<String, TestState>,
@@ -25,6 +28,9 @@ pub struct MenuTestSuite {
     pub shown_categories: HashSet<ListEntryKind>,
     pub tab: TestSuiteTab,
     pub filters_open: bool,
+    pub info_open: bool,
+    pub timeout_secs: u64,
+    pub timeout_input: String,
     pub jobs: TestJobs,
     pub installed: Option<HashSet<String>>,
     pub hovered: Option<String>,

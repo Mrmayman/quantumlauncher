@@ -7,10 +7,13 @@ use crate::state::{TestFail, TestLoaders};
 
 use super::search;
 
-const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
 
-pub async fn launch_test_instance(version: String, loader: TestLoaders) -> Result<(), TestFail> {
+pub async fn launch_test_instance(
+    version: String,
+    loader: TestLoaders,
+    timeout: Duration,
+) -> Result<(), TestFail> {
     let instance_name = sanitize_instance_name(version);
     let instance = Instance::client(&instance_name);
     let part = format!("{} launch", loader.name());
@@ -54,7 +57,7 @@ pub async fn launch_test_instance(version: String, loader: TestLoaders) -> Resul
 
     let start = tokio::time::Instant::now();
     loop {
-        if start.elapsed() >= LAUNCH_TIMEOUT {
+        if start.elapsed() >= timeout {
             kill(&child_handle).await;
             _ = handle.await;
             let log = log_handle.await.unwrap_or_default();
