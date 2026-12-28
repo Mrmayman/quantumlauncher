@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -195,11 +195,67 @@ impl Drop for Cleanup {
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
+static ENABLE_KWIN_SEARCH: LazyLock<bool> =
+    LazyLock::new(|| is_kde_wayland(|name| std::env::var(name).ok()));
+
+fn is_kde_wayland(env: impl Fn(&str) -> Option<String>) -> bool {
+    let get = |name: &str| env(name).filter(|value| !value.trim().is_empty());
+    let desktop_vars = [
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "DESKTOP_SESSION",
+    ];
+
+    let wayland = get("WAYLAND_DISPLAY").is_some_and(|n| !n.is_empty())
+        || get("XDG_SESSION_TYPE")
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("wayland"));
+    let definitely_not_wayland = !wayland && get("XDG_SESSION_TYPE").is_some();
+
+    let is_kde = desktop_vars
+        .into_iter()
+        .filter_map(|name| get(name))
+        .any(|value| is_kde_desktop_name(&value))
+        || get("KDE_FULL_SESSION").is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+        || get("KDE_SESSION_VERSION").is_some();
+
+    if is_kde {
+        return !definitely_not_wayland;
+    }
+
+    if desktop_vars.into_iter().any(|name| get(name).is_some()) {
+        return false;
+    }
+
+    let other_compositors = [
+        "HYPRLAND_INSTANCE_SIGNATURE",
+        "SWAYSOCK",
+        "NIRI_SOCKET",
+        "RIVER_SOCKET",
+        "MIR_SOCKET",
+        "GNOME_DESKTOP_SESSION_ID",
+        "I3SOCK",
+    ];
+    !other_compositors
+        .into_iter()
+        .any(|name| get(name).is_some())
+}
+
+fn is_kde_desktop_name(value: &str) -> bool {
+    value.split(':').any(|part| {
+        let name = part.trim().to_ascii_lowercase();
+        name.starts_with("kde") || name.starts_with("plasma")
+    })
+}
+
 pub fn cleanup() {
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 pub fn search_for_window(pid: u32) -> bool {
+    if !*ENABLE_KWIN_SEARCH {
+        return false;
+    }
+
     let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if session.is_none() {
         *session = Session::start();
