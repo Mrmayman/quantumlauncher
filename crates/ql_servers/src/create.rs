@@ -1,10 +1,9 @@
 use std::sync::mpsc::Sender;
 
 use ql_core::{
-    DownloadProgress, IntoIoError, IntoJsonError, IntoStringError, LAUNCHER_DIR, ListEntry,
-    download,
+    DownloadProgress, Instance, IntoIoError, IntoJsonError, IntoStringError, ListEntry, download,
     file_utils::{self, exists},
-    info,
+    info, is_safe_filename,
     json::{InstanceConfigJson, Manifest, VersionDetails, instance_config::VersionInfo},
     pt, sanitize_instance_name,
 };
@@ -51,6 +50,7 @@ pub async fn create_server(
     if name.is_empty() {
         return Err(ServerError::InvalidName);
     }
+    let instance = Instance::server(&name);
 
     info!(
         "Started creating server: {name} (version: {}, kind: {})",
@@ -59,7 +59,7 @@ pub async fn create_server(
     progress_manifest(sender);
     let manifest = Manifest::download().await?;
 
-    let server_dir = get_server_dir(&name).await?;
+    let server_dir = get_server_dir(&instance).await?;
     let server_jar_path = server_dir.join("server.jar");
 
     let mut is_classic_server = false;
@@ -133,8 +133,8 @@ async fn write_config(
     Ok(())
 }
 
-async fn get_server_dir(name: &str) -> Result<std::path::PathBuf, ServerError> {
-    let server_dir = LAUNCHER_DIR.join("servers").join(name);
+async fn get_server_dir(instance: &Instance) -> Result<std::path::PathBuf, ServerError> {
+    let server_dir = instance.get_instance_path();
     if exists(&server_dir).await {
         return Err(ServerError::ServerAlreadyExists);
     }
@@ -177,7 +177,10 @@ fn progress_json(sender: Option<&Sender<DownloadProgress>>) {
 /// - If the server directory couldn't be deleted.
 /// - If the launcher directory couldn't be found or created.
 pub fn delete_server(name: &str) -> Result<(), String> {
-    let server_dir = LAUNCHER_DIR.join("servers").join(name);
+    if !is_safe_filename(name) {
+        return Err("invalid server name".to_owned());
+    }
+    let server_dir = Instance::server(name).get_instance_path();
     std::fs::remove_dir_all(&server_dir)
         .path(server_dir)
         .strerr()?;

@@ -1,8 +1,8 @@
 use ql_core::{
     GenericProgress, Instance, InstanceKind, IntoIoError, IntoJsonError, ListEntry, Progress,
-    file_utils, info,
+    file_utils, info, is_safe_filename,
     json::{InstanceConfigJson, VersionDetails},
-    pt,
+    pt, sanitize_instance_name,
 };
 use std::{
     path::{Path, PathBuf},
@@ -99,6 +99,12 @@ async fn import_quantumlauncher(
     info!("Importing QuantumLauncher instance...");
 
     let instance_info: InstanceInfo = serde_json::from_str(&instance_info).json(instance_info)?;
+    let raw_name = instance_info.instance_name.clone();
+    let instance_name = sanitize_instance_name(raw_name.clone());
+    if !is_safe_filename(&raw_name) || instance_name.is_empty() {
+        return Err(InstancePackageError::InvalidInstanceName(raw_name));
+    }
+
     let version_json: VersionDetails = VersionDetails::load_from_path(temp_dir).await?;
     let config_json: InstanceConfigJson = {
         let path = temp_dir.join("config.json");
@@ -106,16 +112,13 @@ async fn import_quantumlauncher(
         serde_json::from_str(&file).json(file)?
     };
 
-    let instance = Instance::new(
-        &instance_info.instance_name,
-        if instance_info.is_server {
-            InstanceKind::Server
-        } else {
-            InstanceKind::Client
-        },
-    );
+    let kind = if instance_info.is_server {
+        InstanceKind::Server
+    } else {
+        InstanceKind::Client
+    };
 
-    pt!("Name: {} ", instance_info.instance_name);
+    pt!("Name: {} ", instance_name);
     pt!("Version : {}", version_json.get_id());
     pt!("Exceptions : {:?} ", instance_info.exceptions);
     let version = ListEntry::with_kind(version_json.id.clone(), &version_json.r#type);
@@ -127,17 +130,12 @@ async fn import_quantumlauncher(
         });
     }
 
-    if instance_info.is_server {
-        ql_servers::create_server(instance_info.instance_name, version, Some(&d_send)).await?;
+    let instance_name = if instance_info.is_server {
+        ql_servers::create_server(instance_name, version, Some(&d_send)).await?
     } else {
-        ql_instances::create_instance(
-            instance_info.instance_name,
-            version,
-            Some(d_send),
-            download_assets,
-        )
-        .await?;
-    }
+        ql_instances::create_instance(instance_name, version, Some(d_send), download_assets).await?
+    };
+    let instance = Instance::new(&instance_name, kind);
 
     let instance_path = instance.get_instance_path();
 
@@ -159,6 +157,7 @@ async fn import_quantumlauncher(
             has_finished: false,
         });
     }
+    crate::ensure_instance_path_safe(&instance).await?;
     file_utils::copy_dir_recursive(temp_dir, &instance_path).await?;
     info!("Finished importing QuantumLauncher instance");
     Ok(instance)

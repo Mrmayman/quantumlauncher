@@ -144,6 +144,14 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
         ),
         divider(),
         section(
+            "Security",
+            &[
+                (0, "Fixed a path traversal vulnerability in the experimental instance import feature (`--enable-mmc-import`) where a maliciously crafted zip file could write files outside the QuantumLauncher directory during import. Thanks to Younghun Lee (@gnsehfvlr: https://github.com/gnsehfvlr) for reporting this responsibly.")
+            ],
+            None,
+        ),
+        divider(),
+        section(
             "Fixes",
             &[
                 (0, "Fixed \"system theme\" error spam on Raspberry Pi OS, LXDE, Openbox, etc"),

@@ -5,8 +5,8 @@ use std::{
 };
 
 use ql_core::{
-    GenericProgress, Instance, IntoIoError, LAUNCHER_DIR, LaunchedProcess, Loader,
-    find_forge_shim_file, info,
+    GenericProgress, Instance, IntoIoError, LaunchedProcess, Loader, find_forge_shim_file, info,
+    is_safe_filename,
     json::{InstanceConfigJson, VersionDetails},
     no_window, pt,
 };
@@ -38,7 +38,8 @@ pub async fn run(
     name: Arc<str>,
     java_install_progress: Option<Sender<GenericProgress>>,
 ) -> Result<LaunchedProcess, ServerError> {
-    let launcher = ServerLauncher::new(&name).await?;
+    let instance = Instance::server(&name);
+    let launcher = ServerLauncher::new(&instance).await?;
 
     let server_jar_path = launcher.get_server_jar().await?;
 
@@ -76,7 +77,7 @@ pub async fn run(
     }
     Ok(LaunchedProcess {
         child: Arc::new(Mutex::new(child)),
-        instance: Instance::server(&name),
+        instance,
         is_classic_server: launcher.is_classic_server(),
     })
 }
@@ -88,8 +89,8 @@ struct ServerLauncher {
 }
 
 impl ServerLauncher {
-    async fn new(name: &str) -> Result<Self, ServerError> {
-        let dir = LAUNCHER_DIR.join("servers").join(name);
+    async fn new(instance: &Instance) -> Result<Self, ServerError> {
+        let dir = instance.get_instance_path();
         Ok(Self {
             version_json: VersionDetails::load_from_path(&dir).await?,
             config: InstanceConfigJson::read_from_dir(&dir).await?,
@@ -125,10 +126,11 @@ impl ServerLauncher {
     async fn get_server_jar(&self) -> Result<PathBuf, ServerError> {
         if let Some(custom_jar) = &self.config.custom_jar
             && !custom_jar.is_empty()
+            && is_safe_filename(&custom_jar.name)
         {
             // Should I prioritize Fabric/Forge/Paper over a custom JAR?
             return Ok(PathBuf::from(&custom_jar.name));
-        }
+        };
 
         let regular = self.dir.join("server.jar");
         Ok(match self.config.mod_type {

@@ -305,7 +305,7 @@ impl Instance {
     /// - Servers: `QuantumLauncher/servers/<Name>/` (identical to `dot_minecraft_path`)
     #[must_use]
     pub fn get_instance_path(&self) -> PathBuf {
-        let name = &*self.name;
+        let name = safe_instance_dir_name(&self.name);
         self.kind.get_root_directory().join(name)
     }
 
@@ -319,10 +319,10 @@ impl Instance {
     /// - Servers: `QuantumLauncher/servers/<NAME>/` (identical to `instance_path`)
     #[must_use]
     pub fn get_dot_minecraft_path(&self) -> PathBuf {
-        let name = &*self.name;
+        let instance_path = self.get_instance_path();
         match self.kind {
-            InstanceKind::Client => LAUNCHER_DIR.join("instances").join(name).join(".minecraft"),
-            InstanceKind::Server => LAUNCHER_DIR.join("servers").join(name),
+            InstanceKind::Client => instance_path.join(".minecraft"),
+            InstanceKind::Server => instance_path,
         }
     }
 
@@ -628,6 +628,7 @@ pub fn get_jar_path(
 
     if let Some(custom_jar_path) = custom_jar
         && !custom_jar_path.trim().is_empty()
+        && is_safe_filename(custom_jar_path)
     {
         return LAUNCHER_DIR.join("custom_jars").join(custom_jar_path);
     }
@@ -715,13 +716,143 @@ fn is_disallowed_instance_name_char(c: char) -> bool {
     DISALLOWED_INSTANCE_NAME_CHARS.contains(&c) || ('\u{1}'..='\u{1F}').contains(&c)
 }
 
+/// Returns a safe single directory component for an instance name.
+///
+/// Uses the final path component when possible, and falls back to
+/// sanitizing the name. This ensures instance paths can never escape
+/// the launcher's instances/servers directory.
+#[must_use]
+fn safe_instance_dir_name(name: &str) -> String {
+    if let Some(file_name) = Path::new(name).file_name().and_then(OsStr::to_str)
+        && is_safe_filename(file_name)
+    {
+        return file_name.to_owned();
+    }
+
+    let sanitized = sanitize_instance_name(name.to_owned());
+    if sanitized.is_empty() {
+        "_".to_owned()
+    } else {
+        sanitized
+    }
+}
+
+/// Returns whether `name` is a single, safe path component.
+///
+/// Rejects empty names, path separators, drive prefixes, NUL bytes,
+/// and names that refer to the current/parent directory (including
+/// Windows-style trailing dots/spaces).
+#[must_use]
+pub fn is_safe_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(['/', '\\', ':', '\0'])
+        && !name.trim_matches(|c: char| c == ' ' || c == '.').is_empty()
+}
+
+/// Returns whether `path` is a relative path containing only normal components.
+///
+/// Rejects absolute paths, drive prefixes, parent-directory components (`..`),
+/// and backslash/colon/NUL characters for cross-platform safety.
+#[must_use]
+pub fn is_safe_relative_path(path: &str) -> bool {
+    if path.is_empty() || path.contains(['\\', ':', '\0']) {
+        return false;
+    }
+
+    let mut has_normal = false;
+    for component in Path::new(path).components() {
+        match component {
+            std::path::Component::Normal(_) => has_normal = true,
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return false,
+        }
+    }
+    has_normal
+}
+
 #[must_use]
 pub fn sanitize_instance_name(mut name: String) -> String {
     name.retain(|c| !is_disallowed_instance_name_char(c));
-    name.trim().to_owned()
+    let name = name.trim();
+    if !is_safe_filename(name) {
+        return String::new();
+    }
+    name.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_filename_rejects_traversal() {
+        for name in [
+            "", ".", "..", "...", " . ", "../evil", "..\\evil", "a/b", "a\\b", "C:evil", "a\0b",
+        ] {
+            assert!(!is_safe_filename(name), "expected {name:?} to be rejected");
+        }
+
+        for name in ["foo", "foo..bar", "1.21.1", "foo (1)", ".hidden"] {
+            assert!(is_safe_filename(name), "expected {name:?} to be accepted");
+        }
+    }
+
+    #[test]
+    fn safe_relative_path_rejects_traversal() {
+        for path in [
+            "",
+            "/etc/passwd",
+            "../evil",
+            "a/../../evil",
+            "C:evil",
+            "a\\b",
+            "a\0b",
+        ] {
+            assert!(
+                !is_safe_relative_path(path),
+                "expected {path:?} to be rejected"
+            );
+        }
+
+        for path in ["a", "a/b", "a/b/c.jar", "./a/b"] {
+            assert!(
+                is_safe_relative_path(path),
+                "expected {path:?} to be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn sanitize_instance_name_blocks_dot_names() {
+        assert_eq!(sanitize_instance_name(".".to_owned()), "");
+        assert_eq!(sanitize_instance_name("..".to_owned()), "");
+        assert_eq!(sanitize_instance_name("...".to_owned()), "");
+        assert_eq!(sanitize_instance_name(" . ".to_owned()), "");
+        assert_eq!(sanitize_instance_name("foo/bar".to_owned()), "foobar");
+        assert_eq!(
+            sanitize_instance_name("  My Instance  ".to_owned()),
+            "My Instance"
+        );
+    }
+
+    #[test]
+    fn instance_dir_name_is_safe() {
+        assert_eq!(safe_instance_dir_name("foo"), "foo");
+        assert_eq!(safe_instance_dir_name("../../evil"), "evil");
+        assert_eq!(safe_instance_dir_name("foo/bar"), "bar");
+        assert_eq!(safe_instance_dir_name(".."), "_");
+        assert_eq!(safe_instance_dir_name("."), "_");
+        assert_eq!(safe_instance_dir_name("..."), "_");
+        assert_eq!(safe_instance_dir_name(""), "_");
+        assert_eq!(safe_instance_dir_name("foo:bar"), "foobar");
+    }
 }
 
 #[must_use]
 pub fn is_instance_name_sanitized(name: &str) -> bool {
-    name.trim() == name && !name.chars().any(is_disallowed_instance_name_char)
+    name.trim() == name
+        && !name.chars().any(is_disallowed_instance_name_char)
+        && is_safe_filename(name)
 }

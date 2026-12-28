@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use ql_core::{
-    Instance, InstanceKind, IntoIoError, IntoJsonError, LAUNCHER_DIR, Loader, err,
-    file_utils::exists, info, json::FabricJSON,
+    Instance, InstanceKind, IntoIoError, IntoJsonError, Loader, err, file_utils::exists, info,
+    json::FabricJSON,
 };
 
 use crate::loaders::change_instance_type;
@@ -17,10 +17,10 @@ async fn delete(path: &Path) {
     }
 }
 
-async fn uninstall_server(server_name: &str) -> Result<(), FabricInstallError> {
-    let server_dir = LAUNCHER_DIR.join("servers").join(server_name);
+async fn uninstall_server(instance: &Instance) -> Result<(), FabricInstallError> {
+    let server_dir = instance.get_instance_path();
 
-    info!("Uninstalling fabric from server: {server_name}");
+    info!("Uninstalling fabric from server: {}", instance.get_name());
 
     delete(&server_dir.join("fabric-server-launch.jar")).await;
     delete(&server_dir.join("fabric-server-launcher.properties")).await;
@@ -49,8 +49,8 @@ async fn uninstall_server(server_name: &str) -> Result<(), FabricInstallError> {
     Ok(())
 }
 
-async fn uninstall_client(instance_name: &str) -> Result<(), FabricInstallError> {
-    let instance_dir = LAUNCHER_DIR.join("instances").join(instance_name);
+async fn uninstall_client(instance: &Instance) -> Result<(), FabricInstallError> {
+    let instance_dir = instance.get_instance_path();
 
     let fabric_json_path = instance_dir.join("fabric.json");
     if exists(&fabric_json_path).await {
@@ -76,9 +76,8 @@ async fn uninstall_client(instance_name: &str) -> Result<(), FabricInstallError>
 }
 
 pub async fn uninstall(instance: Instance) -> Result<(), FabricInstallError> {
-    let name = instance.get_name();
     match instance.kind {
-        InstanceKind::Client => uninstall_client(name).await,
-        InstanceKind::Server => uninstall_server(name).await,
+        InstanceKind::Client => uninstall_client(&instance).await,
+        InstanceKind::Server => uninstall_server(&instance).await,
     }
 }

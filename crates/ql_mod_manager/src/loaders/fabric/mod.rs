@@ -14,8 +14,7 @@ use std::{
 };
 
 use ql_core::{
-    GenericProgress, Instance, InstanceKind, IntoIoError, IntoJsonError, LAUNCHER_DIR, Loader,
-    do_jobs, download,
+    GenericProgress, Instance, InstanceKind, IntoIoError, IntoJsonError, Loader, do_jobs, download,
     file_utils::exists,
     info,
     json::{FabricJSON, VersionDetails, instance_config::ModTypeInfo},
@@ -45,7 +44,7 @@ const CURSED_LEGACY_JSON: &str =
 
 pub async fn install_server(
     loader_version: String,
-    server_name: &str,
+    instance: &Instance,
     progress: Option<&Sender<GenericProgress>>,
     backend: BackendType,
 ) -> Result<(), FabricInstallError> {
@@ -54,7 +53,7 @@ pub async fn install_server(
         _ = progress.send(GenericProgress::default());
     }
 
-    let server_dir = LAUNCHER_DIR.join("servers").join(server_name);
+    let server_dir = instance.get_instance_path();
     let libraries_dir = server_dir.join("libraries");
     tokio::fs::create_dir_all(&libraries_dir)
         .await
@@ -132,11 +131,11 @@ pub async fn install_server(
 
 pub async fn install_client(
     loader_version: String,
-    instance_name: &str,
+    instance: &Instance,
     progress: Option<&Sender<GenericProgress>>,
     backend: BackendType,
 ) -> Result<(), FabricInstallError> {
-    let instance_dir = LAUNCHER_DIR.join("instances").join(instance_name);
+    let instance_dir = instance.get_instance_path();
     let libraries_dir = ql_core::libraries::get_libraries_dir();
     migrate_index_file(&instance_dir).await?;
 
@@ -311,9 +310,8 @@ pub async fn install(
             .version
             .clone()
     };
-    let name = instance.get_name();
     match instance.kind {
-        InstanceKind::Client => install_client(loader_version, name, progress, backend).await,
-        InstanceKind::Server => install_server(loader_version, name, progress, backend).await,
+        InstanceKind::Client => install_client(loader_version, &instance, progress, backend).await,
+        InstanceKind::Server => install_server(loader_version, &instance, progress, backend).await,
     }
 }

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    IntoIoError, IntoJsonError, IoError, JsonFileError, LAUNCHER_DIR, file_utils::find_item_in_dir,
+    Instance, IntoIoError, IntoJsonError, IoError, JsonFileError, file_utils::find_item_in_dir,
     json::version::Arguments,
 };
 use serde::Deserialize;
@@ -19,7 +19,7 @@ pub struct JsonOptifine {
 impl JsonOptifine {
     /// Reads the Optifine JSON file and JAR file from the instance directory.
     ///
-    /// This function takes the name of the instance and looks for the Optifine
+    /// This function takes the instance and looks for the Optifine
     /// directory in the .minecraft/versions directory.
     ///
     /// It returns the parsed JSON file and the path to the JAR file.
@@ -30,11 +30,8 @@ impl JsonOptifine {
     /// - If any directory starting with "Opti" is not found in the versions dir
     /// - If the Optifine directory does not contain a JSON file or JAR file
     /// - If the config directory (`AppData/Roaming` or `~/.local/share`) does not exist
-    pub async fn read(instance_name: &str) -> Result<(Self, PathBuf), JsonFileError> {
-        let dot_minecraft_dir = LAUNCHER_DIR
-            .join("instances")
-            .join(instance_name)
-            .join(".minecraft/versions");
+    pub async fn read(instance: &Instance) -> Result<(Self, PathBuf), JsonFileError> {
+        let dot_minecraft_dir = instance.get_instance_path().join(".minecraft/versions");
 
         let optifine_version_dir = find_subdirectory_with_name(&dot_minecraft_dir, "Opti")
             .await?

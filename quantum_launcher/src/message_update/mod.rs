@@ -350,7 +350,7 @@ impl Launcher {
                 }
             }
             InstallPaperMessage::ButtonClicked => {
-                let instance_name = self.instance().get_name().to_owned();
+                let instance = self.instance().clone();
                 let version =
                     if let State::InstallPaper(MenuInstallPaper::Loaded { version, .. }) =
                         &self.state
@@ -361,7 +361,7 @@ impl Launcher {
                     };
                 self.state = State::InstallPaper(MenuInstallPaper::Installing);
                 return Task::perform(
-                    loaders::paper::install(instance_name, version.into()),
+                    async move { loaders::paper::install(&instance, version.into()).await },
                     |n| Message::InstallPaper(InstallPaperMessage::End(n.strerr())),
                 );
             }

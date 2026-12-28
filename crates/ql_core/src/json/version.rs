@@ -5,7 +5,8 @@ use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Instance, IntoIoError, IntoJsonError, JsonFileError, OS_NAME, err,
+    Instance, IntoIoError, IntoJsonError, IoError, JsonFileError, OS_NAME, err, is_safe_filename,
+    is_safe_relative_path,
     json::{V_1_5_2, V_1_12_2, V_LAST_TEXTUREPACK},
     pt,
 };
@@ -82,8 +83,23 @@ impl VersionDetails {
         let file = tokio::fs::read_to_string(&path).await.path(path)?;
         let mut version_json: VersionDetails = serde_json::from_str(&file).json(file)?;
         version_json.fix();
+        version_json.validate_paths()?;
 
         Ok(version_json)
+    }
+
+    fn validate_paths(&self) -> Result<(), JsonFileError> {
+        if !is_safe_filename(&self.id)
+            || !is_safe_filename(&self.assetIndex.id)
+            || self
+                .logging
+                .as_ref()
+                .is_some_and(|n| !is_safe_filename(&n.client.file.id))
+            || !self.libraries.iter().all(Library::is_path_safe)
+        {
+            return Err(JsonFileError::Io(IoError::DirEscapeAttack));
+        }
+        Ok(())
     }
 
     /// Saves the Minecraft instance JSON to disk
@@ -133,6 +149,7 @@ impl VersionDetails {
             self.patch(json);
         }
 
+        self.validate_paths()?;
         Ok(())
     }
 
@@ -569,6 +586,34 @@ pub struct Library {
 }
 
 impl Library {
+    /// Returns whether all paths derived from this library stay inside
+    /// the libraries directory.
+    #[must_use]
+    pub fn is_path_safe(&self) -> bool {
+        if let Some(artifact) = self.downloads.as_ref().and_then(|d| d.artifact.as_ref())
+            && !is_safe_relative_path(&artifact.get_path())
+        {
+            return false;
+        }
+
+        if let (Some(name), Some(url)) = (&self.name, &self.url)
+            && self.downloads.is_none()
+        {
+            if name.split(':').count() < 3 {
+                return false;
+            }
+            let flib = self.fabric_lib(name, url);
+            if !is_safe_relative_path(&flib.get_path())
+                || !is_safe_relative_path(&flib.get_path_dir())
+                || !is_safe_relative_path(&flib.get_old_path())
+            {
+                return false;
+            }
+        }
+
+        true
+    }
+
     pub async fn fix(&self, dir: &Path) {
         if let Some(name) = &self.name
             && let Some(url) = &self.url

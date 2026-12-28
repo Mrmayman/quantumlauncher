@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf, StripPrefixError};
 use crate::{
     Instance, IntoIoError, IoError, JsonError, JsonFileError,
     file_utils::{extract_zip_archive, zip_directory_to_bytes},
-    get_jar_path,
+    get_jar_path, is_safe_filename,
     json::{InstanceConfigJson, JsonOptifine, VersionDetails},
     pt,
 };
@@ -32,6 +32,10 @@ mod json;
 pub use json::{JarMod, JarMods};
 
 pub async fn remove(instance: &Instance, filename: &str) -> Result<(), JsonFileError> {
+    if !is_safe_filename(filename) {
+        return Err(JsonFileError::Io(IoError::DirEscapeAttack));
+    }
+
     let mut jarmods = JarMods::read(instance).await?;
 
     if let Some(idx) = jarmods
@@ -54,6 +58,10 @@ pub async fn remove(instance: &Instance, filename: &str) -> Result<(), JsonFileE
 
 pub async fn insert(instance: Instance, bytes: Vec<u8>, name: &str) -> Result<(), JsonFileError> {
     let filename = format!("{name}.zip");
+    if !is_safe_filename(&filename) {
+        return Err(JsonFileError::Io(IoError::DirEscapeAttack));
+    }
+
     let mut jarmods = JarMods::read(&instance).await?;
     if let Some(entry) = jarmods.mods.iter_mut().find(|n| n.filename == filename) {
         entry.enabled = true;
@@ -104,7 +112,7 @@ pub async fn build(instance: &Instance) -> Result<PathBuf, JarModError> {
     extract_zip_archive(std::io::Cursor::new(original_jar_bytes), &tmp_dir, true).await?;
 
     for jar in &index.mods {
-        if !jar.enabled {
+        if !jar.enabled || !is_safe_filename(&jar.filename) {
             continue;
         }
 
@@ -135,7 +143,7 @@ async fn get_original_jar(
     instance_dir: &Path,
 ) -> Result<PathBuf, JarModError> {
     let json = VersionDetails::load(instance).await?;
-    let optifine = JsonOptifine::read(instance.get_name()).await.ok();
+    let optifine = JsonOptifine::read(instance).await.ok();
     let config = InstanceConfigJson::read(instance).await.ok();
     let custom_jar_path = config.and_then(|c| c.custom_jar).map(|c| c.name);
 

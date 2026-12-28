@@ -1,5 +1,5 @@
 use crate::{Instance, IntoIoError, JsonFileError};
-use crate::{IntoJsonError, IoError, err, file_utils};
+use crate::{IntoJsonError, IoError, err, file_utils, is_safe_filename};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -13,7 +13,8 @@ impl JarMods {
 
         if path.is_file() {
             let file = tokio::fs::read_to_string(&path).await.path(path)?;
-            let file = serde_json::from_str(&file).json(file)?;
+            let mut file: Self = serde_json::from_str(&file).json(file)?;
+            file.mods.retain(|n| is_safe_filename(&n.filename));
             Ok(file)
         } else {
             let file = Self { mods: Vec::new() };
@@ -37,7 +38,8 @@ impl JarMods {
 
     fn trim(&mut self, instance: &Instance) {
         let path = instance.get_instance_path().join("jarmods");
-        self.mods.retain(|n| path.join(&n.filename).is_file());
+        self.mods
+            .retain(|n| is_safe_filename(&n.filename) && path.join(&n.filename).is_file());
     }
 
     pub async fn expand(&mut self, instance: &Instance) -> Result<(), IoError> {

@@ -71,7 +71,7 @@ use ql_core::{
     constants::OS_NAME,
     do_jobs_with_limit, download, err,
     file_utils::{self, DirItem, canonicalize_a, exists, extract_tar_gz},
-    info, pt,
+    info, is_safe_relative_path, pt,
 };
 
 pub use ql_core::JavaVersion;
@@ -313,6 +313,9 @@ async fn java_install_fn(
     install_dir: &Path,
     file: &JavaFile,
 ) -> Result<(), JavaInstallError> {
+    if !is_safe_relative_path(file_name) {
+        return Err(JavaInstallError::Io(IoError::DirEscapeAttack));
+    }
     let file_path = install_dir.join(file_name);
     match file {
         JavaFile::file {
