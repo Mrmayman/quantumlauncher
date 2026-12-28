@@ -160,6 +160,8 @@ impl VersionDetails {
             all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm"))
         ))]
         self.fix_linux_arm_natives();
+        #[cfg(any(target_os = "macos", feature = "simulate_macos_arm64"))]
+        self.fix_macos_libs();
         // More fixes in the future
     }
 
@@ -233,6 +235,75 @@ impl VersionDetails {
                         os.arch = Some(Arch::current().json_name().to_owned())
                     }
                 }
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", feature = "simulate_macos_arm64"))]
+    fn fix_macos_libs(&mut self) {
+        for lib in &mut self.libraries {
+            let Some(name) = &mut lib.name else { continue };
+
+            // 1. Fix JNA 5.x < 5.13.0 (e.g. 5.8.0, 5.10.0, 5.12.1) crashing on macOS
+            //    with `dispatch.c:74` ("snprintf() output has been truncated").
+            //    Leaves JNA 3.x/4.x, JNA 5.13.0+, and classifier jars untouched.
+            let mut parts = name.split(':');
+            if let (Some("net.java.dev.jna"), Some(artifact_id), Some(version), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+                && (artifact_id == "jna" || artifact_id == "jna-platform")
+                && is_affected_jna_5_version(version)
+            {
+                let (url, path, sha1, size) = if artifact_id == "jna" {
+                    (
+                        "https://libraries.minecraft.net/net/java/dev/jna/jna/5.15.0/jna-5.15.0.jar",
+                        "net/java/dev/jna/jna/5.15.0/jna-5.15.0.jar",
+                        "01ee1d80ff44f08280188f7c0e740d57207841ac",
+                        2_001_532,
+                    )
+                } else {
+                    (
+                        "https://libraries.minecraft.net/net/java/dev/jna/jna-platform/5.15.0/jna-platform-5.15.0.jar",
+                        "net/java/dev/jna/jna-platform/5.15.0/jna-platform-5.15.0.jar",
+                        "86b502cad57d45da172b5e3231c537b042e296ef",
+                        1_376_668,
+                    )
+                };
+
+                *name = format!("net.java.dev.jna:{artifact_id}:5.15.0");
+                lib.url = None;
+                lib.natives = None;
+                lib.downloads = Some(LibraryDownloads {
+                    artifact: Some(LibraryDownloadArtifact {
+                        path: Some(path.to_owned()),
+                        sha1: sha1.to_owned(),
+                        size,
+                        url: url.to_owned(),
+                    }),
+                    classifiers: None,
+                });
+                continue;
+            }
+
+            // 2. Fix ca.weblite:java-objc-bridge:1.0.0 on Apple Silicon (1.0.0 only has
+            //    an x86_64 libjcocoa.dylib; 1.1 bundles a universal arm64+x86_64 one).
+            #[cfg(any(target_arch = "aarch64", feature = "simulate_macos_arm64"))]
+            if name == "ca.weblite:java-objc-bridge:1.0.0" {
+                "ca.weblite:java-objc-bridge:1.1".clone_into(name);
+                lib.url = None;
+                lib.natives = None;
+                lib.extract = None;
+                lib.downloads = Some(LibraryDownloads {
+                        artifact: Some(LibraryDownloadArtifact {
+                            path: Some(
+                                "ca/weblite/java-objc-bridge/1.1/java-objc-bridge-1.1.jar".to_owned(),
+                            ),
+                            sha1: "1227f9e0666314f9de41477e3ec277e542ed7f7b".to_owned(),
+                            size: 1_330_045,
+                            url: "https://libraries.minecraft.net/ca/weblite/java-objc-bridge/1.1/java-objc-bridge-1.1.jar"
+                                .to_owned(),
+                        }),
+                        classifiers: None,
+                    });
             }
         }
     }
@@ -315,6 +386,25 @@ pub(super) fn normalize_game_id(id: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(id)
     }
+}
+
+#[cfg(any(target_os = "macos", feature = "simulate_macos_arm64"))]
+fn is_affected_jna_5_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    let Some(major) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+        return false;
+    };
+    let Some(minor_part) = parts.next() else {
+        return false;
+    };
+    let minor_digits = minor_part
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or("");
+    let Ok(minor) = minor_digits.parse::<u32>() else {
+        return false;
+    };
+    major == 5 && minor < 13
 }
 
 impl Default for VersionDetails {

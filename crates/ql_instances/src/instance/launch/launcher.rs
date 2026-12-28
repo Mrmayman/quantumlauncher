@@ -723,6 +723,14 @@ impl GameLauncher {
             None,
         );
 
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            // Remove any x86_64-only libjcocoa.dylib previously extracted by
+            // ca.weblite:java-objc-bridge:1.0.0 so 1.1 uses its universal dylib.
+            let stale_jcocoa = self.instance_dir.join("libraries/natives/libjcocoa.dylib");
+            _ = tokio::fs::remove_file(stale_jcocoa).await;
+        }
+
         let lib_dir = ql_core::libraries::get_libraries_dir();
         for library in self
             .version_json
