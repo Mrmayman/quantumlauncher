@@ -213,7 +213,7 @@ fn is_kde_wayland(env: impl Fn(&str) -> Option<String>) -> bool {
 
     let is_kde = desktop_vars
         .into_iter()
-        .filter_map(|name| get(name))
+        .filter_map(get)
         .any(|value| is_kde_desktop_name(&value))
         || get("KDE_FULL_SESSION").is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
         || get("KDE_SESSION_VERSION").is_some();

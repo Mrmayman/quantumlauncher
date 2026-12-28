@@ -54,6 +54,7 @@ pub struct PackFile {
 }
 
 impl PackFile {
+    #[allow(clippy::too_many_arguments)]
     async fn download(
         &self,
         not_allowed: &Mutex<HashSet<CurseforgeNotAllowed>>,
