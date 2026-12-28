@@ -10,7 +10,7 @@ javac -source 8 -target 8 GlfwIconFixAgent.java -d build
 
 cat > MANIFEST.MF <<'EOF'
 Manifest-Version: 1.0
-Premain-Class: GlfwIconFixAgent
+Premain-Class: dev.quantumlauncher.glfwfix.GlfwIconFixAgent
 EOF
 
 jar cfm glfw-icon-fix.jar MANIFEST.MF -C build .
