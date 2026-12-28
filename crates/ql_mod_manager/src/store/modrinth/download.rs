@@ -93,24 +93,36 @@ impl ModDownloader {
             Err(ModError::NoFilesFound)
         }
     }
+
     pub async fn download(
         &mut self,
         id: Arc<str>,
         dependent: Option<&str>,
         manually_installed: bool,
     ) -> Result<(), ModError> {
+        self.download_with_id(id, dependent.map(mid), manually_installed)
+            .await
+            .map(|_| ())
+    }
+
+    async fn download_with_id(
+        &mut self,
+        id: Arc<str>,
+        dependent: Option<ModId>,
+        manually_installed: bool,
+    ) -> Result<Option<ModId>, ModError> {
         if let Some(mod_info) = self.index.mods.get_mut(&mid(&id)) {
             if let Some(dependent) = dependent {
-                mod_info.dependents.insert(mid(dependent));
+                mod_info.dependents.insert(dependent);
             } else {
                 mod_info.manually_installed = true;
             }
             pt!("Already installed mod {id}, skipping.");
-            return Ok(());
+            return Ok(Some(mod_info.project_id.clone()));
         }
 
         if !self.in_flight.insert((*id).to_owned()) {
-            return Ok(());
+            return Ok(None);
         }
 
         let res = self
@@ -123,9 +135,9 @@ impl ModDownloader {
     async fn download_inner(
         &mut self,
         id: Arc<str>,
-        dependent: Option<&str>,
+        dependent: Option<ModId>,
         manually_installed: bool,
-    ) -> Result<(), ModError> {
+    ) -> Result<Option<ModId>, ModError> {
         let project_info = if let Some(n) = self.info.get(&id) {
             info!("Getting project info (name: {})", n.title);
             n.clone()
@@ -140,12 +152,17 @@ impl ModDownloader {
             ModError::UnknownProjectType(project_info.project_type.clone()),
         )?;
 
-        if self.mark_as_installed(&project_info.id, dependent, &project_info.title, query_type) {
+        if let Some(existing_id) = self.mark_as_installed(
+            &project_info.id,
+            dependent.as_ref(),
+            &project_info.title,
+            query_type,
+        ) {
             pt!("Already installed mod {id}, skipping.");
-            return Ok(());
+            return Ok(Some(existing_id));
         }
 
-        print_downloading_message(&project_info, dependent);
+        print_downloading_message(&project_info, dependent.as_ref());
         let download_version = self
             .get_download_version(&project_info.id, Some(&project_info.title), query_type)
             .await?;
@@ -167,14 +184,11 @@ impl ModDownloader {
                 self.download_file(query_type, file).await?;
                 Box::pin(self.ensure_essential_mods()).await?;
             }
-            return Ok(());
+            return Ok(None);
         }
 
-        if !self
-            .index
-            .mods
-            .contains_key(&ModId::Modrinth(project_info.id.clone()))
-        {
+        let mod_id = ModId::Modrinth(project_info.id.clone());
+        if !self.index.mods.contains_key(&mod_id) {
             let target_file = download_version
                 .files
                 .iter()
@@ -209,7 +223,7 @@ impl ModDownloader {
             }
         }
 
-        Ok(())
+        Ok(Some(mod_id))
     }
 
     async fn download_dependencies(
@@ -218,6 +232,9 @@ impl ModDownloader {
         download_version: &ModVersion,
         dependency_list: &mut HashSet<ModId>,
     ) -> Result<(), ModError> {
+        let parent_mod_id = mid(id);
+        let mut seen = HashSet::new();
+
         for dependency in &download_version.dependencies {
             let dep_id = if let Some(ref pid) = dependency.project_id {
                 pid.clone()
@@ -241,10 +258,12 @@ impl ModDownloader {
                 continue;
             }
 
-            let dep_mod_id = mid(&dep_id);
-            if !dependency_list.contains(&dep_mod_id) {
-                Box::pin(self.download(dep_id, Some(id), false)).await?;
-                dependency_list.insert(dep_mod_id);
+            if seen.insert(dep_id.clone())
+                && let Some(installed_dep_id) =
+                    Box::pin(self.download_with_id(dep_id, Some(parent_mod_id.clone()), false))
+                        .await?
+            {
+                dependency_list.insert(installed_dep_id);
             }
         }
         Ok(())
@@ -253,17 +272,17 @@ impl ModDownloader {
     fn mark_as_installed(
         &mut self,
         id: &str,
-        dependent: Option<&str>,
+        dependent: Option<&ModId>,
         name: &str,
         project_type: QueryType,
-    ) -> bool {
+    ) -> Option<ModId> {
         if let Some(mod_info) = self.index.mods.get_mut(&mid(id)) {
             if let Some(dependent) = dependent {
-                mod_info.dependents.insert(mid(dependent));
+                mod_info.dependents.insert(dependent.clone());
             } else {
                 mod_info.manually_installed = true;
             }
-            return true;
+            return Some(mod_info.project_id.clone());
         }
 
         // Handling the same mod across multiple store backends
@@ -271,17 +290,17 @@ impl ModDownloader {
             .index
             .mods
             .values_mut()
-            .find(|n| &*n.name == name && n.project_type == project_type)
+            .find(|n| n.name.eq_ignore_ascii_case(name) && n.project_type == project_type)
         {
             if let Some(dependent) = dependent {
-                mod_info.dependents.insert(mid(dependent));
+                mod_info.dependents.insert(dependent.clone());
             } else {
                 mod_info.manually_installed = true;
             }
-            return true;
+            return Some(mod_info.project_id.clone());
         }
 
-        false
+        None
     }
 
     async fn get_download_version(
@@ -375,7 +394,7 @@ impl ModDownloader {
         project_info: &ProjectInfo,
         download_version: &ModVersion,
         dependency_list: HashSet<ModId>,
-        dependent: Option<&str>,
+        dependent: Option<ModId>,
         manually_installed: bool,
         project_type: QueryType,
     ) {
@@ -392,7 +411,7 @@ impl ModDownloader {
             dependencies: dependency_list,
             dependents: if let Some(dependent) = dependent {
                 let mut set = HashSet::new();
-                set.insert(mid(dependent));
+                set.insert(dependent);
                 set
             } else {
                 HashSet::new()
@@ -422,10 +441,10 @@ impl ModDownloader {
     }
 }
 
-fn print_downloading_message(project_info: &ProjectInfo, dependent: Option<&str>) {
+fn print_downloading_message(project_info: &ProjectInfo, dependent: Option<&ModId>) {
     if let Some(dependent) = dependent {
         pt!(
-            "Downloading {}: Dependency of {dependent}",
+            "Downloading {}: Dependency of {dependent:?}",
             project_info.title
         );
     } else {

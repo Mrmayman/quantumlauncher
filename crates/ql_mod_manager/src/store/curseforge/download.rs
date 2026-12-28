@@ -91,24 +91,34 @@ impl<'a> ModDownloader<'a> {
     }
 
     pub async fn download(&mut self, id: &str, dependent: Option<&str>) -> Result<(), ModError> {
-        // 1. Already installed: update dependents / manually_installed and return.
+        self.download_with_id(id, dependent.map(mid))
+            .await
+            .map(|_| ())
+    }
+
+    async fn download_with_id(
+        &mut self,
+        id: &str,
+        dependent: Option<ModId>,
+    ) -> Result<Option<ModId>, ModError> {
+        // 1. Already installed: update dependents / manually_installed and return actual ModId.
         if let Some(config) = self.index.mods.get_mut(&mid(id)) {
             if let Some(dependent) = dependent {
-                config.dependents.insert(mid(dependent));
+                config.dependents.insert(dependent);
             } else {
                 config.manually_installed = true;
             }
-            return Ok(());
+            return Ok(Some(config.project_id.clone()));
         }
 
         // 2. Already known to disallow third-party downloads in this run.
         if self.not_allowed_ids.contains(id) {
-            return Ok(());
+            return Ok(None);
         }
 
         // 3. Cycle guard for in-flight recursive dependency resolution.
         if !self.in_flight.insert(id.to_owned()) {
-            return Ok(());
+            return Ok(None);
         }
 
         let res = self.download_inner(id, dependent).await;
@@ -116,9 +126,13 @@ impl<'a> ModDownloader<'a> {
         res
     }
 
-    async fn download_inner(&mut self, id: &str, dependent: Option<&str>) -> Result<(), ModError> {
-        if let Some(dependent) = dependent {
-            info!("Installing mod (id: {id}, dependency of {dependent})");
+    async fn download_inner(
+        &mut self,
+        id: &str,
+        dependent: Option<ModId>,
+    ) -> Result<Option<ModId>, ModError> {
+        if let Some(dependent) = &dependent {
+            info!("Installing mod (id: {id}, dependency of {dependent:?})");
         } else {
             info!("Installing mod (id: {id})");
         }
@@ -127,19 +141,18 @@ impl<'a> ModDownloader<'a> {
 
         let query_type = get_query_type(response.class_id).await?;
 
-        if let Some(config) = self
-            .index
-            .mods
-            .values_mut()
-            .find(|n| n.name == response.name && n.project_type == query_type)
+        if let Some(config) =
+            self.index.mods.values_mut().find(|n| {
+                n.name.eq_ignore_ascii_case(&response.name) && n.project_type == query_type
+            })
         {
             pt!("Already installed from modrinth? Skipping...");
             if let Some(dependent) = dependent {
-                config.dependents.insert(mid(dependent));
+                config.dependents.insert(dependent);
             } else {
                 config.manually_installed = true;
             }
-            return Ok(());
+            return Ok(Some(config.project_id.clone()));
         }
 
         let (file_query, file_id) = response
@@ -164,7 +177,7 @@ impl<'a> ModDownloader<'a> {
                 project_type: query_type,
                 file_id: file_id as usize,
             });
-            return Ok(());
+            return Ok(None);
         };
 
         let Some(dir) = self.dirs.get(query_type) else {
@@ -186,7 +199,7 @@ impl<'a> ModDownloader<'a> {
             }
             self.index = ModIndex::load(&self.dirs.instance).await?;
             Box::pin(self.ensure_essential_mods()).await?;
-            return Ok(());
+            return Ok(None);
         };
 
         let file_dir = dir.join(&file_query.data.fileName);
@@ -195,22 +208,37 @@ impl<'a> ModDownloader<'a> {
         let id_str = response.id.to_string();
         let id_mod = ModId::Curseforge(Arc::from(id_str));
 
+        let mut dependency_list = HashSet::new();
         for dependency in &file_query.data.dependencies {
             let dep_id = dependency.modId.to_string();
-            if dependency.is_incompatible() && self.index.mods.contains_key(&mid(&dep_id)) {
-                err!(
-                    "{} is marked incompatible with installed mod ID {dep_id}!",
-                    response.name
-                );
+            if dependency.is_incompatible() {
+                if self.index.mods.contains_key(&mid(&dep_id)) {
+                    err!(
+                        "{} is marked incompatible with installed mod ID {dep_id}!",
+                        response.name
+                    );
+                }
                 continue;
             }
             if !dependency.is_required() {
                 continue;
             }
-            Box::pin(self.download(&dep_id, Some(id))).await?;
+            if let Some(installed_dep_id) =
+                Box::pin(self.download_with_id(&dep_id, Some(id_mod.clone()))).await?
+            {
+                dependency_list.insert(installed_dep_id);
+            }
         }
 
-        self.add_to_index(dependent, &response, query_type, file_query, url, &id_mod);
+        self.add_to_index(
+            dependent,
+            &response,
+            query_type,
+            file_query,
+            url,
+            &id_mod,
+            dependency_list,
+        );
 
         if query_type == QueryType::Mods && id != "306612" {
             Box::pin(self.ensure_essential_mods()).await?;
@@ -218,7 +246,7 @@ impl<'a> ModDownloader<'a> {
 
         pt!("Finished installing {query_type}: {}", response.name);
 
-        Ok(())
+        Ok(Some(id_mod))
     }
 
     pub async fn ensure_essential_mods(&mut self) -> Result<(), ModError> {
@@ -255,14 +283,16 @@ impl<'a> ModDownloader<'a> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn add_to_index(
         &mut self,
-        dependent: Option<&str>,
+        dependent: Option<ModId>,
         response: &Mod,
         project_type: QueryType,
         file_query: super::CurseforgeFileQuery,
         url: String,
         id_mod: &ModId,
+        dependencies: HashSet<ModId>,
     ) {
         self.index.mods.insert(
             id_mod.clone(),
@@ -288,16 +318,10 @@ impl<'a> ModDownloader<'a> {
                     .filter(|n| n.contains('.'))
                     .cloned()
                     .collect(),
-                dependencies: file_query
-                    .data
-                    .dependencies
-                    .into_iter()
-                    .filter(|n| n.is_required())
-                    .map(|n| ModId::Curseforge(Arc::from(n.modId.to_string())))
-                    .collect(),
+                dependencies,
                 dependents: if let Some(dependent) = dependent {
                     let mut set = HashSet::new();
-                    set.insert(mid(dependent));
+                    set.insert(dependent);
                     set
                 } else {
                     HashSet::new()
