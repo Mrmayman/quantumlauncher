@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::Path, sync::mpsc::Sender};
 
 use ql_core::{
-    GenericProgress, Instance, InstanceKind, Loader, do_jobs, download,
+    GenericProgress, Instance, InstanceKind, Loader, do_jobs, download, is_safe_relative_path,
     json::{InstanceConfigJson, VersionDetails},
     pt,
 };
@@ -68,6 +68,14 @@ pub async fn install(
     };
     if !index.dependencies.contains_key(loader) {
         return Err(expect_got_modrinth(index, config));
+    }
+
+    if let Some(file) = index
+        .files
+        .iter()
+        .find(|file| !is_safe_relative_path(&file.path))
+    {
+        return Err(PackError::UnsafePath(file.path.clone()));
     }
 
     let i = Mutex::new(0);

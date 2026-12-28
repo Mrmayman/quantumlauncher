@@ -8,6 +8,7 @@ use std::{
 use owo_colors::OwoColorize;
 use ql_core::{
     Instance, IntoIoError, IntoJsonError, LAUNCHER_VERSION_NAME, Loader, err, info,
+    is_safe_filename, is_safe_relative_path,
     json::{InstanceConfigJson, VersionDetails},
     pt,
 };
@@ -237,10 +238,15 @@ impl Preset {
                 if !apply {
                     continue;
                 }
+                let normalized_name = name.replace('\\', "/");
+                if !is_safe_relative_path(&normalized_name) {
+                    err!("Skipping unsafe preset path: {name}");
+                    continue;
+                }
                 if !name.ends_with('/') && !name.ends_with('\\') {
                     pt!("Config: {}", name.bright_black());
                 }
-                let path = main_dir.join(name.replace('\\', "/"));
+                let path = main_dir.join(&normalized_name);
 
                 if file.is_dir() {
                     tokio::fs::create_dir_all(&path).await.path(&path)?;
@@ -258,6 +264,10 @@ impl Preset {
                 info!("Feature not implemented: {name}");
             } else {
                 if !should_sideload {
+                    continue;
+                }
+                if !is_safe_filename(&name) {
+                    err!("Skipping unsafe preset filename: {name}");
                     continue;
                 }
                 local_files.push(name.clone());

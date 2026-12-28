@@ -5,7 +5,7 @@ use std::{
 };
 
 use ql_core::{
-    GenericProgress, Instance, IntoIoError, IntoJsonError, err, info,
+    GenericProgress, Instance, IntoIoError, IntoJsonError, err, info, is_safe_relative_path,
     json::{InstanceConfigJson, VersionDetails},
     pt,
 };
@@ -143,7 +143,12 @@ pub async fn install_modpack(
             .strip_prefix(&format!("{overrides}/"))
             .or(name.strip_prefix(&format!("{overrides}\\")))
         {
-            let path = mc_dir.join(name);
+            let name = name.replace('\\', "/");
+            if !is_safe_relative_path(&name) {
+                err!("Skipping unsafe overrides path: {name}");
+                continue;
+            }
+            let path = mc_dir.join(&name);
             let parent = if file.is_dir() {
                 &path
             } else {

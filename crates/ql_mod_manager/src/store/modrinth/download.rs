@@ -4,8 +4,8 @@ use std::{
 };
 
 use ql_core::{
-    GenericProgress, Instance, InstanceConfigJson, download, err, file_utils, info,
-    json::VersionDetails, pt,
+    GenericProgress, Instance, InstanceConfigJson, IoError, download, err, file_utils, info,
+    is_safe_filename, json::VersionDetails, pt,
 };
 
 use crate::store::{
@@ -271,6 +271,9 @@ impl ModDownloader {
         project_type: QueryType,
         file: &crate::store::ModFile,
     ) -> Result<(), ModError> {
+        if !is_safe_filename(&file.filename) {
+            return Err(IoError::DirEscapeAttack.into());
+        }
         let Some(dir) = self.dirs.get(project_type) else {
             // It's a modpack!
             let QueryType::ModPacks = project_type else {

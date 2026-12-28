@@ -8,7 +8,7 @@ use std::{
 use chrono::DateTime;
 use ql_core::{
     Instance, IntoIoError, IntoJsonError, JsonFileError, file_utils::exists, info,
-    json::VersionDetails,
+    is_safe_filename, json::VersionDetails,
 };
 use serde::{Deserialize, Serialize};
 use tokio::fs;
@@ -123,7 +123,9 @@ impl ModIndex {
 
             let mut removed = Vec::new();
             for (i, file) in mod_cfg.files.iter().enumerate() {
-                let file_exists = if let QueryType::ResourcePacks = mod_cfg.project_type {
+                let file_exists = if !is_safe_filename(&file.filename) {
+                    false
+                } else if let QueryType::ResourcePacks = mod_cfg.project_type {
                     // I know this sucks but whatever
                     let p =
                         |base, name| dirs.instance.get_dot_minecraft_path().join(base).join(name);

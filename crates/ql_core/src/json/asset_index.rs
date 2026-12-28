@@ -2,7 +2,9 @@ use std::{collections::HashMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DownloadFileError, IntoIoError, RequestError, download, err};
+use crate::{
+    DownloadFileError, IntoIoError, IoError, RequestError, download, err, is_safe_filename,
+};
 
 #[derive(Serialize, Deserialize)]
 pub struct AssetIndex {
@@ -22,6 +24,9 @@ impl AssetObject {
     pub async fn download(&self, objects_path: &Path) -> Result<(), DownloadFileError> {
         const OBJECTS_URL: &str = "https://resources.download.minecraft.net";
 
+        if self.hash.len() < 2 || !self.hash.is_ascii() || !is_safe_filename(&self.hash) {
+            return Err(IoError::DirEscapeAttack.into());
+        }
         let obj_id = &self.hash[0..2];
 
         let obj_folder = objects_path.join(obj_id);

@@ -4,7 +4,7 @@ use std::{
 };
 
 use ql_core::{
-    GenericProgress, Instance, IntoIoError, Loader, do_jobs, download,
+    GenericProgress, Instance, IntoIoError, Loader, do_jobs, download, is_safe_filename,
     json::{InstanceConfigJson, VersionDetails},
     pt,
 };
@@ -72,6 +72,9 @@ impl PackFile {
 
         let query = CurseforgeFileQuery::load(&self.projectID, self.fileID as i32).await?;
         let query_type = get_query_type(mod_info.class_id).await?;
+        if !is_safe_filename(&query.data.fileName) {
+            return Err(PackError::UnsafePath(query.data.fileName.clone()));
+        }
         let Some(url) = query.data.downloadUrl.clone() else {
             self.add_to_not_allowed(not_allowed, mod_info, query, query_type)
                 .await;

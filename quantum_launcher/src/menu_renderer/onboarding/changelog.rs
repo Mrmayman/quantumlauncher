@@ -146,7 +146,9 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
         section(
             "Security",
             &[
-                (0, "Fixed a path traversal vulnerability in the experimental instance import feature (`--enable-mmc-import`) where a maliciously crafted zip file could write files outside the QuantumLauncher directory during import. Thanks to Younghun Lee (@gnsehfvlr: https://github.com/gnsehfvlr) for reporting this responsibly.")
+                (0, "Fixed a path traversal vulnerability in the experimental instance import feature (`--enable-mmc-import`) where a maliciously crafted zip file could write files outside the QuantumLauncher directory during import. Thanks to Younghun Lee (@gnsehfvlr: https://github.com/gnsehfvlr) for reporting this responsibly."),
+                (0, "A similar path traversal vulnerability in malicious modrinth modpacks was also fixed. Thanks to [@zerovexz](https://github.com/zerovexz) for reporting this responsibly."),
+                (0, "This same fix was applied to many other areas of the launcher."),
             ],
             None,
         ),
