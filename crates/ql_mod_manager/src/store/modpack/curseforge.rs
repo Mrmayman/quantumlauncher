@@ -14,7 +14,10 @@ use tokio::sync::Mutex;
 use crate::store::{
     CurseforgeNotAllowed, DirStructure, ModConfig, ModFile, ModId, ModIndex, QueryType,
     StoreBackendType,
-    curseforge::{self, CFSearchResult, CurseforgeFileQuery, ModQuery, get_query_type},
+    curseforge::{
+        self, CFSearchResult, CurseforgeFile, CurseforgeFileQuery, ModQuery, get_categories,
+        get_query_type,
+    },
 };
 
 use super::PackError;
@@ -57,46 +60,67 @@ impl PackFile {
         dirs: &DirStructure,
         sender: Option<&Sender<GenericProgress>>,
         (i, len): (&Mutex<usize>, usize),
-        cache: &HashMap<i32, curseforge::Mod>,
+        mod_cache: &HashMap<i32, curseforge::Mod>,
+        file_cache: &HashMap<i32, CurseforgeFile>,
         index: &Mutex<ModIndex>,
     ) -> Result<(), PackError> {
         if !self.required {
             return Ok(());
         }
 
-        let mod_info = if let Some(n) = cache.get(&self.projectID) {
+        let mod_info = if let Some(n) = mod_cache.get(&self.projectID) {
             n.clone()
         } else {
             ModQuery::load(self.projectID).await?.data
         };
 
-        let query = CurseforgeFileQuery::load(&self.projectID, self.fileID as i32).await?;
-        let query_type = get_query_type(mod_info.class_id).await?;
-        let Some(url) = query.data.downloadUrl.clone() else {
-            self.add_to_not_allowed(not_allowed, mod_info, query, query_type)
-                .await;
-            return Ok(());
+        let file_id = self.fileID as i32;
+        let file = if let Some(f) = file_cache.get(&file_id) {
+            f.clone()
+        } else {
+            CurseforgeFileQuery::load(&self.projectID, file_id)
+                .await?
+                .data
         };
 
+        let query_type = get_query_type(mod_info.class_id).await?;
         let path = dirs
             .get(query_type)
             .ok_or(PackError::ModpackInModpack)?
-            .join(&query.data.fileName);
-        if path.is_file() {
+            .join(&file.fileName);
+
+        let already_present = if path.is_file() {
             let metadata = tokio::fs::metadata(&path).await.path(&path)?;
-            let got_len = metadata.len();
-            if query.data.fileLength == got_len {
-                pt!("Already installed {}, skipping", mod_info.name);
+            metadata.len() == file.fileLength
+        } else {
+            false
+        };
+
+        let url = if already_present {
+            pt!("Already installed {}, skipping download", mod_info.name);
+            file.downloadUrl.clone().unwrap_or_default()
+        } else {
+            let Some(url) = file.downloadUrl.clone() else {
+                self.add_to_not_allowed(not_allowed, &mod_info, &file, query_type)
+                    .await;
+                send_progress(sender, i, len, &mod_info).await;
                 return Ok(());
-            }
+            };
+            download(&url).user_agent_ql().path(&path).await?;
+            url
+        };
+
+        if already_present {
+            pt!("Already installed {}, skipping download", mod_info.name);
+        } else {
+            download(&url).user_agent_ql().path(&path).await?;
         }
 
-        download(&url).user_agent_ql().path(&path).await?;
         add_to_index(
             index,
             Arc::from(self.projectID.to_string()),
             &mod_info,
-            query,
+            file,
             url,
             query_type,
             dirs,
@@ -110,16 +134,16 @@ impl PackFile {
     async fn add_to_not_allowed(
         &self,
         not_allowed: &Mutex<HashSet<CurseforgeNotAllowed>>,
-        mod_info: curseforge::Mod,
-        query: CurseforgeFileQuery,
+        mod_info: &curseforge::Mod,
+        file: &CurseforgeFile,
         query_type: QueryType,
     ) {
         not_allowed.lock().await.insert(CurseforgeNotAllowed {
-            name: mod_info.name,
-            slug: mod_info.slug,
+            name: mod_info.name.clone(),
+            slug: mod_info.slug.clone(),
             file_id: self.fileID,
             project_type: query_type,
-            filename: query.data.fileName,
+            filename: file.fileName.clone(),
         });
     }
 }
@@ -128,7 +152,7 @@ async fn add_to_index(
     index: &Mutex<ModIndex>,
     project_id: Arc<str>,
     mod_info: &curseforge::Mod,
-    query: CurseforgeFileQuery,
+    file: CurseforgeFile,
     url: String,
     project_type: QueryType,
     dirs: &DirStructure,
@@ -141,8 +165,8 @@ async fn add_to_index(
             ModConfig {
                 name: mod_info.name.clone(),
                 manually_installed: true,
-                installed_version: query.data.displayName.clone(),
-                version_release_time: query.data.fileDate,
+                installed_version: file.displayName,
+                version_release_time: file.fileDate,
                 enabled: true,
                 description: mod_info.summary.clone(),
                 icon_url: mod_info.logo.clone().map(|n| n.url),
@@ -150,15 +174,13 @@ async fn add_to_index(
                 project_id,
                 files: vec![ModFile {
                     url,
-                    filename: query.data.fileName,
+                    filename: file.fileName,
                     primary: true,
                 }],
-                supported_versions: query
-                    .data
+                supported_versions: file
                     .gameVersions
-                    .iter()
+                    .into_iter()
                     .filter(|n| n.contains('.'))
-                    .cloned()
                     .collect(),
                 dependencies: HashSet::new(),
                 dependents: HashSet::new(),
@@ -187,25 +209,25 @@ async fn send_progress(
     len: usize,
     mod_info: &curseforge::Mod,
 ) {
+    let mut i = i.lock().await;
     if let Some(sender) = sender {
-        let mut i = i.lock().await;
         _ = sender.send(GenericProgress {
             done: *i,
             total: len,
             message: Some(format!(
-                "Modpack: Installed mod (curseforge) ({i}/{len}):\n{}",
-                mod_info.name,
-                i = *i + 1,
+                "Modpack: Installed mod (curseforge) ({done}/{len}):\n{name}",
+                done = *i + 1,
+                name = mod_info.name,
             )),
             has_finished: false,
         });
-        pt!(
-            "Installed mod (curseforge) ({i}/{len}): {}",
-            mod_info.name,
-            i = *i + 1,
-        );
-        *i += 1;
     }
+    pt!(
+        "Installed mod (curseforge) ({done}/{len}): {name}",
+        done = *i + 1,
+        name = mod_info.name,
+    );
+    *i += 1;
 }
 
 pub async fn install(
@@ -234,42 +256,50 @@ pub async fn install(
         }
     };
 
-    if !index
-        .minecraft
-        .modLoaders
-        .iter()
-        .any(|n| n.id.starts_with(loader))
-    {
+    let has_loader = index.minecraft.modLoaders.iter().any(|n| {
+        let id = n.id.to_ascii_lowercase();
+        id == loader || id.starts_with(&format!("{loader}-"))
+    });
+    if !has_loader {
         return Err(expect_got_curseforge(index, config));
     }
 
+    // Pre-warm categories once before spawning parallel download jobs
+    _ = get_categories().await?;
+
     let not_allowed = Mutex::new(HashSet::new());
-    let len = index.files.len();
+    let required_files: Vec<&PackFile> = index.files.iter().filter(|f| f.required).collect();
+    let len = required_files.len();
 
     let i = Mutex::new(0);
     let mod_index = Mutex::new(ModIndex::load(instance).await?);
     let dirs = DirStructure::new(instance.clone(), json).await?;
 
-    let cache: HashMap<i32, curseforge::Mod> = {
-        let project_ids: Vec<Arc<str>> = index
-            .files
-            .iter()
-            .map(|n| Arc::from(n.projectID.to_string()))
-            .collect();
-        CFSearchResult::get_from_ids(&project_ids)
-            .await?
-            .data
-            .into_iter()
-            .map(|n| (n.id, n))
-            .collect()
-    };
+    let project_ids: Vec<Arc<str>> = required_files
+        .iter()
+        .map(|n| Arc::from(n.projectID.to_string()))
+        .collect();
+    let file_ids: Vec<i32> = required_files.iter().map(|n| n.fileID as i32).collect();
 
-    do_jobs::<(), PackError>(
-        index
-            .files
-            .iter()
-            .map(|file| file.download(&not_allowed, &dirs, sender, (&i, len), &cache, &mod_index)),
-    )
+    let (mods_res, file_cache) = tokio::try_join!(
+        CFSearchResult::get_from_ids(&project_ids),
+        CurseforgeFile::get_from_ids(&file_ids),
+    )?;
+
+    let mod_cache: HashMap<i32, curseforge::Mod> =
+        mods_res.data.into_iter().map(|n| (n.id, n)).collect();
+
+    do_jobs::<(), PackError>(required_files.into_iter().map(|file| {
+        file.download(
+            &not_allowed,
+            &dirs,
+            sender,
+            (&i, len),
+            &mod_cache,
+            &file_cache,
+            &mod_index,
+        )
+    }))
     .await?;
 
     mod_index.lock().await.save(instance).await?;
@@ -277,7 +307,6 @@ pub async fn install(
     let not_allowed = not_allowed.lock().await;
     Ok(not_allowed.clone())
 }
-
 fn expect_got_curseforge(index: &PackIndex, config: &InstanceConfigJson) -> PackError {
     PackError::Loader {
         expect: index

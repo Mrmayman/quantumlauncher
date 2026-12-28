@@ -27,7 +27,8 @@ pub struct ModDownloader<'a> {
 
     pub query_cache: HashMap<String, Mod>,
     pub not_allowed: HashSet<CurseforgeNotAllowed>,
-    already_installed: HashSet<String>,
+    in_flight: HashSet<String>,
+    not_allowed_ids: HashSet<String>,
     pub sender: Option<&'a Sender<GenericProgress>>,
 }
 
@@ -44,7 +45,8 @@ impl<'a> ModDownloader<'a> {
             loader: config.mod_type.not_vanilla().map(|n| n.to_curseforge_num()),
             index: ModIndex::load(&instance).await?,
             dirs: DirStructure::new(instance, &version_json).await?,
-            already_installed: HashSet::new(),
+            in_flight: HashSet::new(),
+            not_allowed_ids: HashSet::new(),
             query_cache: HashMap::new(),
             not_allowed: HashSet::new(),
             sender,
@@ -60,7 +62,8 @@ impl<'a> ModDownloader<'a> {
             loader: config.mod_type.not_vanilla().map(|n| n.to_curseforge_num()),
             index: ModIndex::default(),
             dirs: DirStructure::new(instance.clone(), &version_json).await?,
-            already_installed: HashSet::new(),
+            in_flight: HashSet::new(),
+            not_allowed_ids: HashSet::new(),
             query_cache: HashMap::new(),
             sender: None,
             not_allowed: HashSet::new(),
@@ -88,12 +91,8 @@ impl<'a> ModDownloader<'a> {
     }
 
     pub async fn download(&mut self, id: &str, dependent: Option<&str>) -> Result<(), ModError> {
-        // Mod already installed.
-        if !self.already_installed.insert(id.to_owned()) {
-            return Ok(());
-        }
+        // 1. Already installed: update dependents / manually_installed and return.
         if let Some(config) = self.index.mods.get_mut(&mid(id)) {
-            // Is this mod a dependency of something else?
             if let Some(dependent) = dependent {
                 config.dependents.insert(mid(dependent));
             } else {
@@ -102,6 +101,22 @@ impl<'a> ModDownloader<'a> {
             return Ok(());
         }
 
+        // 2. Already known to disallow third-party downloads in this run.
+        if self.not_allowed_ids.contains(id) {
+            return Ok(());
+        }
+
+        // 3. Cycle guard for in-flight recursive dependency resolution.
+        if !self.in_flight.insert(id.to_owned()) {
+            return Ok(());
+        }
+
+        let res = self.download_inner(id, dependent).await;
+        self.in_flight.remove(id);
+        res
+    }
+
+    async fn download_inner(&mut self, id: &str, dependent: Option<&str>) -> Result<(), ModError> {
         if let Some(dependent) = dependent {
             info!("Installing mod (id: {id}, dependency of {dependent})");
         } else {
@@ -110,14 +125,15 @@ impl<'a> ModDownloader<'a> {
         let response = self.get_query(id).await?;
         pt!("Name: {}", response.name);
 
+        let query_type = get_query_type(response.class_id).await?;
+
         if let Some(config) = self
             .index
             .mods
             .values_mut()
-            .find(|n| n.name == response.name)
+            .find(|n| n.name == response.name && n.project_type == query_type)
         {
             pt!("Already installed from modrinth? Skipping...");
-            // Is this mod a dependency of something else?
             if let Some(dependent) = dependent {
                 config.dependents.insert(mid(dependent));
             } else {
@@ -125,8 +141,6 @@ impl<'a> ModDownloader<'a> {
             }
             return Ok(());
         }
-
-        let query_type = get_query_type(response.class_id).await?;
 
         let (file_query, file_id) = response
             .get_file(
@@ -142,6 +156,7 @@ impl<'a> ModDownloader<'a> {
         pt!("File: {}", filename.bright_black());
 
         let Some(url) = file_query.data.downloadUrl.clone() else {
+            self.not_allowed_ids.insert(id.to_owned());
             self.not_allowed.insert(CurseforgeNotAllowed {
                 name: response.name.clone(),
                 slug: response.slug.clone(),
@@ -170,6 +185,7 @@ impl<'a> ModDownloader<'a> {
                 err!("Invalid modpack downloaded from curseforge! Corrupted?");
             }
             self.index = ModIndex::load(&self.dirs.instance).await?;
+            Box::pin(self.ensure_essential_mods()).await?;
             return Ok(());
         };
 
@@ -181,10 +197,24 @@ impl<'a> ModDownloader<'a> {
 
         for dependency in &file_query.data.dependencies {
             let dep_id = dependency.modId.to_string();
+            if dependency.is_incompatible() && self.index.mods.contains_key(&mid(&dep_id)) {
+                err!(
+                    "{} is marked incompatible with installed mod ID {dep_id}!",
+                    response.name
+                );
+                continue;
+            }
+            if !dependency.is_required() {
+                continue;
+            }
             Box::pin(self.download(&dep_id, Some(id))).await?;
         }
 
         self.add_to_index(dependent, &response, query_type, file_query, url, &id_mod);
+
+        if query_type == QueryType::Mods && id != "306612" {
+            Box::pin(self.ensure_essential_mods()).await?;
+        }
 
         pt!("Finished installing {query_type}: {}", response.name);
 
@@ -193,16 +223,35 @@ impl<'a> ModDownloader<'a> {
 
     pub async fn ensure_essential_mods(&mut self) -> Result<(), ModError> {
         const FABRIC: &str = "4";
+        const FABRIC_API_ID: &str = "306612";
 
-        if self.loader == Some(FABRIC)
-            && !self
+        if self.loader != Some(FABRIC) {
+            return Ok(());
+        }
+
+        let in_index = self.index.mods.contains_key(&mid(FABRIC_API_ID))
+            || self
                 .index
                 .mods
-                .values_mut()
-                .any(|n| &*n.name == "Fabric API")
-        {
-            self.download("306612", None).await?;
+                .values()
+                .any(|n| n.name.eq_ignore_ascii_case("Fabric API"));
+        if in_index {
+            return Ok(());
         }
+
+        // Also check mods/ directly in case a modpack shipped Fabric API via overrides/mods/
+        if let Some(mods_dir) = self.dirs.get(QueryType::Mods)
+            && let Ok(mut entries) = tokio::fs::read_dir(mods_dir).await
+        {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.starts_with("fabric-api") && name.ends_with(".jar") {
+                    return Ok(());
+                }
+            }
+        }
+
+        self.download(FABRIC_API_ID, None).await?;
         Ok(())
     }
 
@@ -243,6 +292,7 @@ impl<'a> ModDownloader<'a> {
                     .data
                     .dependencies
                     .into_iter()
+                    .filter(|n| n.is_required())
                     .map(|n| ModId::Curseforge(Arc::from(n.modId.to_string())))
                     .collect(),
                 dependents: if let Some(dependent) = dependent {
