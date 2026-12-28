@@ -53,7 +53,7 @@ pub async fn add_files(
         );
 
         match extension.as_str() {
-            "jar" => {
+            "jar" | "disabled" => {
                 tokio::fs::copy(&path, mods_dir.join(filename))
                     .await
                     .path(&path)?;

@@ -154,6 +154,8 @@ impl MenuEditMods {
                 let addfile_msg = |q| Message::ManageMods(ManageModsMessage::AddFile(false, q));
 
                 let menu = column![
+                    ctx_button_icon(icons::types_s(CTXI_SIZE), "Auto-detect")
+                        .on_press(Message::ManageMods(ManageModsMessage::AddFileAuto(false))),
                     ctx_button_icon(icons::file_jar_s(CTXI_SIZE), "Mod")
                         .on_press(addfile_msg(QueryType::Mods)),
                     ctx_button_empty("Shader Pack").on_press(addfile_msg(QueryType::Shaders)),

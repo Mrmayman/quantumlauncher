@@ -150,7 +150,9 @@ pub enum ManageModsMessage {
     /// Add a mod, preset or modpack to the current instance.
     /// The field represents whether to delete the file after importing it.
     AddFile(bool, QueryType),
+    AddFileAuto(bool),
     AddFileSelected(bool, Vec<PathBuf>, QueryType),
+    AddFileSelectedAuto(bool, Vec<PathBuf>),
     AddFileDone(Res<HashSet<CurseforgeNotAllowed>>),
 
     SelectAll,

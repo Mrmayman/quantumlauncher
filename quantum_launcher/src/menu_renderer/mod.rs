@@ -431,7 +431,7 @@ impl<T: Progress> ProgressBar<T> {
 impl MenuCurseforgeManualDownload {
     pub fn view(&'_ self) -> Element<'_> {
         column![
-            "Some Curseforge mods have blocked this launcher!\nYou need to manually download the files and add them to your mods",
+            "Some Curseforge mods have blocked automated downloads!\nYou need to manually download the files and add them to your mods",
 
             widget::scrollable(
                 widget::column(self.not_allowed.iter().map(|entry| {
@@ -456,7 +456,7 @@ impl MenuCurseforgeManualDownload {
 
             "Warning: Ignoring this may lead to crashes!",
             row![
-                widget::button(widget::text("+ Select above downloaded files").size(14)).on_press(ManageModsMessage::AddFile(self.delete_mods, ql_mod_manager::store::QueryType::ModPacks).into()),
+                widget::button(widget::text("+ Select above downloaded files").size(14)).on_press(ManageModsMessage::AddFileAuto(self.delete_mods).into()),
                 widget::button(widget::text("Continue").size(14)).on_press(InstallModsMessage::Open.into()),
                 widget::checkbox("Delete files when done", self.delete_mods)
                     .text_size(14)

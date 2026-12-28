@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsStr,
     fmt::Display,
     path::{Path, PathBuf},
     sync::Arc,
@@ -196,6 +197,15 @@ impl QueryType {
             QueryType::Mods => &["jar"],
             QueryType::Shaders | QueryType::ResourcePacks | QueryType::DataPacks => &["zip"],
             QueryType::ModPacks => &["zip", "mrpack", "qmp"],
+        }
+    }
+
+    #[must_use]
+    pub fn from_extension(extension: &OsStr) -> Option<Self> {
+        match extension.to_ascii_lowercase().to_str()? {
+            "jar" | "disabled" => Some(Self::Mods),
+            "zip" | "mrpack" | "qmp" => Some(Self::ModPacks),
+            _ => None,
         }
     }
 }
