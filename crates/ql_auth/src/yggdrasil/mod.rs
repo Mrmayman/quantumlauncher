@@ -129,15 +129,29 @@ pub async fn login_refresh(
         "clientToken": account_type.get_client_id()
     });
     insert_agent_field(account_type, &mut value);
-    let response = CLIENT_UNCACHED
-        .post(account_type.yggdrasil_refresh())
-        .json(&value)
-        .send()
-        .await?;
-    ql_core::request::check_for_success(&response)?;
+    let url = account_type.yggdrasil_refresh();
+    let response = CLIENT_UNCACHED.post(url).json(&value).send().await?;
+    let status = response.status();
     let text = response.text().await?;
 
-    let account_response = serde_json::from_str::<AccountResponse>(&text).json(text.clone())?;
+    if !status.is_success() {
+        if let Ok(res_err) = serde_json::from_str::<AccountResponseError>(&text) {
+            return Err(Error::Response(res_err));
+        }
+        if let Ok(url) = reqwest::Url::parse(url) {
+            return Err(RequestError::DownloadError { code: status, url }.into());
+        }
+    }
+
+    let account_response = match serde_json::from_str::<AccountResponse>(&text) {
+        Ok(n) => n,
+        Err(err) => {
+            if let Ok(res_err) = serde_json::from_str::<AccountResponseError>(&text) {
+                return Err(Error::Response(res_err));
+            }
+            return Err(err.json(text).into());
+        }
+    };
     entry.set_password(&account_response.accessToken)?;
 
     Ok(AccountData {

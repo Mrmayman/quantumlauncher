@@ -16,7 +16,10 @@ pub async fn get_authlib_injector(url: &str) -> Result<String, DownloadFileError
     tokio::fs::create_dir_all(&dir).await.path(&dir)?;
 
     let path = dir.join("authlib_injector.jar");
-    if !path.is_file() {
+    let already_valid = tokio::fs::metadata(&path)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() > 0);
+    if !already_valid {
         pt!("Downloading authlib-injector...");
         download(URL).path(&path).await?;
     }

@@ -57,6 +57,28 @@ pub async fn install(
         .await
         .path(&installer_path)?;
 
+    if !instance.is_server() {
+        let mc_id = json.get_id();
+        let vanilla_src = ql_core::get_jar_path(&json, &instance_dir, None, None);
+        let vanilla_dest = neoforge_dir
+            .join("versions")
+            .join(&*mc_id)
+            .join(format!("{mc_id}.jar"));
+
+        if fs::metadata(&vanilla_src).await.is_ok_and(|m| m.len() > 0)
+            && !exists(&vanilla_dest).await
+        {
+            if let Some(parent) = vanilla_dest.parent() {
+                fs::create_dir_all(parent).await.path(parent)?;
+            }
+            if fs::hard_link(&vanilla_src, &vanilla_dest).await.is_err() {
+                fs::copy(&vanilla_src, &vanilla_dest)
+                    .await
+                    .path(&vanilla_dest)?;
+            }
+        }
+    }
+
     run_installer(
         &neoforge_dir,
         j_progress.as_ref(),
@@ -73,6 +95,16 @@ pub async fn install(
         delete(&instance_dir, "user_jvm_args.txt").await?;
     } else {
         download_libraries(f_progress, &json, &installer_bytes, &neoforge_dir).await?;
+        delete(&neoforge_dir, INSTALLER_NAME).await?;
+        delete(&neoforge_dir, "NeoForgeInstaller.class").await?;
+        delete(&neoforge_dir, "launcher_profiles.json").await?;
+        delete(&neoforge_dir, "launcher_profiles_microsoft_store.json").await?;
+        let versions_dir = neoforge_dir.join("versions");
+        if exists(&versions_dir).await {
+            fs::remove_dir_all(&versions_dir)
+                .await
+                .path(&versions_dir)?;
+        }
     }
 
     pt!("Finished");
@@ -82,6 +114,7 @@ pub async fn install(
         Some(ModTypeInfo::new_regular(neoforge_version)),
     )
     .await?;
+    send_progress(f_progress, ForgeInstallProgress::P6Done);
 
     Ok(())
 }
@@ -373,31 +406,49 @@ pub async fn run_installer(
         .path(installer_class)?;
 
     let java_path = get_java_binary(JavaVersion::Java21, "java", j_progress).await?;
-    let mut command = Command::new(&java_path);
-    no_window!(command);
-    command
-        .args([
-            "-cp",
-            &format!(
-                "forge/{INSTALLER_NAME}{CLASSPATH_SEPARATOR}{INSTALLER_NAME}{CLASSPATH_SEPARATOR}forge/{CLASSPATH_SEPARATOR}."
-            ),
-            "NeoForgeInstaller",
-        ])
-        .current_dir(match kind {
-            InstanceKind::Client => neoforge_dir.to_owned(),
-            InstanceKind::Server => neoforge_dir
-                .parent()
-                .map_or(neoforge_dir.join(".."), Path::to_owned)
-        });
+    let current_dir = match kind {
+        InstanceKind::Client => neoforge_dir.to_owned(),
+        InstanceKind::Server => neoforge_dir
+            .parent()
+            .map_or(neoforge_dir.join(".."), Path::to_owned),
+    };
 
-    let output = command.output().await.path(java_path)?;
-    if !output.status.success() {
-        return Err(ForgeInstallError::InstallerError(
-            String::from_utf8(output.stdout)?,
-            String::from_utf8(output.stderr)?,
-        ));
+    for attempt in 0..=2u64 {
+        let mut command = Command::new(&java_path);
+        no_window!(command);
+        command
+                .args([
+                    "-cp",
+                    &format!(
+                        "forge/{INSTALLER_NAME}{CLASSPATH_SEPARATOR}{INSTALLER_NAME}{CLASSPATH_SEPARATOR}forge/{CLASSPATH_SEPARATOR}."
+                    ),
+                    "NeoForgeInstaller",
+                ])
+                .current_dir(&current_dir);
+
+        let output = command.output().await.path(&java_path)?;
+        if output.status.success() {
+            return Ok(());
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+
+        if attempt < 2
+            && (stderr.contains("SocketTimeoutException")
+                || stderr.contains("ConnectException")
+                || stderr.contains("SocketException"))
+        {
+            let delay = attempt + 1;
+            info!("NeoForge installer hit transient network error, retrying in {delay}s...");
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+            continue;
+        }
+
+        return Err(ForgeInstallError::InstallerError(stdout, stderr));
     }
-    Ok(())
+
+    unreachable!()
 }
 
 #[cfg(test)]

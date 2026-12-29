@@ -136,26 +136,29 @@ pub async fn uninstall(instance_name: String) -> Result<(), PaperInstallerError>
     let server_dir = LAUNCHER_DIR.join("servers").join(instance_name);
 
     let jar_path = server_dir.join("paper_server.jar");
-    tokio::fs::remove_file(&jar_path).await.path(jar_path)?;
+    if exists(&jar_path).await {
+        tokio::fs::remove_file(&jar_path).await.path(jar_path)?;
+    }
 
     // Paper stores Nether and End dimension worlds
     // in a separate directory, so we migrate it back.
-
-    move_dir(
-        &server_dir.join("world_nether/DIM-1"),
-        &server_dir.join("world/DIM-1"),
-    )
-    .await?;
-    move_dir(
-        &server_dir.join("world_the_end/DIM1"),
-        &server_dir.join("world/DIM1"),
-    )
-    .await?;
+    let nether_dim = server_dir.join("world_nether/DIM-1");
+    if exists(&nether_dim).await {
+        move_dir(&nether_dim, &server_dir.join("world/DIM-1")).await?;
+    }
+    let end_dim = server_dir.join("world_the_end/DIM1");
+    if exists(&end_dim).await {
+        move_dir(&end_dim, &server_dir.join("world/DIM1")).await?;
+    }
 
     let path = server_dir.join("world_nether");
-    tokio::fs::remove_dir_all(&path).await.path(path)?;
+    if exists(&path).await {
+        tokio::fs::remove_dir_all(&path).await.path(path)?;
+    }
     let path = server_dir.join("world_the_end");
-    tokio::fs::remove_dir_all(&path).await.path(path)?;
+    if exists(&path).await {
+        tokio::fs::remove_dir_all(&path).await.path(path)?;
+    }
 
     change_instance_type(&server_dir, Loader::Vanilla, None).await?;
 

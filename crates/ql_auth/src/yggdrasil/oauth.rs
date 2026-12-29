@@ -109,7 +109,7 @@ pub async fn poll_device_token(
         uuid: mc_token_resp
             .selected_profile
             .as_ref()
-            .map_or_default(|p| p.id.clone()),
+            .map_or(uuid, |p| p.id.clone()),
         username: user_info.username.clone(),
         nice_username: mc_token_resp
             .selected_profile
