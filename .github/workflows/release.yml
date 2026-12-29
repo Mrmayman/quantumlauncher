@@ -215,8 +215,6 @@ jobs:
   build-musl:
     name: build-musl
     runs-on: ${{ matrix.runner }}
-    container:
-      image: alpine:latest
     strategy:
       fail-fast: false
       matrix:
@@ -228,22 +226,19 @@ jobs:
             target: aarch64-unknown-linux-musl
             final_name: linux_musl_aarch64
     steps:
-      - name: Install dependencies
-        run: |
-          apk add --no-cache bash curl git build-base pkgconf dbus-dev
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --target ${{ matrix.target }}
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
       - name: Checkout sources
         uses: actions/checkout@v7
         with:
           submodules: true
 
-      - name: Build binary
-        env:
-          RUSTFLAGS: "-C target-feature=-crt-static"
+      - name: Docker Build binary
         run: |
-          cargo build --profile release --target ${{ matrix.target }}
+          docker run --rm -v "$PWD:/src" -w /src alpine:latest sh -eu -c '
+            apk add --no-cache bash curl git build-base pkgconf dbus-dev
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --target ${{ matrix.target }}
+            export PATH="$HOME/.cargo/bin:$PATH"
+            RUSTFLAGS="-C target-feature=-crt-static" cargo build --profile release --target ${{ matrix.target }}
+          '
 
       - uses: actions/upload-artifact@v7
         with:
