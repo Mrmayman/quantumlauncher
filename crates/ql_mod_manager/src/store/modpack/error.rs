@@ -35,6 +35,8 @@ pub enum PackError {
     Mod(#[from] ModError),
     #[error("{PACK_ERR_PREFIX}found modpack inside modpack!")]
     ModpackInModpack,
+    #[error("{PACK_ERR_PREFIX}unsafe file path in modpack: {0}")]
+    UnsafePath(String),
     #[error("{PACK_ERR_PREFIX}couldn't identify format (not CurseForge/Modrinth/QMP/...)")]
     NoBackendFound,
 }

@@ -104,7 +104,7 @@ pub async fn install_specified_loader(
                 return Ok(LoaderInstallResult::Unsupported);
             }
             paper::install(
-                instance.get_name().to_owned(),
+                &instance,
                 if let Some(s) = specified_version {
                     PaperVer::Id(s)
                 } else {
@@ -142,12 +142,8 @@ pub async fn uninstall_loader(instance: Instance) -> Result<(), String> {
     match loader {
         Loader::Fabric | Loader::Quilt => fabric::uninstall(instance).await.strerr(),
         Loader::Forge | Loader::NeoForge => forge::uninstall(instance).await.strerr(),
-        Loader::OptiFine => optifine::uninstall(instance.get_name().to_owned(), true)
-            .await
-            .strerr(),
-        Loader::Paper => paper::uninstall(instance.get_name().to_owned())
-            .await
-            .strerr(),
+        Loader::OptiFine => optifine::uninstall(&instance, true).await.strerr(),
+        Loader::Paper => paper::uninstall(&instance).await.strerr(),
         // Not yet supported
         Loader::Liteloader | Loader::Modloader | Loader::Rift | Loader::Vanilla => Ok(()),
     }

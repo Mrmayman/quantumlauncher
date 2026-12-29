@@ -80,7 +80,6 @@ pub enum CreateInstanceMessage {
     Start,
     End(Res<Instance>),
 
-    #[allow(unused)]
     Import,
     ImportResult(Res<Option<Instance>>),
 }

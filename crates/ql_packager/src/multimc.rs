@@ -7,16 +7,15 @@ use std::{
 
 use crate::{InstancePackageError, import::OUT_OF, import::pipe_progress};
 use ql_core::{
-    GenericProgress, Instance, IntoIoError, IntoJsonError, LAUNCHER_DIR, ListEntry, Loader,
-    do_jobs, err,
+    GenericProgress, Instance, IntoIoError, IntoJsonError, ListEntry, Loader, do_jobs, err,
     file_utils::{self, exists},
-    info,
+    info, is_safe_filename,
     jarmod::{JarMod, JarMods},
     json::{
         FabricJSON, InstanceConfigJson, Manifest, V_1_12_2, V_FIRST_OFFICIAL_FABRIC_SUPPORT,
         VersionDetails,
     },
-    pt,
+    pt, sanitize_instance_name,
 };
 use ql_mod_manager::loaders::fabric::{self, get_list_of_versions_from_backend};
 use serde::{Deserialize, Serialize};
@@ -80,16 +79,18 @@ pub async fn import(
     let (instance, instance_recipe) =
         tokio::try_join!(get_instance(&ini), get_instance_recipe(&mmc_pack))?;
 
-    create_minecraft_instance(
+    let instance_name = create_minecraft_instance(
         download_assets,
         sender.clone(),
         instance.get_name(),
         instance_recipe.mc_version.clone(),
     )
     .await?;
+    let instance = Instance::client(&instance_name);
 
     install_loader(sender.as_deref(), &instance, &instance_recipe).await?;
 
+    crate::ensure_instance_path_safe(&instance).await?;
     copy_files(temp_dir, sender, &instance).await?;
 
     tokio::try_join!(
@@ -184,18 +185,21 @@ fn general_get<'a>(ini: &'a Ini, key: &str) -> Result<&'a str, InstancePackageEr
 }
 
 async fn get_instance(ini: &Ini) -> Result<Instance, InstancePackageError> {
-    let mut instance_name = general_get(ini, "name")?.to_owned();
+    let raw_name = general_get(ini, "name")?.to_owned();
+    let mut instance_name = sanitize_instance_name(raw_name.clone());
+    if !is_safe_filename(&raw_name) || instance_name.is_empty() {
+        return Err(InstancePackageError::InvalidInstanceName(raw_name));
+    }
 
     // If `MyInstance` exists, try `MyInstance (1)`, `(2)`...
-    let instance_dir = LAUNCHER_DIR.join("instances");
-    let mut path = instance_dir.join(&instance_name);
+    let mut path = Instance::client(&instance_name).get_instance_path();
 
     if fs::try_exists(&path).await.path(&path)? {
         let mut name_i = 1;
         let mut name = String::new();
         while fs::try_exists(&path).await.path(&path)? {
             name = format!("{instance_name} ({name_i})");
-            path = instance_dir.join(&name);
+            path = Instance::client(&name).get_instance_path();
             name_i += 1;
         }
         instance_name = name;
@@ -225,6 +229,9 @@ async fn get_instance_recipe(mmc_pack: &MmcPack) -> Result<InstanceRecipe, Insta
             recipe.force_vanilla_launch = true; // ?
         }
         let version = component.cachedVersion.clone().unwrap_or_default();
+        if !version.is_empty() && !is_safe_filename(&version) {
+            return Err(InstancePackageError::InvalidVersion(version));
+        }
 
         match component.cachedName.as_str() {
             "Minecraft" => recipe.mc_version.clone_from(&version),
@@ -251,7 +258,11 @@ async fn get_instance_recipe(mmc_pack: &MmcPack) -> Result<InstanceRecipe, Insta
             "LWJGL 2" | "Intermediary Mappings" => {}
             name if name.contains("(jar mod)") => {
                 if let Some(jarmod_filename) = component.uid.split('.').next_back() {
-                    recipe.jarmods.push(format!("{jarmod_filename}.jar"));
+                    let filename = format!("{jarmod_filename}.jar");
+                    if !is_safe_filename(&filename) {
+                        return Err(InstancePackageError::InvalidFileName(filename));
+                    }
+                    recipe.jarmods.push(filename);
                 }
             }
             name => err!("Unknown MultiMC Component: {name}"),
@@ -431,7 +442,7 @@ async fn create_minecraft_instance(
     sender: Option<Arc<Sender<GenericProgress>>>,
     instance_name: &str,
     version: String,
-) -> Result<(), InstancePackageError> {
+) -> Result<String, InstancePackageError> {
     let version = ListEntry::new(version);
     let (d_send, d_recv) = std::sync::mpsc::channel();
     if let Some(sender) = sender.clone() {
@@ -439,14 +450,14 @@ async fn create_minecraft_instance(
             pipe_progress(d_recv, &sender);
         });
     }
-    ql_instances::create_instance(
+    let name = ql_instances::create_instance(
         instance_name.to_owned(),
         version,
         Some(d_send),
         download_assets,
     )
     .await?;
-    Ok(())
+    Ok(name)
 }
 
 async fn mmc_forge(

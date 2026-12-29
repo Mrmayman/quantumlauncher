@@ -5,8 +5,8 @@ use std::{
 
 use owo_colors::OwoColorize;
 use ql_core::{
-    GenericProgress, Instance, InstanceConfigJson, download, err, file_utils, info,
-    json::VersionDetails, pt,
+    GenericProgress, Instance, InstanceConfigJson, IoError, download, err, file_utils, info,
+    is_safe_filename, json::VersionDetails, pt,
 };
 
 use crate::store::{
@@ -166,6 +166,9 @@ impl<'a> ModDownloader<'a> {
             .await?;
 
         let filename = file_query.data.fileName.clone();
+        if !is_safe_filename(&filename) {
+            return Err(IoError::DirEscapeAttack.into());
+        }
         pt!("File: {}", filename.bright_black());
 
         let Some(url) = file_query.data.downloadUrl.clone() else {
@@ -202,7 +205,7 @@ impl<'a> ModDownloader<'a> {
             return Ok(None);
         };
 
-        let file_dir = dir.join(&file_query.data.fileName);
+        let file_dir = dir.join(&filename);
         download(&url).user_agent_ql().path(&file_dir).await?;
 
         let id_str = response.id.to_string();

@@ -6,6 +6,7 @@ use std::{
 
 use ql_core::{
     GenericProgress, Instance, InstanceKind, IntoIoError, Loader, do_jobs, download,
+    is_safe_relative_path,
     json::{InstanceConfigJson, VersionDetails},
     pt,
 };
@@ -81,6 +82,14 @@ pub async fn install(
     };
     if !loader_ok {
         return Err(expect_got_modrinth(index, config));
+    }
+
+    if let Some(file) = index
+        .files
+        .iter()
+        .find(|file| !is_safe_relative_path(&file.path))
+    {
+        return Err(PackError::UnsafePath(file.path.clone()));
     }
 
     let required_files: Vec<&PackFile> = index

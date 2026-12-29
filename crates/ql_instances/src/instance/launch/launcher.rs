@@ -60,7 +60,8 @@ impl GameLauncher {
         global_settings: Option<GlobalSettings>,
         extra_java_args: Vec<String>,
     ) -> Result<Self, GameLaunchError> {
-        let instance_dir = get_instance_dir(&instance_name).await?;
+        let instance = Instance::client(&instance_name);
+        let instance_dir = get_instance_dir(&instance).await?;
 
         let minecraft_dir = instance_dir.join(".minecraft");
         tokio::fs::create_dir_all(&minecraft_dir)
@@ -76,7 +77,6 @@ impl GameLauncher {
             c => c?,
         };
 
-        let instance = Instance::client(&instance_name);
         let mut version_json = VersionDetails::load(&instance).await?;
         version_json.apply_tweaks(&instance).await?;
 
@@ -438,7 +438,8 @@ impl GameLauncher {
             return Ok(None);
         }
 
-        let (optifine_json, jar) = JsonOptifine::read(&self.instance_name).await?;
+        let (optifine_json, jar) =
+            JsonOptifine::read(&Instance::client(&self.instance_name)).await?;
         if let Some(arguments) = &optifine_json.arguments {
             let optifine_args: Vec<_> = arguments.game().collect();
             *game_arguments = deduplicate_game_args(game_arguments, &optifine_args);
@@ -941,11 +942,7 @@ impl GameLauncher {
     }
 }
 
-async fn get_instance_dir(instance_name: &str) -> Result<PathBuf, GameLaunchError> {
-    if instance_name.is_empty() {
-        return Err(GameLaunchError::InstanceNotFound(String::new()));
-    }
-
+async fn get_instance_dir(instance: &Instance) -> Result<PathBuf, GameLaunchError> {
     let launcher_dir = &*LAUNCHER_DIR;
     tokio::fs::create_dir_all(&launcher_dir)
         .await
@@ -956,9 +953,11 @@ async fn get_instance_dir(instance_name: &str) -> Result<PathBuf, GameLaunchErro
         .await
         .path(&instances_folder_dir)?;
 
-    let instance_dir = instances_folder_dir.join(instance_name);
+    let instance_dir = instance.get_instance_path();
     if !exists(&instance_dir).await {
-        return Err(GameLaunchError::InstanceNotFound(instance_name.to_owned()));
+        return Err(GameLaunchError::InstanceNotFound(
+            instance.get_name().to_owned(),
+        ));
     }
     Ok(instance_dir)
 }

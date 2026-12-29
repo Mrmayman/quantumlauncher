@@ -5,8 +5,8 @@ use std::{
 };
 
 use ql_core::{
-    DownloadFileError, DownloadProgress, IntoIoError, IntoJsonError, IoError, JsonError, ListEntry,
-    RequestError, do_jobs, download,
+    DownloadFileError, DownloadProgress, Instance, IntoIoError, IntoJsonError, IoError, JsonError,
+    ListEntry, RequestError, do_jobs, download,
     file_utils::{self, LAUNCHER_DIR, exists},
     impl_3_errs_jri, info,
     json::{
@@ -76,13 +76,13 @@ impl GameDownloader {
     ///
     /// Leave as `None` if not required.
     pub async fn new(
-        instance_name: &str,
+        instance: &Instance,
         version: &ListEntry,
         sender: Option<Sender<DownloadProgress>>,
     ) -> Result<GameDownloader, DownloadError> {
-        let Some(instance_dir) = GameDownloader::new_get_instance_dir(instance_name).await? else {
+        let Some(instance_dir) = GameDownloader::new_get_instance_dir(instance).await? else {
             return Err(DownloadError::InstanceAlreadyExists(
-                instance_name.to_owned(),
+                instance.get_name().to_owned(),
             ));
         };
         let version_json =
@@ -353,13 +353,13 @@ impl GameDownloader {
         Ok(json)
     }
 
-    async fn new_get_instance_dir(instance_name: &str) -> Result<Option<PathBuf>, IoError> {
-        let instances_dir = LAUNCHER_DIR.join("instances");
+    async fn new_get_instance_dir(instance: &Instance) -> Result<Option<PathBuf>, IoError> {
+        let instances_dir = instance.kind.get_root_directory();
         tokio::fs::create_dir_all(&instances_dir)
             .await
             .path(&instances_dir)?;
 
-        let current_instance_dir = instances_dir.join(instance_name);
+        let current_instance_dir = instance.get_instance_path();
         if exists(&current_instance_dir).await {
             return Ok(None);
         }

@@ -58,6 +58,7 @@ pub async fn create_instance(
     if instance_name.is_empty() {
         return Err(DownloadError::InvalidName);
     }
+    let instance = Instance::client(&instance_name);
 
     info!(
         "Started creating instance: {instance_name} (version: {}, kind: {})",
@@ -72,8 +73,7 @@ pub async fn create_instance(
             .path(assets_dir)?;
     }
 
-    let mut game_downloader =
-        GameDownloader::new(&instance_name, &version, progress_sender).await?;
+    let mut game_downloader = GameDownloader::new(&instance, &version, progress_sender).await?;
 
     tokio::try_join!(
         game_downloader.download_logging_config(),
@@ -92,18 +92,12 @@ pub async fn create_instance(
         .await?;
     game_downloader.create_config_json().await?;
 
-    let version_file_path = LAUNCHER_DIR
-        .join("instances")
-        .join(&instance_name)
-        .join("launcher_version.txt");
+    let version_file_path = instance.get_instance_path().join("launcher_version.txt");
     tokio::fs::write(&version_file_path, LAUNCHER_VERSION_NAME)
         .await
         .path(version_file_path)?;
 
-    let mods_dir = LAUNCHER_DIR
-        .join("instances")
-        .join(&instance_name)
-        .join(".minecraft/mods");
+    let mods_dir = instance.get_instance_path().join(".minecraft/mods");
     tokio::fs::create_dir_all(&mods_dir).await.path(mods_dir)?;
 
     game_downloader.remove_lockfile().await?;

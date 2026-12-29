@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     ffi::OsStr,
     io::{Cursor, Write},
-    path::{MAIN_SEPARATOR, Path, PathBuf},
+    path::{Component, MAIN_SEPARATOR, Path, PathBuf},
     sync::LazyLock,
 };
 
@@ -661,55 +661,120 @@ pub async fn exists(p: impl AsRef<Path>) -> bool {
 
 /// Extracts a `.tar.gz` file from a `&[u8]` buffer into the given directory.
 ///
-/// Does not create a top-level directory,
-/// extracting files directly into the target directory.
-///
 /// # Arguments
 /// - `data`: A reference to the `.tar.gz` file as a byte slice.
 /// - `output_dir`: Path to the directory where the contents will be extracted.
 ///
 /// # Errors
-/// - `std::io::Error` if the `.tar.gz` file was invalid.
+/// - `std::io::Error` if the `.tar.gz` file was invalid or contained
+///   paths/links that escape `output_dir`.
 pub fn extract_tar_gz(archive: &[u8], output_dir: &Path) -> std::io::Result<()> {
     // For extracting the `.gz`
     let decoder = GzDecoder::new(Cursor::new(archive));
     // For extracting the `.tar`
     let mut tar = tar::Archive::new(decoder);
 
-    // Get the first entry path to determine the top-level directory
-    let mut entries = tar.entries()?;
-    let top_level_dir = if let Some(entry) = entries.next()
-        && let None = entries.next()
-    {
-        entry?
-            .path()?
-            .components()
-            .next()
-            .map(|c| c.as_os_str().to_os_string())
-    } else {
-        None
-    };
-
-    let decoder = GzDecoder::new(Cursor::new(archive));
-    let mut tar = tar::Archive::new(decoder);
-
     for entry in tar.entries()? {
         let mut entry = entry?;
         let entry_path = entry.path()?;
 
-        let new_path = top_level_dir
-            .as_ref()
-            .and_then(|top_level| entry_path.strip_prefix(top_level).ok())
-            .unwrap_or(&entry_path);
-        let full_path = output_dir.join(new_path);
-
-        if let Some(parent) = full_path.parent() {
-            // Not using async due to some weird thread safety error
-            std::fs::create_dir_all(parent)?;
+        // Reject any entry path that could escape the output directory.
+        if entry_path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "tar entry path escapes destination: {}",
+                    entry_path.display()
+                ),
+            ));
         }
 
-        entry.unpack(full_path)?;
+        // Let the tar crate validate paths and links (including
+        // symlinks/hardlinks) for us.
+        entry.unpack_in(output_dir)?;
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::write::GzEncoder;
+
+    fn tar_gz_with_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar_bytes = Vec::new();
+        for (name, data) in entries {
+            let mut header = tar::Header::new_old();
+            let name_bytes = name.as_bytes();
+            header.as_old_mut().name[..name_bytes.len()].copy_from_slice(name_bytes);
+            header.set_size(data.len() as u64);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_cksum();
+
+            tar_bytes.extend_from_slice(header.as_bytes());
+            tar_bytes.extend_from_slice(data);
+            let pad = (512 - (data.len() % 512)) % 512;
+            tar_bytes.resize(tar_bytes.len() + pad, 0);
+        }
+        tar_bytes.extend_from_slice(&[0u8; 1024]);
+
+        let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&tar_bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn tar_gz_with_entry(name: &str, data: &[u8]) -> Vec<u8> {
+        tar_gz_with_entries(&[(name, data)])
+    }
+
+    #[test]
+    fn extract_tar_gz_rejects_path_traversal() {
+        let base = std::env::temp_dir().join(format!("ql_tar_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let out = base.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+
+        let archive = tar_gz_with_entry("../evil.txt", b"evil");
+        let err = extract_tar_gz(&archive, &out).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(!base.join("evil.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extract_tar_gz_extracts_normal_entry() {
+        let base = std::env::temp_dir().join(format!("ql_tar_test_ok_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let out = base.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+
+        let archive = tar_gz_with_entry("file.txt", b"hello");
+        extract_tar_gz(&archive, &out).unwrap();
+        assert_eq!(std::fs::read(out.join("file.txt")).unwrap(), b"hello");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extract_tar_gz_preserves_nested_paths() {
+        let base = std::env::temp_dir().join(format!("ql_tar_test_nested_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let out = base.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+
+        let archive =
+            tar_gz_with_entries(&[("jdk-21/bin/java", b"java"), ("jdk-21/lib/foo", b"foo")]);
+        extract_tar_gz(&archive, &out).unwrap();
+        assert_eq!(std::fs::read(out.join("jdk-21/bin/java")).unwrap(), b"java");
+        assert_eq!(std::fs::read(out.join("jdk-21/lib/foo")).unwrap(), b"foo");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

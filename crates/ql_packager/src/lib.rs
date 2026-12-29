@@ -1,6 +1,6 @@
 use std::{collections::HashSet, path::PathBuf};
 
-use ql_core::{IoError, JsonError, RequestError, impl_3_errs_jri};
+use ql_core::{Instance, IoError, JsonError, RequestError, file_utils, impl_3_errs_jri};
 use ql_mod_manager::loaders::{fabric::FabricInstallError, forge::ForgeInstallError};
 use ql_servers::ServerError;
 use serde::{Deserialize, Serialize};
@@ -55,9 +55,29 @@ pub enum InstancePackageError {
     Ini(#[from] ini::ParseError),
     #[error("{PKG_ERR_PREFIX}in ini file:\nentry {1:?} of section {0:?} is missing!")]
     IniFieldMissing(String, String),
+    #[error("{PKG_ERR_PREFIX}invalid instance name: {0:?}")]
+    InvalidInstanceName(String),
+    #[error("{PKG_ERR_PREFIX}invalid file name: {0:?}")]
+    InvalidFileName(String),
+    #[error("{PKG_ERR_PREFIX}invalid version: {0:?}")]
+    InvalidVersion(String),
 }
 
 impl_3_errs_jri!(InstancePackageError, Json, Request, Io);
+
+/// Ensures the instance path stays inside the launcher's instances/servers
+/// directory after resolving symlinks.
+pub(crate) async fn ensure_instance_path_safe(
+    instance: &Instance,
+) -> Result<(), InstancePackageError> {
+    let root = file_utils::canonicalize_a(instance.kind.get_root_directory()).await;
+    let path = file_utils::canonicalize_a(instance.get_instance_path()).await;
+    if !path.starts_with(&root) {
+        return Err(IoError::DirEscapeAttack.into());
+    }
+
+    Ok(())
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct InstanceInfo {

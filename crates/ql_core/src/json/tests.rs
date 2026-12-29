@@ -19,6 +19,20 @@ mod library_tests {
     }
 
     #[test]
+    fn library_path_traversal_rejected() {
+        let lib = parse(
+            r#"{"name":"x","downloads":{"artifact":{"path":"../../evil.jar","sha1":"","size":1,"url":"https://example.com/x.jar"}}}"#,
+        );
+        assert!(!lib.is_path_safe());
+
+        let lib = parse(r#"{"name":"..:..:..","url":"https://example.com/"}"#);
+        assert!(!lib.is_path_safe());
+
+        let lib = parse(r#"{"name":"foo","url":"https://example.com/"}"#);
+        assert!(!lib.is_path_safe());
+    }
+
+    #[test]
     fn arch_from_name() {
         assert_eq!(Arch::from_name("natives-linux-arm64"), Some(Arch::Arm64));
         assert_eq!(Arch::from_name("natives-linux-aarch_64"), Some(Arch::Arm64));

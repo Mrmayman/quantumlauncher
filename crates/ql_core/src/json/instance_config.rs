@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     DEFAULT_RAM_MB_FOR_INSTANCE, Instance, InstanceKind, IntoIoError, IntoJsonError, JsonFileError,
-    Loader, info,
+    Loader, info, is_safe_filename,
 };
 
 /// Configuration for a specific instance.
@@ -151,7 +151,25 @@ impl InstanceConfigJson {
         let config_json = tokio::fs::read_to_string(&config_json_path)
             .await
             .path(config_json_path)?;
-        Ok(serde_json::from_str(&config_json).json(config_json)?)
+        let mut config: Self = serde_json::from_str(&config_json).json(config_json)?;
+
+        if config
+            .custom_jar
+            .as_ref()
+            .is_some_and(|n| !is_safe_filename(&n.name))
+        {
+            config.custom_jar = None;
+        }
+        if let Some(info) = &mut config.mod_type_info
+            && info
+                .optifine_jar
+                .as_deref()
+                .is_some_and(|n| !is_safe_filename(n))
+        {
+            info.optifine_jar = None;
+        }
+
+        Ok(config)
     }
 
     /// Loads the launcher-specific instance configuration from disk,

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use ql_core::file_utils::exists;
 use ql_core::{
-    IntoIoError, IntoJsonError, IoError, JsonError, LAUNCHER_DIR, Loader, RequestError, file_utils,
+    Instance, IntoIoError, IntoJsonError, IoError, JsonError, Loader, RequestError, file_utils,
     info,
     json::{VersionDetails, instance_config::ModTypeInfo},
     pt,
@@ -62,9 +62,9 @@ impl PaperVer {
     }
 }
 
-pub async fn install(instance_name: String, version: PaperVer) -> Result<(), PaperInstallerError> {
+pub async fn install(instance: &Instance, version: PaperVer) -> Result<(), PaperInstallerError> {
     info!("Installing Paper");
-    let server_dir = LAUNCHER_DIR.join("servers").join(&instance_name);
+    let server_dir = instance.get_instance_path();
     let json = VersionDetails::load_from_path(&server_dir).await?;
 
     let version = version.get(&json.get_id()).await?;
@@ -132,8 +132,8 @@ pub struct PaperDownloadsInner {
     url: String,
 }
 
-pub async fn uninstall(instance_name: String) -> Result<(), PaperInstallerError> {
-    let server_dir = LAUNCHER_DIR.join("servers").join(instance_name);
+pub async fn uninstall(instance: &Instance) -> Result<(), PaperInstallerError> {
+    let server_dir = instance.get_instance_path();
 
     let jar_path = server_dir.join("paper_server.jar");
     if exists(&jar_path).await {

@@ -8,7 +8,7 @@ use std::{
 
 use ql_core::{
     CLASSPATH_SEPARATOR, GenericProgress, Instance, InstanceKind, IntoIoError, IoError, JsonError,
-    LAUNCHER_DIR, Loader, OptifineUniqueVersion, Progress, RequestError, download,
+    Loader, OptifineUniqueVersion, Progress, RequestError, download,
     file_utils::{self, exists},
     impl_3_errs_jri, info, jarmod,
     json::{InstanceConfigJson, VersionDetails, optifine::JsonOptifine},
@@ -163,7 +163,7 @@ pub async fn install(
     send_progress(progress_sender, OptifineInstallProgress::P3RunningHook);
     run_hook(&new_installer_path, &optifine_path).await?;
 
-    download_libraries(instance.get_name(), &dot_minecraft_path, progress_sender).await?;
+    download_libraries(&instance, &dot_minecraft_path, progress_sender).await?;
     change_instance_type(&instance_path, Loader::OptiFine, None).await?;
     send_progress(progress_sender, OptifineInstallProgress::P5Done);
     pt!("Finished installing OptiFine");
@@ -180,8 +180,8 @@ fn send_progress(
     }
 }
 
-pub async fn uninstall(instance_name: String, change_type: bool) -> Result<(), OptifineError> {
-    let instance_path = LAUNCHER_DIR.join("instances").join(&instance_name);
+pub async fn uninstall(instance: &Instance, change_type: bool) -> Result<(), OptifineError> {
+    let instance_path = instance.get_instance_path();
 
     let optifine_path = instance_path.join("optifine");
     if optifine_path.is_dir() {
@@ -233,11 +233,11 @@ async fn create_hook_java_file(
 }
 
 async fn download_libraries(
-    instance_name: &str,
+    instance: &Instance,
     dot_minecraft_path: &Path,
     progress_sender: Option<&Sender<OptifineInstallProgress>>,
 ) -> Result<(), OptifineError> {
-    let (optifine_json, _) = JsonOptifine::read(instance_name).await?;
+    let (optifine_json, _) = JsonOptifine::read(instance).await?;
     let libraries_path = dot_minecraft_path.join("libraries");
 
     let len = optifine_json.libraries.len();

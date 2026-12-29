@@ -4,7 +4,7 @@ use std::{
 };
 
 use ql_core::{
-    GenericProgress, Instance, IntoIoError, Loader, do_jobs, download,
+    GenericProgress, Instance, IntoIoError, Loader, do_jobs, download, is_safe_filename,
     json::{InstanceConfigJson, VersionDetails},
     pt,
 };
@@ -83,6 +83,9 @@ impl PackFile {
                 .await?
                 .data
         };
+        if !is_safe_filename(&file.fileName) {
+            return Err(PackError::UnsafePath(file.fileName.clone()));
+        }
 
         let query_type = get_query_type(mod_info.class_id).await?;
         let path = dirs

@@ -207,7 +207,7 @@ impl Launcher {
                     copy_optifine_over(&instance)
                         .await
                         .map_err(|n| format!("Couldn't install OptiFine with Forge:\n{n}"))?;
-                    loaders::optifine::uninstall(instance.get_name().to_owned(), false)
+                    loaders::optifine::uninstall(&instance, false)
                         .await
                         .strerr()?;
                 }
