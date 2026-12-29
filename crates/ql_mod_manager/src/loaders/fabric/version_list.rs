@@ -7,7 +7,7 @@ use ql_core::{
 };
 use serde::Deserialize;
 
-use crate::loaders::fabric::FabricInstallError;
+use crate::loaders::fabric::{FabricInstallError, version_compare::compare_versions};
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct FabricVersionListItem {
@@ -264,13 +264,7 @@ pub async fn get_list_of_versions_from_backend(
     } else if let BackendType::Quilt = backend {
         // For some reason, Quilt returns versions in random order
         let mut list = fetch_list_from_endpoint(version, backend).await?;
-        list.sort_by_cached_key(|n| {
-            // "0.20.0-beta.9" -> 20
-            let v = &n.loader.version;
-            let v = v.split("-").next().unwrap_or(v);
-            v.split(".").nth(1).and_then(|n| n.parse::<usize>().ok())
-        });
-        list.reverse();
+        list.sort_by(|a, b| compare_versions(&b.loader.version, &a.loader.version));
         list
     } else {
         return fetch_list_from_endpoint(version, backend).await;

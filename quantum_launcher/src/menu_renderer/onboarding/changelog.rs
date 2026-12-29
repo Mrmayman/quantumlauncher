@@ -179,6 +179,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Improved Quilt (Fabric mod) and NeoForge 1.20.1 (Forge mod) compatibility across Modrinth and CurseForge"),
                 (0, "Fixed Mod Store pagination and search error handling on Modrinth and CurseForge"),
                 (0, "Improved cross-backend dependency tracking between Modrinth and CurseForge mods"),
+                (0, "Fixed Quilt version list sorting patch and pre-release versions out of order"),
 
                 (-1, "Forge"),
                 (0, "Fixed freeze when uninstalling Optifine in an Optifine + Forge setup"),

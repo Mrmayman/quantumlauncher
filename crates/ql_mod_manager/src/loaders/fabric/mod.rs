@@ -190,7 +190,7 @@ pub async fn install_client(
     .await?;
 
     if let Some(progress) = &progress {
-        _ = progress.send(GenericProgress::default());
+        _ = progress.send(GenericProgress::finished());
     }
     info!("Finished installing {backend}");
 
@@ -267,16 +267,15 @@ fn send_progress(
 ) {
     let mut i = i.lock().unwrap();
     *i += 1;
-    let i = *i;
+    let done = *i;
     let message = format!(
-        "Downloaded library ({} / {number_of_libraries}) {}",
-        i + 1,
+        "Downloaded library ({done} / {number_of_libraries}) {}",
         library.name
     );
     pt!("{message}");
     if let Some(progress) = progress {
         _ = progress.send(GenericProgress {
-            done: i + 1,
+            done,
             total: number_of_libraries,
             message: Some(message),
             has_finished: false,
