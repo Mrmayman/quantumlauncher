@@ -19,7 +19,7 @@ impl JarMods {
         } else {
             let file = Self { mods: Vec::new() };
             let file_str = serde_json::to_string(&file).json_to()?;
-            tokio::fs::write(&path, &file_str).await.path(&file_str)?;
+            tokio::fs::write(&path, &file_str).await.path(&path)?;
             Ok(file)
         }
     }

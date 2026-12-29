@@ -114,9 +114,17 @@ async fn get_inner(mut version: JavaVersion) -> Result<Option<String>, JavaInsta
 
 fn find_with_extension<'a>(json: &'a [ZuluOut], ext: &str) -> Option<&'a ZuluOut> {
     let ext = |n: &&ZuluOut| n.download_url.ends_with(ext);
+    let clean = |n: &&ZuluOut| {
+        ext(n)
+            && !n.download_url.contains("-ea-")
+            && !n.download_url.contains("-fx-")
+            && !n.download_url.contains("-crac-")
+    };
     json.iter()
-        .filter(ext)
+        .filter(clean)
         .find(|n| n.latest)
+        .or_else(|| json.iter().filter(ext).find(|n| n.latest))
+        .or_else(|| json.iter().find(clean))
         .or_else(|| json.iter().find(ext))
 }
 

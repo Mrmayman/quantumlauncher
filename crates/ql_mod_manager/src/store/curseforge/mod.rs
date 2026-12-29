@@ -22,7 +22,7 @@ use crate::{
 };
 
 use super::{Backend, CurseforgeNotAllowed, ModError, QueryType, SearchResult};
-use categories::get_categories;
+pub use categories::get_categories;
 use ql_core::request::check_for_success;
 
 mod categories;
@@ -71,36 +71,69 @@ impl Mod {
         loader: Option<&str>,
         query_type: QueryType,
     ) -> Result<(CurseforgeFileQuery, i32), ModError> {
-        let Some(file) = (if let QueryType::Mods | QueryType::ModPacks = query_type {
-            if let Some(loader) = loader
-                && self
-                    .iter_files(version.clone())
-                    .any(|n| n.modLoader.is_some())
-            {
-                self.iter_files(version.clone())
-                    .find(|n| {
-                        if let Some(l) = n.modLoader.map(|n| n.to_string()) {
-                            l == loader
-                        } else {
-                            false
-                        }
+        let loader_num: Option<i32> = loader.and_then(|s| s.parse::<i32>().ok());
+
+        let file = match query_type {
+            QueryType::ModPacks => {
+                if let Some(expected) = loader_num {
+                    pick_best(
+                        self.iter_files(&version).filter(|n| {
+                            // Modpack authors frequently omit `modLoader` on CurseForge
+                            // (the true loader is in manifest.json). Only reject explicit mismatches.
+                            matches!(n.modLoader, None | Some(0)) || n.modLoader == Some(expected)
+                        }),
+                    )
+                    .or_else(|| {
+                        err!("Can't find a modpack file matching your mod loader, picking latest for {version}...");
+                        pick_best(self.iter_files(&version))
                     })
-                    .or_else(move || self.iter_files(version).next())
-            } else {
-                if loader.is_none() {
-                    err!("You haven't installed a valid mod loader!");
                 } else {
-                    err!("Can't find a version of this mod compatible with your mod loader!");
+                    pick_best(self.iter_files(&version))
                 }
-                pt!("Installing an arbitrary version anyway...");
-                self.iter_files(version).next()
             }
-        } else {
-            self.iter_files(version).next().or_else(|| {
+            QueryType::Mods => {
+                let has_loader_tags = self.iter_files(&version).any(|n| n.modLoader.is_some());
+
+                if let Some(expected) = loader_num {
+                    if has_loader_tags {
+                        let exact = pick_best(self.iter_files(&version).filter(|n| {
+                            matches!(n.modLoader, Some(0)) || n.modLoader == Some(expected)
+                        }));
+
+                        // Fallback compatibility: Quilt (5) -> Fabric (4), NeoForge (6) on 1.20.1 -> Forge (1)
+                        let compat = exact.or_else(|| {
+                            let compat_loader = match expected {
+                                5 => Some(4),
+                                6 if version == "1.20.1" => Some(1),
+                                _ => None,
+                            }?;
+                            pick_best(
+                                self.iter_files(&version)
+                                    .filter(|n| n.modLoader == Some(compat_loader)),
+                            )
+                        });
+
+                        if compat.is_none() {
+                            err!(
+                                "Can't find a version of {title} compatible with your mod loader!"
+                            );
+                        }
+                        compat
+                    } else {
+                        pick_best(self.iter_files(&version))
+                    }
+                } else {
+                    err!("You haven't installed a valid mod loader!");
+                    None // Or keep `pick_best(self.iter_files(&version))` if you want to allow Vanilla mod installs
+                }
+            }
+            _ => pick_best(self.iter_files(&version)).or_else(|| {
                 err!("No exact compatible version found!\nPicking the closest one anyway");
-                self.latest_files_indexes.first()
-            })
-        }) else {
+                pick_best(self.latest_files_indexes.iter())
+            }),
+        };
+
+        let Some(file) = file else {
             return Err(ModError::NoCompatibleVersionFound(title));
         };
 
@@ -109,11 +142,24 @@ impl Mod {
         Ok((file_query, file.fileId))
     }
 
-    fn iter_files(&self, version: String) -> impl Iterator<Item = &CurseforgeFileIdx> {
+    fn iter_files<'a>(&'a self, version: &'a str) -> impl Iterator<Item = &'a CurseforgeFileIdx> {
         self.latest_files_indexes
             .iter()
             .filter(move |n| n.gameVersion == version)
     }
+}
+
+fn pick_best<'a>(
+    files: impl Iterator<Item = &'a CurseforgeFileIdx>,
+) -> Option<&'a CurseforgeFileIdx> {
+    files.max_by_key(|f| {
+        let release_priority = match f.releaseType {
+            1 | 2 => 2, // Treat Release and Beta equally; pick newest by fileId
+            3 => 1,     // Only demote Alpha
+            _ => 0,
+        };
+        (release_priority, f.fileId)
+    })
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -175,6 +221,8 @@ pub struct CurseforgeFileIdx {
     // filename: String,
     gameVersion: String,
     fileId: i32,
+    #[serde(default)]
+    releaseType: i32,
     modLoader: Option<i32>,
 }
 
@@ -198,6 +246,8 @@ impl CurseforgeFileQuery {
 #[derive(Deserialize, Clone, Debug)]
 #[allow(non_snake_case)]
 pub struct CurseforgeFile {
+    #[serde(default)]
+    pub id: i32,
     pub fileName: String,
     pub downloadUrl: Option<String>,
     pub gameVersions: Vec<String>,
@@ -207,33 +257,25 @@ pub struct CurseforgeFile {
     pub fileLength: u64,
 }
 
-#[derive(Deserialize, Clone, Debug)]
-#[allow(non_snake_case)]
-pub struct Dependency {
-    modId: usize,
-}
-
-#[derive(Deserialize, Clone, Debug)]
-pub struct Logo {
-    pub url: String,
-}
-
-#[derive(Deserialize)]
-pub struct CFSearchResult {
-    pub data: Vec<Mod>,
-}
-
-impl CFSearchResult {
-    pub async fn get_from_ids(ids: &[Arc<str>]) -> Result<Self, ModError> {
-        if ids.is_empty() {
-            return Ok(Self { data: Vec::new() });
+impl CurseforgeFile {
+    pub async fn get_from_ids(file_ids: &[i32]) -> Result<HashMap<i32, Self>, ModError> {
+        #[derive(Deserialize)]
+        struct FilesResp {
+            data: Vec<CurseforgeFile>,
         }
 
-        // Convert to JSON Array
-        let ids: Vec<serde_json::Value> = ids
-            .iter()
-            .map(|s| s.parse::<u64>().map(serde_json::Value::from))
-            .collect::<Result<_, _>>()?;
+        let unique_ids: Vec<i32> = {
+            let mut seen = HashSet::with_capacity(file_ids.len());
+            file_ids
+                .iter()
+                .copied()
+                .filter(|id| seen.insert(*id))
+                .collect()
+        };
+
+        if unique_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
 
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
@@ -244,16 +286,131 @@ impl CFSearchResult {
             "x-api-key",
             HeaderValue::from_str(API_KEY).map_err(RequestError::from)?,
         );
-        let response = CLIENT
-            .post("https://api.curseforge.com/v1/mods")
-            .headers(headers)
-            .json(&serde_json::json!({"modIds" : ids}))
-            .send()
-            .await
-            .map_err(RequestError::from)?;
-        check_for_success(&response)?;
-        let text = response.text().await.map_err(RequestError::from)?;
-        Ok(serde_json::from_str(&text).json(text)?)
+
+        let mut out = HashMap::with_capacity(unique_ids.len());
+        let mut pending: Vec<&[i32]> = unique_ids.chunks(250).collect();
+
+        while let Some(chunk) = pending.pop() {
+            let response = CLIENT
+                .post("https://api.curseforge.com/v1/mods/files")
+                .headers(headers.clone())
+                .json(&serde_json::json!({ "fileIds": chunk }))
+                .send()
+                .await
+                .map_err(RequestError::from)?;
+
+            let status = response.status();
+            if status == reqwest::StatusCode::NOT_FOUND
+                || status == reqwest::StatusCode::BAD_REQUEST
+            {
+                if chunk.len() > 16 {
+                    let (left, right) = chunk.split_at(chunk.len() / 2);
+                    pending.push(right);
+                    pending.push(left);
+                }
+                // Small failing chunks fall back to per-file CurseforgeFileQuery::load
+                // inside PackFile::download, giving exact per-mod errors if a file is gone.
+                continue;
+            }
+
+            check_for_success(&response)?;
+            let text = response.text().await.map_err(RequestError::from)?;
+            let parsed: FilesResp = serde_json::from_str(&text).json(text)?;
+            for file in parsed.data {
+                out.insert(file.id, file);
+            }
+        }
+
+        Ok(out)
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[allow(non_snake_case)]
+pub struct Dependency {
+    pub modId: usize,
+    #[serde(default)]
+    pub relationType: i32,
+}
+
+impl Dependency {
+    pub fn is_required(&self) -> bool {
+        self.relationType == 3 // FileRelationType::RequiredDependency
+    }
+
+    pub fn is_incompatible(&self) -> bool {
+        self.relationType == 5 // FileRelationType::Incompatible
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Logo {
+    pub url: String,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[allow(non_snake_case)]
+pub struct CfPagination {
+    pub index: usize,
+    pub resultCount: usize,
+    pub totalCount: usize,
+}
+
+#[derive(Deserialize)]
+pub struct CFSearchResult {
+    pub data: Vec<Mod>,
+    pub pagination: Option<CfPagination>,
+}
+
+impl CFSearchResult {
+    pub async fn get_from_ids(ids: &[Arc<str>]) -> Result<Self, ModError> {
+        let unique_ids: Vec<u64> = {
+            let mut seen = HashSet::with_capacity(ids.len());
+            let mut out = Vec::with_capacity(ids.len());
+            for s in ids {
+                let id = s.parse::<u64>()?;
+                if seen.insert(id) {
+                    out.push(id);
+                }
+            }
+            out
+        };
+
+        if unique_ids.is_empty() {
+            return Ok(Self {
+                data: Vec::new(),
+                pagination: None,
+            });
+        }
+
+        let mut all_mods = Vec::with_capacity(unique_ids.len());
+        for chunk in unique_ids.chunks(250) {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                reqwest::header::ACCEPT,
+                HeaderValue::from_static("application/json"),
+            );
+            headers.insert(
+                "x-api-key",
+                HeaderValue::from_str(API_KEY).map_err(RequestError::from)?,
+            );
+            let response = CLIENT
+                .post("https://api.curseforge.com/v1/mods")
+                .headers(headers)
+                .json(&serde_json::json!({"modIds": chunk}))
+                .send()
+                .await
+                .map_err(RequestError::from)?;
+            check_for_success(&response)?;
+            let text = response.text().await.map_err(RequestError::from)?;
+            let parsed: CFSearchResult = serde_json::from_str(&text).json(text)?;
+            all_mods.extend(parsed.data);
+        }
+
+        Ok(Self {
+            data: all_mods,
+            pagination: None,
+        })
     }
 }
 
@@ -315,6 +472,10 @@ impl Backend for CurseforgeBackend {
         let response = send_request("mods/search", &params).await?;
         let response: CFSearchResult = serde_json::from_str(&response).json(response)?;
 
+        let reached_end = response.pagination.is_some_and(|p| {
+            p.resultCount == 0 || p.index.saturating_add(p.resultCount) >= p.totalCount.min(10_000)
+        });
+
         Ok(SearchResult {
             mods: response
                 .data
@@ -335,8 +496,7 @@ impl Backend for CurseforgeBackend {
             start_time: instant,
             backend: StoreBackendType::Curseforge,
             offset,
-            // TODO: Check whether curseforge results have hit bottom
-            reached_end: false,
+            reached_end,
         })
     }
 
@@ -387,8 +547,6 @@ impl Backend for CurseforgeBackend {
         let _guard = lock().await;
         let mut downloader = ModDownloader::new(instance.clone(), sender.as_ref()).await?;
 
-        downloader.ensure_essential_mods().await?;
-
         downloader.download(id, None).await?;
         downloader.index.save(instance).await?;
 
@@ -404,7 +562,6 @@ impl Backend for CurseforgeBackend {
     ) -> Result<HashSet<CurseforgeNotAllowed>, ModError> {
         let _guard = lock().await;
         let mut downloader = ModDownloader::new(instance.clone(), sender).await?;
-        downloader.ensure_essential_mods().await?;
         downloader.query_cache.extend(
             CFSearchResult::get_from_ids(ids)
                 .await?

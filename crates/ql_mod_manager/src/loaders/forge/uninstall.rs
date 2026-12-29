@@ -31,12 +31,13 @@ async fn uninstall_client(instance_dir: &Path, instance: Instance) -> Result<(),
     let mut config = InstanceConfigJson::read_from_dir(instance_dir)
         .await
         .strerr()?;
-    config.mod_type = if let Some(jar) = config
+    if let Some(jar) = config
         .mod_type_info
         .as_ref()
         .and_then(|n| n.optifine_jar.as_deref())
+        .map(str::to_owned)
     {
-        let installer_path = instance_dir.join(".minecraft/mods").join(jar);
+        let installer_path = instance_dir.join(".minecraft/mods").join(&jar);
         if tokio::fs::try_exists(&installer_path)
             .await
             .path(&installer_path)
@@ -49,14 +50,28 @@ async fn uninstall_client(instance_dir: &Path, instance: Instance) -> Result<(),
                 .await
                 .path(&installer_path)
                 .strerr()?;
-            config.mod_type_info = None;
-            Loader::OptiFine
-        } else {
-            Loader::Vanilla
+
+            let mut updated_config = InstanceConfigJson::read_from_dir(instance_dir)
+                .await
+                .strerr()?;
+            let has_stale_optifine_jar = updated_config
+                .mod_type_info
+                .as_ref()
+                .is_some_and(|n| n.optifine_jar.is_some());
+
+            if updated_config.mod_type != Loader::OptiFine || has_stale_optifine_jar {
+                updated_config.mod_type = Loader::OptiFine;
+                if has_stale_optifine_jar {
+                    updated_config.mod_type_info = None;
+                }
+                updated_config.save_to_dir(instance_dir).await.strerr()?;
+            }
+            return Ok(());
         }
-    } else {
-        Loader::Vanilla
-    };
+    }
+
+    config.mod_type = Loader::Vanilla;
+    config.mod_type_info = None;
     config.save_to_dir(instance_dir).await.strerr()?;
 
     Ok(())

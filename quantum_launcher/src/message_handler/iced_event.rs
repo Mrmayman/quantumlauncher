@@ -15,6 +15,7 @@ use ql_core::{
     jarmod::{JarMod, JarMods},
     pt,
 };
+use ql_mod_manager::store::QueryType;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -252,23 +253,20 @@ impl Launcher {
 
     fn drag_and_drop(&mut self, path: &Path, extension: &OsStr, filename: &str) -> Task<Message> {
         if let State::EditMods(_) = &self.state {
-            if extension == "jar" || extension == "disabled" {
-                self.load_jar_from_path(path, filename);
-                Task::none()
-            } else if extension == "qmp" {
-                self.load_qmp_from_path(path)
-            } else if extension == "zip" || extension == "mrpack" {
-                self.load_modpack_from_path(path.to_owned())
-            } else {
-                Task::none()
+            match QueryType::from_extension(extension) {
+                Some(QueryType::Mods) => {
+                    self.load_jar_from_path(path, filename);
+                    Task::none()
+                }
+                Some(QueryType::ModPacks) if extension == "qmp" => self.load_qmp_from_path(path),
+                Some(QueryType::ModPacks) => self.load_modpack_from_path(path.to_owned()),
+                _ => Task::none(),
             }
         } else if let State::ManagePresets(_) = &self.state {
-            if extension == "qmp" {
-                self.load_qmp_from_path(path)
-            } else if extension == "zip" || extension == "mrpack" {
-                self.load_modpack_from_path(path.to_owned())
-            } else {
-                Task::none()
+            match QueryType::from_extension(extension) {
+                Some(QueryType::ModPacks) if extension == "qmp" => self.load_qmp_from_path(path),
+                Some(QueryType::ModPacks) => self.load_modpack_from_path(path.to_owned()),
+                _ => Task::none(),
             }
         } else if let State::EditJarMods(menu) = &mut self.state {
             if extension == "jar" || extension == "zip" {

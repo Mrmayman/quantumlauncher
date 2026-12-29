@@ -1,3 +1,5 @@
+package dev.quantumlauncher.glfwfix;
+
 import java.io.ByteArrayOutputStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;

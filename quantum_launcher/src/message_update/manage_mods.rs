@@ -77,8 +77,32 @@ impl Launcher {
                     },
                 );
             }
+            ManageModsMessage::AddFileAuto(delete_file) => {
+                return Task::perform(
+                    rfd::AsyncFileDialog::new()
+                        .add_filter(
+                            "Supported files",
+                            &["jar", "zip", "mrpack", "qmp", "disabled"],
+                        )
+                        .set_title("Add Mod, Modpack or Preset")
+                        .pick_files(),
+                    move |r| {
+                        ManageModsMessage::AddFileSelectedAuto(
+                            delete_file,
+                            r.into_iter()
+                                .flatten()
+                                .map(|n| n.path().to_owned())
+                                .collect(),
+                        )
+                        .into()
+                    },
+                );
+            }
             ManageModsMessage::AddFileSelected(delete_files, paths, project_type) => {
                 return self.add_file_selected(delete_files, paths, project_type);
+            }
+            ManageModsMessage::AddFileSelectedAuto(delete_files, paths) => {
+                return self.add_file_selected_auto(delete_files, paths);
             }
             ManageModsMessage::AddFileDone(Ok(not_allowed)) => {
                 if !not_allowed.is_empty() {
@@ -411,6 +435,25 @@ impl Launcher {
         );
 
         Task::batch([toggle_downloaded, toggle_local])
+    }
+
+    fn add_file_selected_auto(
+        &mut self,
+        delete_file: bool,
+        mut paths: Vec<PathBuf>,
+    ) -> Task<Message> {
+        let mut project_type = QueryType::Mods;
+        paths.retain(|path| {
+            let Some(kind) = path.extension().and_then(QueryType::from_extension) else {
+                return false;
+            };
+            if kind == QueryType::ModPacks {
+                project_type = QueryType::ModPacks;
+            }
+            true
+        });
+        // ModPacks handles jars too, and auto-detects zip contents.
+        self.add_file_selected(delete_file, paths, project_type)
     }
 
     fn add_file_selected(
@@ -901,11 +944,13 @@ impl ManageModsMessage {
             | ManageModsMessage::UpdateCheckToggle(_, _)
             | ManageModsMessage::UpdatePerform
             | ManageModsMessage::AddFile(_, _)
+            | ManageModsMessage::AddFileAuto(_)
             | ManageModsMessage::SetSearch(_)
             | ManageModsMessage::SetContentFilter(_)
             | ManageModsMessage::RightClick(_)
             | ManageModsMessage::SetModal(_)
             | ManageModsMessage::AddFileSelected(_, _, _)
+            | ManageModsMessage::AddFileSelectedAuto(_, _)
             | ManageModsMessage::CurseforgeManualToggleDelete(_)
             | ManageModsMessage::SetInfoMessage(_) => false,
         }

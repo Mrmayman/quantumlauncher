@@ -1,11 +1,12 @@
 use regex::Regex;
-use std::cmp::Ordering;
+use std::{cmp::Ordering, sync::LazyLock};
+
+static VERSION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\d+(?:\.\d+)*)(?:-([^+]+))?(?:\+.*)?").unwrap());
 
 pub fn compare_versions(version_a: &str, version_b: &str) -> Ordering {
-    let re = Regex::new(r"(\d+(?:\.\d+)*)(?:-([^+]+))?(?:\+.*)?").unwrap();
-
-    let matcher_a = re.captures(version_a);
-    let matcher_b = re.captures(version_b);
+    let matcher_a = VERSION_RE.captures(version_a);
+    let matcher_b = VERSION_RE.captures(version_b);
 
     if matcher_a.is_none() || matcher_b.is_none() {
         return version_a.cmp(version_b);

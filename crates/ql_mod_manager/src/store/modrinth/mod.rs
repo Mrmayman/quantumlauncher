@@ -19,9 +19,9 @@ use crate::{
 use super::{Backend, CurseforgeNotAllowed, ModError, Query, SearchResult};
 
 mod download;
-mod info;
+pub(crate) mod info;
 mod search;
-mod versions;
+pub(crate) mod versions;
 
 pub struct ModrinthBackend;
 
@@ -31,7 +31,7 @@ impl Backend for ModrinthBackend {
         let instant = Instant::now();
 
         let res = search::do_request(&query, offset).await?;
-        let reached_end = res.hits.len() < res.limit;
+        let reached_end = res.offset.saturating_add(res.hits.len()) >= res.total_hits;
 
         let res = SearchResult {
             mods: res
@@ -77,29 +77,14 @@ impl Backend for ModrinthBackend {
         version: &str,
         loader: Loader,
     ) -> Result<(DateTime<chrono::FixedOffset>, String), ModError> {
-        let download_info = ModVersion::download(id).await?;
-        let version = version.to_owned();
+        let download_info = ModVersion::download(id, Some(version)).await?;
+        let title = download_info
+            .first()
+            .map_or_else(|| Arc::from(id), |n| n.name.clone());
+        let loader_str = loader.not_vanilla().map(Loader::to_modrinth_str);
 
-        let mut download_versions: Vec<ModVersion> = download_info
-            .iter()
-            .filter(|v| v.game_versions.contains(&version))
-            .filter(|v| {
-                loader.is_vanilla()
-                    || v.loaders.first().is_none_or(|n| n == "minecraft") // ?
-                    || v.loaders.contains(&loader.to_modrinth_str().to_owned())
-            })
-            .cloned()
-            .collect();
-
-        download_versions.sort_by_key(|a| a.date_published);
-
-        let download_version =
-            download_versions
-                .into_iter()
-                .next_back()
-                .ok_or(ModError::NoCompatibleVersionFound(
-                    download_info.first().map_or_default(|n| n.name.clone()),
-                ))?;
+        let download_version = select_best_version(download_info, version, loader_str, None)
+            .ok_or(ModError::NoCompatibleVersionFound(title))?;
 
         Ok((
             download_version.date_published,
@@ -194,6 +179,7 @@ impl Backend for ModrinthBackend {
         let mcategories = CACHE
             .get_or_try_init(|| async {
                 download("https://api.modrinth.com/v2/tag/category")
+                    .user_agent_ql()
                     .json()
                     .await
             })
@@ -293,4 +279,75 @@ pub fn slug_to_nice_name(slug: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn version_priority(version_type: &str) -> u8 {
+    match version_type {
+        "release" | "beta" => 2,
+        "alpha" => 1,
+        _ => 0,
+    }
+}
+
+pub(crate) fn select_best_version(
+    versions: Vec<ModVersion>,
+    game_version: &str,
+    loader: Option<&str>,
+    query_type: Option<QueryType>,
+) -> Option<ModVersion> {
+    let mut matching: Vec<ModVersion> = versions
+        .into_iter()
+        .filter(|v| v.game_versions.iter().any(|g| g == game_version))
+        .collect();
+
+    let is_non_loader_asset = |v: &ModVersion| {
+        v.loaders.is_empty()
+            || v.loaders.iter().any(|l| {
+                matches!(
+                    l.as_str(),
+                    "minecraft" | "datapack" | "iris" | "optifine" | "vanilla" | "canvas"
+                )
+            })
+    };
+
+    if matches!(
+        query_type,
+        Some(QueryType::ResourcePacks | QueryType::Shaders | QueryType::DataPacks)
+    ) {
+        return matching
+            .into_iter()
+            .max_by_key(|v| (version_priority(&v.version_type), v.date_published));
+    }
+
+    if let Some(expected) = loader {
+        let mut exact: Vec<ModVersion> = matching
+            .iter()
+            .filter(|v| {
+                v.loaders.iter().any(|l| l == expected)
+                    || (query_type.is_none() && is_non_loader_asset(v))
+            })
+            .cloned()
+            .collect();
+
+        if exact.is_empty() && query_type != Some(QueryType::ModPacks) {
+            let compat = match expected {
+                "quilt" => Some("fabric"),
+                "neoforge" if game_version == "1.20.1" => Some("forge"),
+                _ => None,
+            };
+            if let Some(compat) = compat {
+                exact = matching
+                    .into_iter()
+                    .filter(|v| v.loaders.iter().any(|l| l == compat))
+                    .collect();
+            }
+        }
+        matching = exact;
+    } else {
+        matching.retain(is_non_loader_asset);
+    }
+
+    matching
+        .into_iter()
+        .max_by_key(|v| (version_priority(&v.version_type), v.date_published))
 }

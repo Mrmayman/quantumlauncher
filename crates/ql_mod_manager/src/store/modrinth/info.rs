@@ -1,6 +1,6 @@
-use ql_core::request::download;
+use ql_core::{IntoJsonError, request::download};
 use serde::Deserialize;
-use std::{fmt::Write, sync::Arc};
+use std::sync::Arc;
 
 use crate::{rate_limiter::RATE_LIMITER, store::types::UrlKind};
 
@@ -11,7 +11,6 @@ pub struct ProjectInfo {
     pub title: Arc<str>,
     pub description: String,
     pub icon_url: Option<String>,
-    pub loaders: Vec<String>,
     pub id: Arc<str>,
     pub body: String,
     pub project_type: String,
@@ -70,39 +69,65 @@ impl ProjectInfo {
     }
 
     pub async fn download_bulk(ids: &[Arc<str>]) -> Result<Vec<Self>, ModError> {
-        RATE_LIMITER.lock().await;
-        let mut url = "https://api.modrinth.com/v2/projects?ids=[".to_owned();
-        let len = ids.len();
-        for (i, id) in ids.iter().enumerate() {
-            _ = write!(url, "{id:?}");
-            if i + 1 < len {
-                url.push_str(", ");
-            }
+        let unique: Vec<&str> = {
+            let mut seen = std::collections::HashSet::with_capacity(ids.len());
+            ids.iter()
+                .map(AsRef::as_ref)
+                .filter(|id| seen.insert(*id))
+                .collect()
+        };
+        if unique.is_empty() {
+            return Ok(Vec::new());
         }
-        url.push(']');
 
-        Ok(download(&url).user_agent_ql().json().await?)
+        let mut out = Vec::with_capacity(unique.len());
+        for chunk in unique.chunks(100) {
+            RATE_LIMITER.lock().await;
+            let ids_json = serde_json::to_string(chunk).json_to()?;
+            let response = ql_core::CLIENT
+                .get("https://api.modrinth.com/v2/projects")
+                .header("User-Agent", ql_core::request::QL_USER_AGENT)
+                .query(&[("ids", ids_json)])
+                .send()
+                .await?;
+            ql_core::request::check_for_success(&response)?;
+            let text = response.text().await?;
+            let batch: Vec<Self> = serde_json::from_str(&text).json(text)?;
+            out.extend(batch);
+        }
+
+        Ok(out)
     }
 
     pub fn build_urls(&self) -> Vec<(UrlKind, String)> {
         let mut urls = Vec::new();
-        if let Some(issues) = &self.issues_url {
+        if let Some(issues) = &self.issues_url
+            && !issues.is_empty()
+        {
             urls.push((UrlKind::Issues, issues.clone()));
         }
-        if let Some(source) = &self.source_url {
+        if let Some(source) = &self.source_url
+            && !source.is_empty()
+        {
             urls.push((UrlKind::Source, source.clone()));
         }
-        if let Some(wiki) = &self.wiki_url {
+        if let Some(wiki) = &self.wiki_url
+            && !wiki.is_empty()
+        {
             urls.push((UrlKind::Wiki, wiki.clone()));
         }
-        if let Some(discord) = &self.discord_url {
+        if let Some(discord) = &self.discord_url
+            && !discord.is_empty()
+        {
             urls.push((UrlKind::Discord, discord.clone()));
         }
         for donation in &self.donation_urls {
-            urls.push((
-                UrlKind::Donation(donation.platform.clone()),
-                donation.url.clone(),
-            ));
+            if !donation.url.is_empty() {
+                urls.push((
+                    UrlKind::Donation(donation.platform.clone()),
+                    donation.url.clone(),
+                ));
+            }
         }
         urls
     }

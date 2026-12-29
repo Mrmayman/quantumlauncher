@@ -11,7 +11,7 @@ pub async fn install_server(
     f_progress: Option<std::sync::mpsc::Sender<ForgeInstallProgress>>,
 ) -> Result<(), ForgeInstallError> {
     if let Some(progress) = &f_progress {
-        _ = progress.send(ForgeInstallProgress::P1Start);
+        let _ = progress.send(ForgeInstallProgress::P1Start);
     }
 
     let installer = ForgeInstaller::new(forge_version, f_progress, instance).await?;
@@ -22,14 +22,14 @@ pub async fn install_server(
         .run_installer(j_progress.as_ref(), &installer_name)
         .await?;
 
-    tokio::fs::remove_file(&installer_path)
+    if tokio::fs::try_exists(&installer_path)
         .await
-        .path(installer_path)?;
-
-    installer.delete("ClientInstaller.java").await?;
-    installer.delete("ClientInstaller.class").await?;
-    installer.delete("ForgeInstaller.java").await?;
-    installer.delete("ForgeInstaller.class").await?;
+        .path(&installer_path)?
+    {
+        tokio::fs::remove_file(&installer_path)
+            .await
+            .path(installer_path)?;
+    }
 
     installer.delete("README.txt").await?;
     installer.delete("run.bat").await?;
@@ -39,9 +39,10 @@ pub async fn install_server(
     change_instance_type(
         &installer.instance_dir,
         Loader::Forge,
-        Some(ModTypeInfo::new_regular(installer.version)),
+        Some(ModTypeInfo::new_regular(installer.version.clone())),
     )
     .await?;
 
+    installer.send_progress(ForgeInstallProgress::P6Done);
     Ok(())
 }
