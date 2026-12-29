@@ -40,6 +40,7 @@ struct ForgeInstaller {
     version: String,
     norm_forge_version: String,
     short_version: String,
+    mc_branch_version: String,
     major_version: usize,
 
     instance_dir: PathBuf,
@@ -97,6 +98,7 @@ impl ForgeInstaller {
         };
         let short_version = format!("{minecraft_version}-{version}");
         let norm_forge_version = format!("{short_version}-{norm_version}");
+        let mc_branch_version = format!("{short_version}-mc{}", minecraft_version.replace('.', ""));
         let major_version: usize = version.split('.').next().unwrap_or(&version).parse()?;
 
         Ok(Self {
@@ -105,6 +107,7 @@ impl ForgeInstaller {
             version,
             norm_forge_version,
             short_version,
+            mc_branch_version,
             major_version,
 
             instance_dir,
@@ -129,8 +132,10 @@ impl ForgeInstaller {
         let (installer_file, installer_name) = self.try_downloading_from_urls(&[
             &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{ver}/forge-{ver}-{file_type}.jar", ver = self.short_version),
             &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{ver}/forge-{ver}-{file_type}.jar", ver = self.norm_forge_version),
+            &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{ver}/forge-{ver}-{file_type}.jar", ver = self.mc_branch_version),
             &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{ver}/forge-{ver}-{file_type_flipped}.jar", ver = self.short_version),
             &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{ver}/forge-{ver}-{file_type_flipped}.jar", ver = self.norm_forge_version),
+            &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{ver}/forge-{ver}-{file_type_flipped}.jar", ver = self.mc_branch_version),
             // Minecraft 1.1 to 1.5.1: Install as jarmod
             &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{}/forge-{}-client.zip", self.short_version, self.short_version),
             &format!("https://files.minecraftforge.net/maven/net/minecraftforge/forge/{}/forge-{}-client.zip", self.norm_forge_version, self.norm_forge_version),
@@ -260,19 +265,13 @@ impl ForgeInstaller {
             self.version_json
                 .javaVersion
                 .clone()
-                .map_or(JavaVersion::Java21, JavaVersion::from)
+                .map_or(JavaVersion::Java8, JavaVersion::from)
         } else {
             JavaVersion::Java8
         };
 
-        self.run_installer_with_java(
-            j_progress,
-            installer_name,
-            java_version,
-            !cfg!(target_os = "windows"),
-            2,
-        )
-        .await?;
+        self.run_installer_with_java(j_progress, installer_name, java_version, true, 2)
+            .await?;
 
         self.delete("ForgeInstaller.class").await?;
         if matches!(self.kind, InstanceKind::Client) {
@@ -311,6 +310,7 @@ impl ForgeInstaller {
             let mut command = Command::new(&java_path);
             command
                 .args([
+                    "-Duser.timezone=GMT",
                     "-cp",
                     &format!("{installer_name}{CLASSPATH_SEPARATOR}."),
                     "ForgeInstaller",
@@ -345,6 +345,25 @@ impl ForgeInstaller {
                             )
                             .await;
                     }
+                }
+
+                if allow_fallback
+                    && java_version != JavaVersion::Java8
+                    && (stdout.contains("Processor failed, invalid outputs")
+                        || stderr.contains("Processor failed, invalid outputs"))
+                {
+                    info!(
+                        "Processor checksum mismatch on {java_version:?}, retrying with Java 8..."
+                    );
+                    return self
+                        .run_installer_with_java(
+                            j_progress,
+                            installer_name,
+                            JavaVersion::Java8,
+                            false,
+                            network_retries_left,
+                        )
+                        .await;
                 }
 
                 if network_retries_left > 0
