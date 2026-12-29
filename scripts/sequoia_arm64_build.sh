@@ -23,7 +23,7 @@ rm -rf dist
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "target/$RUST_TARGET/$PROFILE/$BIN_NAME" "$MACOS_DIR/$BIN_NAME"
-cp assets/freedesktop/Info.plist "$APP_DIR/Contents/Info.plist"
+cp assets/macos/Info.plist "$APP_DIR/Contents/Info.plist"
 
 sips -s format icns "assets/icon/ql_logo.png" \
   --out "$RESOURCES_DIR/ql_logo.icns"

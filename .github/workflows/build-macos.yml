@@ -64,15 +64,31 @@ jobs:
       - name: Create DMG
         shell: bash
         run: |
-          mkdir dist
+          mkdir -p dist build/dmg
           APP_DIR="build/QuantumLauncher.app"
+          DMG_STAGE="build/dmg"
           MACOS_DIR="$APP_DIR/Contents/MacOS"
           RESOURCES_DIR="$APP_DIR/Contents/Resources"
           mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
           cp "target/${{ matrix.target }}/release/$BIN_NAME" "$MACOS_DIR/$BIN_NAME"
-          cp assets/freedesktop/Info.plist "$APP_DIR/Contents/Info.plist"
-          sips -s format icns "assets/icon/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
-          hdiutil create -volname "${{ env.BIN_NAME}}" -srcfolder "$APP_DIR" -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
+          cp assets/macos/Info.plist "$APP_DIR/Contents/Info.plist"
+          VERSION="$(grep -m1 '^version = ' quantum_launcher/Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP_DIR/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP_DIR/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string ${{ matrix.dep_target }}" "$APP_DIR/Contents/Info.plist"
+          sips -s format icns "assets/icon/512x512/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
+          codesign --force --deep --sign - "$APP_DIR"
+          cp -R "$APP_DIR" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          for attempt in 1 2 3 4 5; do
+            if hdiutil create -volname "${{ env.BIN_NAME }}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
 
       - name: Upload DMG
         uses: actions/upload-artifact@v7

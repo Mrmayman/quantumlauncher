@@ -16,6 +16,7 @@ jobs:
   dist:
     name: Build AppImage
     runs-on: ${{ matrix.runner }}
+    container: ghcr.io/pkgforge-dev/archlinux:latest
     strategy:
       fail-fast: false
       matrix:
@@ -24,71 +25,55 @@ jobs:
           - build: x86_64-appimage
             arch: x86_64
             runner: ubuntu-24.04
-            rust: stable
             target: x86_64-unknown-linux-gnu
-            cross: false
             final_name: appimage_x86_64
           - build: aarch64-appimage
             arch: aarch64
             runner: ubuntu-24.04-arm
-            rust: stable
             target: aarch64-unknown-linux-gnu
-            cross: false
             final_name: appimage_aarch64
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-        with:
-          submodules: true
+
+      - name: Preparing Container
+        uses: pkgforge-dev/anylinux-setup-action@v2
 
       - name: Install dependencies
         run: |
-          set -xe
-          sudo apt-get update && sudo apt-get install -y patchelf wget libdbus-1-dev pkg-config libdbus-1-3 libfuse2
-          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.arch }}.AppImage
-          sudo mv linuxdeploy-${{ matrix.arch }}.AppImage /usr/local/bin/linuxdeploy
-          sudo chmod +x /usr/local/bin/linuxdeploy
-          wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage
-          sudo mv appimagetool-${{ matrix.arch }}.AppImage /usr/local/bin/appimagetool
-          sudo chmod +x /usr/local/bin/appimagetool
-          if [ "${{ matrix.cross }}" == "true" ]; then
-            sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-          fi
-
-      - name: Install ${{ matrix.rust }} toolchain
-        shell: bash
-        run: |
-          rustup toolchain install ${{ matrix.rust }} --no-self-update
-          rustup default ${{ matrix.rust }}
-          rustup target add ${{ matrix.target }}
-          if [ "${{ matrix.cross }}" == "true" ]; then
-            cargo install cross --locked
-          fi
+          pacman -Syu --noconfirm sdl3 dbus pkgconf base-devel curl
+          get-debloated-pkgs --add-common --prefer-nano
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --target ${{ matrix.target }}
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Build binary
         run: |
-          if [ "${{ matrix.cross }}" == "true" ]; then
-            cross build --release --target ${{ matrix.target }}
-          else
-            cargo build --release --target ${{ matrix.target }}
-          fi
+          cargo build --release --target ${{ matrix.target }}
 
-      - name: Prepare AppDir and Build AppImage
+      - name: Build AppImage
+        env:
+          ARCH: ${{ matrix.arch }}
+          OUTPATH: ./dist
+          OUTNAME: quantum_launcher.AppImage
+          ICON: assets/icon/256x256/ql_logo.png
+          DESKTOP: assets/freedesktop/quantum-launcher.desktop
+          DEPLOY_OPENGL: "1"
+          DEPLOY_VULKAN: "1"
+          DEPLOY_PULSE: "1"
+          APPNAME: QuantumLauncher
         run: |
-          mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/{256x256,512x512}/apps
-          cp target/${{ matrix.target }}/release/${{ env.BIN_NAME }} AppDir/usr/bin/quantum-launcher
-          cp assets/freedesktop/quantum-launcher.desktop AppDir/usr/share/applications/io.github.Mrmayman.QuantumLauncher.desktop
-          cp assets/icon/256x256/ql_logo.png AppDir/usr/share/icons/hicolor/256x256/apps/io.github.Mrmayman.QuantumLauncher.png
-          cp assets/icon/512x512/ql_logo.png AppDir/usr/share/icons/hicolor/512x512/apps/io.github.Mrmayman.QuantumLauncher.png
-          linuxdeploy --appdir AppDir
-          if [ "${{ matrix.arch }}" == "x86_64" ]; then
-            ARCH=x86_64 appimagetool AppDir ${{ env.BIN_NAME }}.AppImage
-          else
-            ARCH=arm_aarch64 appimagetool AppDir ${{ env.BIN_NAME }}.AppImage
-          fi
+          set -euo pipefail
+          VERSION="$(grep -m1 '^version = ' quantum_launcher/Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+          export VERSION
           mkdir -p dist
-          cp ${{ env.BIN_NAME }}.AppImage dist/
+          cp "target/${{ matrix.target }}/release/${{ env.BIN_NAME }}" ./quantum-launcher
+          chmod 0755 ./quantum-launcher
+          quick-sharun ./quantum-launcher /usr/lib/libSDL3.so* /usr/bin/env
+          cc -shared -fPIC -O2 -o ./AppDir/lib/execve-sharun-hack.so assets/appimage/execve-sharun-hack.c -ldl
+          echo 'execve-sharun-hack.so' >> ./AppDir/.preload
+          echo 'export ANYLINUX_EXECVE_WRAP_PATHS="$DATADIR"' > ./AppDir/bin/execve-wrap-path.hook
+          quick-sharun --make-appimage
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
