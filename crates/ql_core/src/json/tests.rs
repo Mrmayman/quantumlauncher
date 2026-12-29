@@ -103,6 +103,111 @@ mod library_tests {
         }
     }
 
+    /// Regression test: rewriting a generic `natives-linux` LWJGL jar to the
+    /// Linux ARM build must also rewrite the on-disk artifact path.
+    /// Otherwise the ARM jar is stored at (and, if an x86_64 jar is already
+    /// there, shadowed by) the x86_64 path in the shared libraries folder,
+    /// so the wrong-arch natives get extracted and the game crashes.
+    #[cfg(any(
+        feature = "simulate_linux_arm64",
+        all(target_os = "linux", target_arch = "aarch64")
+    ))]
+    #[test]
+    fn linux_arm_natives_rewrite_artifact_path() {
+        use crate::json::VersionDetails;
+
+        let mut details: VersionDetails = serde_json::from_str(
+            r#"{
+                "assetIndex": {"id": "29", "sha1": "", "size": 1, "totalSize": 1, "url": "https://example.com/index.json"},
+                "assets": "29",
+                "downloads": {"client": {"sha1": "", "size": 1, "url": "https://example.com/client.jar"}},
+                "id": "26.3",
+                "libraries": [{
+                    "name": "org.lwjgl:lwjgl:3.4.3:natives-linux",
+                    "rules": [{"action": "allow", "os": {"name": "linux"}}],
+                    "downloads": {"artifact": {
+                        "path": "org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-linux.jar",
+                        "sha1": "0123456789abcdef0123456789abcdef01234567",
+                        "size": 12345,
+                        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-linux.jar"
+                    }}
+                }],
+                "mainClass": "net.minecraft.client.main.Main",
+                "releaseTime": "2026-12-24T00:00:00+00:00",
+                "time": "2026-12-24T00:00:00+00:00",
+                "type": "release"
+            }"#,
+        )
+        .expect("valid version json");
+
+        details.fix();
+
+        let library = &details.libraries[0];
+        assert_eq!(
+            library.name.as_deref(),
+            Some("org.lwjgl:lwjgl:3.4.3:natives-linux-arm64")
+        );
+        let artifact = library
+            .get_artifact()
+            .expect("library should have an artifact");
+        assert!(
+            artifact.url.ends_with("lwjgl-natives-linux-arm64.jar"),
+            "unexpected url: {}",
+            artifact.url
+        );
+        assert_eq!(
+            artifact.get_path(),
+            "org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-linux-arm64.jar"
+        );
+    }
+
+    /// Instances saved by a build with the path bug above already have the
+    /// ARM name/URL in `details.json` but still carry the x86_64 artifact
+    /// path. Loading them must repair the path, not bail out early just
+    /// because an ARM library is present.
+    #[cfg(any(
+        feature = "simulate_linux_arm64",
+        all(target_os = "linux", target_arch = "aarch64")
+    ))]
+    #[test]
+    fn linux_arm_natives_repair_saved_artifact_path() {
+        use crate::json::VersionDetails;
+
+        let mut details: VersionDetails = serde_json::from_str(
+            r#"{
+                "assetIndex": {"id": "29", "sha1": "", "size": 1, "totalSize": 1, "url": "https://example.com/index.json"},
+                "assets": "29",
+                "downloads": {"client": {"sha1": "", "size": 1, "url": "https://example.com/client.jar"}},
+                "id": "26.3",
+                "libraries": [{
+                    "name": "org.lwjgl:lwjgl:3.4.3:natives-linux-arm64",
+                    "rules": [{"action": "allow", "os": {"name": "linux", "arch": "aarch64"}}],
+                    "downloads": {"artifact": {
+                        "path": "org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-linux.jar",
+                        "sha1": "0123456789abcdef0123456789abcdef01234567",
+                        "size": 0,
+                        "url": "https://build.lwjgl.org/release/3.4.3/bin/lwjgl/lwjgl-natives-linux-arm64.jar"
+                    }}
+                }],
+                "mainClass": "net.minecraft.client.main.Main",
+                "releaseTime": "2026-12-24T00:00:00+00:00",
+                "time": "2026-12-24T00:00:00+00:00",
+                "type": "release"
+            }"#,
+        )
+        .expect("valid version json");
+
+        details.fix();
+
+        let artifact = details.libraries[0]
+            .get_artifact()
+            .expect("library should have an artifact");
+        assert_eq!(
+            artifact.get_path(),
+            "org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-linux-arm64.jar"
+        );
+    }
+
     #[test]
     fn lwjgl2_classifiers() {
         let lib = parse(&format!(

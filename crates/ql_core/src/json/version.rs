@@ -208,6 +208,25 @@ impl VersionDetails {
             return;
         }
 
+        // Repair instances saved by builds that rewrote the name/URL below
+        // but left the artifact path pointing at the x86_64 jar. Without
+        // this, an already-downloaded x86_64 jar at that path in the shared
+        // libraries folder shadows the ARM jar (its size check is skipped),
+        // so the wrong-arch natives keep getting extracted.
+        for lib in &mut self.libraries {
+            let Some(name) = &lib.name else { continue };
+            if !name.starts_with("org.lwjgl") || !name.ends_with(&format!("natives-{substr}")) {
+                continue;
+            }
+            if let Some(artifact) = lib
+                .downloads
+                .as_mut()
+                .and_then(|downloads| downloads.artifact.as_mut())
+            {
+                rewrite_natives_artifact_path(artifact, substr);
+            }
+        }
+
         if self
             .libraries
             .iter()
@@ -240,6 +259,10 @@ impl VersionDetails {
             );
             artifact.url = new_url;
             artifact.size = 0; // Zero skips the check
+            // The on-disk path must follow the URL/name, otherwise the ARM
+            // jar is stored at (or shadowed by an existing x86_64 jar at)
+            // the `natives-linux` path in the shared libraries folder.
+            rewrite_natives_artifact_path(artifact, substr);
             if let Some(name_stripped) = name.strip_suffix("linux") {
                 *name = format!("{name_stripped}{substr}")
             }
@@ -384,6 +407,26 @@ impl VersionDetails {
     pub fn is_lwjgl3(&self) -> bool {
         self.id.ends_with("-lwjgl3") || !self.is_before_or_eq(V_1_12_2)
     }
+}
+
+/// Points a rewritten Linux ARM natives artifact at its own on-disk path
+/// (e.g. `...-natives-linux-arm64.jar` instead of `...-natives-linux.jar`)
+/// and drops the x86_64 jar's checksum/size, which no longer describe it.
+#[cfg(any(
+    feature = "simulate_linux_arm64",
+    feature = "simulate_linux_arm32",
+    all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm"))
+))]
+fn rewrite_natives_artifact_path(artifact: &mut LibraryDownloadArtifact, substr: &str) {
+    let Some(path) = &mut artifact.path else {
+        return;
+    };
+    let Some(stripped) = path.strip_suffix("natives-linux.jar") else {
+        return;
+    };
+    *path = format!("{stripped}natives-{substr}.jar");
+    artifact.sha1.clear();
+    artifact.size = 0; // Zero skips the check
 }
 
 pub(super) fn normalize_game_id(id: &str) -> Cow<'_, str> {
