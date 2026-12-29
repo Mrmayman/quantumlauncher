@@ -157,6 +157,8 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Fixed the launch button remaining stuck on “Launching…” if account refresh fails"),
                 (0, "Fixed 1.13-1.20.1 crashing when running in native Linux Wayland (instead of XWayland)"),
                 (0, "Fixed game log having broken newlines"),
+                (0, "Fixed game argument parsing breaking when standalone flags (such as `--demo` or custom flags) are present on Forge 1.7.10–1.12.2 and OptiFine"),
+                (0, "Fixed Forge classpath migration failing on newer relative paths or Windows instances"),
 
                 (-1, "Mods"),
                 (0, "Fixed major performance issues and memory usage in Mods screen and Mod Store when browsing large mod lists"),
@@ -166,7 +168,6 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Fixed fabric installation failure on very old versions (eg. classic)"),
                 (0, "Fixed Modrinth pages sometimes appearing after selecting Curseforge, and vice versa"),
                 (0, "Fixed mods installed through Curseforge modpacks internally being stored as Modrinth mods"),
-                (0, "Fixed freeze when uninstalling Optifine in an Optifine + Forge setup"),
                 (0, "Fixed buggy version handling of 26.x versions"),
                 (0, "Fixed crashes in certain 26.2 pre-releases and 26.1 snapshots (now bypasses BetterJSONs, uses Mojang manifests)"),
                 (0, "Fixed more NeoForge version matching issues for Minecraft 26.x"),
@@ -178,6 +179,14 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Improved Quilt (Fabric mod) and NeoForge 1.20.1 (Forge mod) compatibility across Modrinth and CurseForge"),
                 (0, "Fixed Mod Store pagination and search error handling on Modrinth and CurseForge"),
                 (0, "Improved cross-backend dependency tracking between Modrinth and CurseForge mods"),
+
+                (-1, "Forge"),
+                (0, "Fixed freeze when uninstalling Optifine in an Optifine + Forge setup"),
+                (0, "Sped up Forge installation and fixed flaky `SocketTimeoutException` failures by reusing the already-downloaded Minecraft JAR and retrying transient network errors"),
+                (0, "Fixed Forge installation failing on certain versions due to library classifiers/extensions, 0-byte cached files, or Java version mismatches"),
+                (0, "Fixed Forge leaving behind temporary installer files after installation"),
+                (0, "Fixed pre-1.12 Forge server installations downloading the wrong installer JAR"),
+                (0, "Fixed Forge uninstallation leaving stale loader metadata behind or overwriting restored OptiFine config"),
 
                 (-1, "CurseForge"),
                 (0, "Fixed mods installed through CurseForge modpacks internally being stored as Modrinth mods"),

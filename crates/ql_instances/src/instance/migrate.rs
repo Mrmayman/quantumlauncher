@@ -126,23 +126,28 @@ impl GameLauncher {
             return Ok(()); // Forge isn't installed
         }
 
+        let sep = CLASSPATH_SEPARATOR.to_string();
+
         if version < &v0_4_0 {
             info!("Migrating Forge Classpath");
             let classpath = tokio::fs::read_to_string(&c_path).await.path(&c_path)?;
 
             let new_classpath = classpath
-                .split(':')
+                .split(CLASSPATH_SEPARATOR)
                 .map(|item| {
                     // migrate the absolute paths to relative paths, to fix renaming instances
-                    if let Some(index) = item.find("forge/libraries") {
+                    if let Some(index) = item
+                        .find("forge/libraries")
+                        .or_else(|| item.find(r"forge\libraries"))
+                    {
                         let substring = &item[index..];
                         format!("../{substring}")
                     } else {
-                        item.to_string() // Or handle the case where the substring isn't found
+                        item.to_string()
                     }
                 })
                 .collect::<Vec<String>>()
-                .join(":");
+                .join(&sep);
 
             tokio::fs::write(&c_path, &new_classpath)
                 .await
@@ -234,20 +239,23 @@ impl GameLauncher {
             .split(CLASSPATH_SEPARATOR)
             .filter(|n| n.split_whitespace().any(|n| !n.is_empty()))
         {
-            // /net/minecraftforge/forge/1.21.1-52.0.28/forge-1.21.1-52.0.28-universal.jar
-            let entry = entry
+            let clean_entry = if let Some(rel) = entry
                 .strip_prefix(forge_libs_dir)
-                .ok_or(GameLaunchError::ForgeInstallUpgradeStripPrefixError)?;
+                .or_else(|| entry.strip_prefix("../forge/libraries"))
+                .or_else(|| entry.strip_prefix(r"..\forge\libraries"))
+            {
+                // /net/minecraftforge/forge/1.21.1-52.0.28/forge-1.21.1-52.0.28-universal.jar
+                // -> net.minecraftforge:forge
+                transform_path(rel).ok_or(GameLaunchError::ForgeInstallUpgradeTransformPathError)?
+            } else if entry.starts_with("../forge/") || entry.starts_with(r"..\forge\") {
+                // 1.1 - 1.11.2 built-in forge jar
+                "net.minecraftforge:forge".to_owned()
+            } else {
+                return Err(GameLaunchError::ForgeInstallUpgradeStripPrefixError);
+            };
 
-            // /.net.minecraftforge:forge
-            let entry = transform_path(entry)
-                .ok_or(GameLaunchError::ForgeInstallUpgradeTransformPathError)?;
-
-            // net.minecraftforge:forge
-            let entry = &entry[2..];
-
-            classpath_entries.insert(entry.to_owned());
-            temp_forge_classpath_entries.push_str(entry);
+            classpath_entries.insert(clean_entry.clone());
+            temp_forge_classpath_entries.push_str(&clean_entry);
             temp_forge_classpath_entries.push('\n');
         }
         tokio::fs::write(&classpath_entries_path, temp_forge_classpath_entries)
@@ -257,49 +265,47 @@ impl GameLauncher {
     }
 }
 
-/// Converts a path string into the desired format:
-/// "/net/minecraftforge/forge/1.21.1-52.0.28/forge-1.21.1-52.0.28-universal.jar"
-/// -> "net.minecraftforge:forge"
+/// Converts a relative library path into `group:artifact`:
+/// `"/net/minecraftforge/forge/1.21.1-52.0.28/forge-1.21.1-52.0.28-universal.jar"`
+/// -> `"net.minecraftforge:forge"`
 fn transform_path(input: &str) -> Option<String> {
-    // Normalize the path separators for the current OS
-    let path = Path::new(input);
-    let components: Vec<&str> = path
-        .iter()
-        .map(|os_str| os_str.to_str().unwrap_or(""))
+    let components: Vec<&str> = Path::new(input)
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
         .collect();
 
     if components.len() < 3 {
-        // Ensure we have enough parts to remove the last two
         return None;
     }
 
-    // Remove the last two parts
     let meaningful_parts = &components[..components.len() - 2];
-
-    if meaningful_parts.is_empty() {
-        return None;
-    }
-
-    // Join the parts into the desired format
     let mut result = meaningful_parts.join(".");
-    if let Some(last_dot) = result.rfind('.') {
-        result.replace_range(last_dot..=last_dot, ":");
-    }
+    let last_dot = result.rfind('.')?;
+    result.replace_range(last_dot..=last_dot, ":");
 
     Some(result)
 }
 
 fn classpath_v0_3_1_to_v0_4(input: &str) -> String {
-    let mut parts: Vec<String> = input.split(':').map(str::to_owned).collect();
+    let sep = CLASSPATH_SEPARATOR.to_string();
+    let mut parts: Vec<String> = input
+        .split(CLASSPATH_SEPARATOR)
+        .map(str::to_owned)
+        .collect();
 
     if let Some(first) = parts.get_mut(0)
-        && let Some(index) = first.find("forge/libraries")
+        && let Some(index) = first
+            .find("forge/libraries")
+            .or_else(|| first.find(r"forge\libraries"))
     {
         let trimmed = &first[index..];
         *first = format!("../{trimmed}");
     }
 
-    parts.join(":")
+    parts.join(&sep)
 }
 
 /// Recursively moves `src` into `dst`, merging with an existing `dst`.

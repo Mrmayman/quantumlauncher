@@ -1063,27 +1063,46 @@ fn remove_substring(original: &str, to_remove: &str) -> Option<String> {
 }
 
 fn deduplicate_game_args(arr1: &[String], arr2: &[String]) -> Vec<String> {
-    // Helper function to insert key-value pairs in order
-    fn insert_pairs(arr: &[String], result: &mut Vec<String>, seen_keys: &mut HashSet<String>) {
-        let arr: Vec<String> = arr.iter().filter(|n| !n.is_empty()).cloned().collect();
-        for i in (0..arr.len()).step_by(2) {
-            let key = arr[i].clone();
-            let value = arr.get(i + 1).cloned();
-            if seen_keys.contains(&key) {
-                if let Some(value) = value {
-                    // Update value if the key already exists in result (i.e., in case of conflict, overwrite)
-                    if let Some(pos) = result.iter().position(|x| x == &key)
-                        && let Some(spot) = result.get_mut(pos + 1)
-                    {
-                        *spot = value; // Update the value for this key
-                    }
+    fn insert_args(arr: &[String], result: &mut Vec<String>, seen_keys: &mut HashSet<String>) {
+        let arr: Vec<&str> = arr
+            .iter()
+            .map(String::as_str)
+            .filter(|n| !n.is_empty())
+            .collect();
+        let mut i = 0;
+        while i < arr.len() {
+            let key = arr[i];
+            if !key.starts_with('-') {
+                result.push(key.to_owned());
+                i += 1;
+                continue;
+            }
+
+            let value = match arr.get(i + 1) {
+                Some(&next) if !next.starts_with('-') => {
+                    i += 2;
+                    Some(next)
+                }
+                _ => {
+                    i += 1;
+                    None
+                }
+            };
+
+            if seen_keys.contains(key) {
+                if let Some(value) = value
+                    && let Some(pos) = result.iter().position(|x| x == key)
+                    && let Some(spot) = result.get_mut(pos + 1)
+                    && !spot.starts_with('-')
+                {
+                    *spot = value.to_owned();
                 }
             } else {
-                result.push(key.clone());
+                result.push(key.to_owned());
                 if let Some(value) = value {
-                    result.push(value.clone());
+                    result.push(value.to_owned());
                 }
-                seen_keys.insert(key);
+                seen_keys.insert(key.to_owned());
             }
         }
     }
@@ -1091,10 +1110,9 @@ fn deduplicate_game_args(arr1: &[String], arr2: &[String]) -> Vec<String> {
     let mut result = Vec::new();
     let mut seen_keys = HashSet::new();
 
-    insert_pairs(arr1, &mut result, &mut seen_keys);
+    insert_args(arr1, &mut result, &mut seen_keys);
     // Second array overwrites first
-    insert_pairs(arr2, &mut result, &mut seen_keys);
+    insert_args(arr2, &mut result, &mut seen_keys);
 
-    // HashMap -> Vec<String> (key, value, key, value, ...)
     result
 }
