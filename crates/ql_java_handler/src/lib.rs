@@ -18,8 +18,8 @@
 //!
 //! | Platforms   | 8  | 16 | 17 | 21 | 25 |
 //! |:------------|:--:|:--:|:--:|:--:|:--:|
-//! | **Windows** `x86_64`  | ✅ | ✅ | ✅ | ✅ | ✅ |
-//! |  *Windows*  `i686`    | ✅ | ✅ | ✅ | 🟢²|    |
+//! | **Windows** `x86_64`  | 🟢 | ✅ | ✅ | ✅ | ✅ |
+//! |  *Windows*  `i686`    | 🟢 | ✅ | ✅ | 🟢²|    |
 //! | **Windows** `aarch64`²| 🟢¹| 🟢 | ✅ | ✅ | ✅ |
 //! | | | | | |
 //! | **macOS**   `x86_64`  | 🟢 | ✅ | ✅ | ✅ | ✅ |
@@ -295,7 +295,7 @@ async fn get_install_dir(version: JavaVersion) -> Result<PathBuf, JavaInstallErr
     let install_dir = java_installs_dir.join(version.to_string());
     tokio::fs::create_dir_all(&install_dir)
         .await
-        .path(java_installs_dir.clone())?;
+        .path(&install_dir)?;
     Ok(install_dir)
 }
 

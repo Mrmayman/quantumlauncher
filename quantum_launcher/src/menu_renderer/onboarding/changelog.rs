@@ -157,7 +157,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Fixed 1.13-1.20.1 crashing when running in native Linux Wayland (instead of XWayland)"),
                 (0, "Fixed game log having broken newlines"),
                 (0, "Fixed game argument parsing breaking when standalone flags (such as `--demo` or custom flags) are present on Forge 1.7.10–1.12.2 and OptiFine"),
-                (0, "Fixed Forge classpath migration failing on newer relative paths or Windows instances"),
+                (0, "Windows users now get Azul Zulu Java instead of Mojang-provided Java, fixing many issues (eg: Forge installer failure)"),
 
                 (-1, "Mods"),
                 (0, "Fixed major performance issues and memory usage in Mods screen and Mod Store when browsing large mod lists"),
@@ -177,6 +177,7 @@ pub fn changelog(config: &LauncherConfig) -> Element<'static> {
                 (0, "Fixed Mod Store pagination and search error handling on Modrinth and CurseForge"),
                 (0, "Improved cross-backend dependency tracking between Modrinth and CurseForge mods"),
                 (0, "Fixed Quilt version list sorting patch and pre-release versions out of order"),
+                (0, "Fixed Forge classpath migration failing on newer relative paths or Windows instances"),
 
                 (-1, "Forge"),
                 (0, "Fixed freeze when uninstalling Optifine in an Optifine + Forge setup"),
