@@ -103,11 +103,6 @@ mod library_tests {
         }
     }
 
-    /// Regression test: rewriting a generic `natives-linux` LWJGL jar to the
-    /// Linux ARM build must also rewrite the on-disk artifact path.
-    /// Otherwise the ARM jar is stored at (and, if an x86_64 jar is already
-    /// there, shadowed by) the x86_64 path in the shared libraries folder,
-    /// so the wrong-arch natives get extracted and the game crashes.
     #[cfg(any(
         feature = "simulate_linux_arm64",
         all(target_os = "linux", target_arch = "aarch64")
@@ -161,10 +156,6 @@ mod library_tests {
         );
     }
 
-    /// Instances saved by a build with the path bug above already have the
-    /// ARM name/URL in `details.json` but still carry the x86_64 artifact
-    /// path. Loading them must repair the path, not bail out early just
-    /// because an ARM library is present.
     #[cfg(any(
         feature = "simulate_linux_arm64",
         all(target_os = "linux", target_arch = "aarch64")

@@ -208,11 +208,7 @@ impl VersionDetails {
             return;
         }
 
-        // Repair instances saved by builds that rewrote the name/URL below
-        // but left the artifact path pointing at the x86_64 jar. Without
-        // this, an already-downloaded x86_64 jar at that path in the shared
-        // libraries folder shadows the ARM jar (its size check is skipped),
-        // so the wrong-arch natives keep getting extracted.
+        // Repair saved instances with the old x86_64 artifact path.
         for lib in &mut self.libraries {
             let Some(name) = &lib.name else { continue };
             if !name.starts_with("org.lwjgl") || !name.ends_with(&format!("natives-{substr}")) {
@@ -259,9 +255,6 @@ impl VersionDetails {
             );
             artifact.url = new_url;
             artifact.size = 0; // Zero skips the check
-            // The on-disk path must follow the URL/name, otherwise the ARM
-            // jar is stored at (or shadowed by an existing x86_64 jar at)
-            // the `natives-linux` path in the shared libraries folder.
             rewrite_natives_artifact_path(artifact, substr);
             if let Some(name_stripped) = name.strip_suffix("linux") {
                 *name = format!("{name_stripped}{substr}")
@@ -409,9 +402,7 @@ impl VersionDetails {
     }
 }
 
-/// Points a rewritten Linux ARM natives artifact at its own on-disk path
-/// (e.g. `...-natives-linux-arm64.jar` instead of `...-natives-linux.jar`)
-/// and drops the x86_64 jar's checksum/size, which no longer describe it.
+/// Rewrite the artifact path to `natives-{substr}.jar`, clearing stale sha1/size.
 #[cfg(any(
     feature = "simulate_linux_arm64",
     feature = "simulate_linux_arm32",
