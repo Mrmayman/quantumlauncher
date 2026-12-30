@@ -313,9 +313,9 @@ jobs:
               cp "$binary_path" target/nfpm-stage/quantum_launcher
               chmod 0755 target/nfpm-stage/quantum_launcher
               export VERSION NFPM_ARCH
-              nfpm package -f assets/freedesktop/nfpm.yaml -p deb -t dist/
-              nfpm package -f assets/freedesktop/nfpm.yaml -p rpm -t dist/
-              nfpm package -f assets/freedesktop/nfpm.yaml -p archlinux -t dist/
+              nfpm package -f assets/freedesktop/nfpm.yaml -p deb -t "dist/${{ env.PROJECT_NAME }}_${platform}.deb"
+              nfpm package -f assets/freedesktop/nfpm.yaml -p rpm -t "dist/${{ env.PROJECT_NAME }}_${platform}.rpm"
+              nfpm package -f assets/freedesktop/nfpm.yaml -p archlinux -t "dist/${{ env.PROJECT_NAME }}_${platform}.pkg.tar.zst"
           done
           for arch_pair in "linux_musl_x86_64:amd64" "linux_musl_aarch64:arm64"; do
               platform="${arch_pair%%:*}"
@@ -325,7 +325,7 @@ jobs:
               cp "$musl_bin" target/nfpm-stage/quantum_launcher
               chmod 0755 target/nfpm-stage/quantum_launcher
               export VERSION NFPM_ARCH
-              nfpm package -f assets/freedesktop/nfpm.yaml -p apk -t dist/
+              nfpm package -f assets/freedesktop/nfpm.yaml -p apk -t "dist/${{ env.PROJECT_NAME }}_${platform}.apk"
           done
 
       - name: Create Release and Upload Archives

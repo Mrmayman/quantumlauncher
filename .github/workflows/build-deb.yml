@@ -78,7 +78,7 @@ jobs:
           chmod 0755 target/nfpm-stage/quantum_launcher
           VERSION="$(grep -m1 '^version = ' quantum_launcher/Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
           export VERSION NFPM_ARCH
-          nfpm package -f assets/freedesktop/nfpm.yaml -p deb -t dist/
+          nfpm package -f assets/freedesktop/nfpm.yaml -p deb -t "dist/${{ env.PROJECT_NAME }}_linux_${{ matrix.arch }}.deb"
 
       - uses: actions/upload-artifact@v7
         with:
