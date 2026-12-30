@@ -177,17 +177,15 @@ jobs:
             cp "target/${{ matrix.target }}/$PROFILE/${{ env.BIN_NAME }}.exe" "dist/"
           elif [[ "${{ matrix.build }}" =~ "macos" ]]; then
             APP_DIR="build/QuantumLauncher.app"
-            DMG_STAGE="build/dmg"
             MACOS_DIR="$APP_DIR/Contents/MacOS"
             RESOURCES_DIR="$APP_DIR/Contents/Resources"
-            mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$DMG_STAGE"
+            mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
             cp "target/${{ matrix.target }}/$PROFILE/${{ env.BIN_NAME }}" "$MACOS_DIR/${{ env.BIN_NAME }}"
             cp assets/macos/Info.plist "$APP_DIR/Contents/Info.plist"
             sips -s format icns "assets/icon/512x512/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
             codesign --force --deep --sign - "$APP_DIR"
-            cp -R "$APP_DIR" "$DMG_STAGE/"
-            ln -s /Applications "$DMG_STAGE/Applications"
-            hdiutil create -volname "${{ env.BIN_NAME }}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
+            ln -s /Applications build/Applications
+            hdiutil create -volname "${{ env.BIN_NAME }}" -srcfolder build -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
           elif [[ "${{ matrix.build }}" =~ "linux" ]]; then
             cp "target/${{ matrix.target }}/$PROFILE/${{ env.BIN_NAME }}" "dist/"
           fi

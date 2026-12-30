@@ -64,9 +64,8 @@ jobs:
       - name: Create DMG
         shell: bash
         run: |
-          mkdir -p dist build/dmg
+          mkdir dist
           APP_DIR="build/QuantumLauncher.app"
-          DMG_STAGE="build/dmg"
           MACOS_DIR="$APP_DIR/Contents/MacOS"
           RESOURCES_DIR="$APP_DIR/Contents/Resources"
           mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
@@ -74,9 +73,8 @@ jobs:
           cp assets/macos/Info.plist "$APP_DIR/Contents/Info.plist"
           sips -s format icns "assets/icon/512x512/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
           codesign --force --deep --sign - "$APP_DIR"
-          cp -R "$APP_DIR" "$DMG_STAGE/"
-          ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "${{ env.BIN_NAME }}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
+          ln -s /Applications build/Applications
+          hdiutil create -volname "${{ env.BIN_NAME }}" -srcfolder build -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
 
       - name: Upload DMG
         uses: actions/upload-artifact@v7
