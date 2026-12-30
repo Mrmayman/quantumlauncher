@@ -271,9 +271,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          NFPM_VER="2.48.0"
+          NFPM_VER="2.49.2"
           curl --proto '=https' --proto-redir =https -fsSL -o /tmp/nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_amd64.deb"
-          echo "787af76e172dd5fc7cedf4d7c5a090a2f62be9001557a4db1103e270f90ddefd  /tmp/nfpm.deb" | sha256sum -c -
+          echo "e0bdebb4da741c4aa36a807543769fef350f0c9c444e4838b57477162af75456  /tmp/nfpm.deb" | sha256sum -c -
           sudo dpkg -i /tmp/nfpm.deb
 
       - name: Build archive and Copy binaries

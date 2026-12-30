@@ -62,13 +62,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          NFPM_VER="2.48.0"
+          NFPM_VER="2.49.2"
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
             NFPM_ARCH="arm64"
-            EXPECTED_SHA="8e9cd8b4ed372a5e8af555a997dfe5e111cb6c7d4d757fd0a0368a35ad84a9b0"
+            EXPECTED_SHA="d6ea210a9bb2807674e260229d20d8132ea43b355b97705517b1732334bcbdba"
           else
             NFPM_ARCH="amd64"
-            EXPECTED_SHA="787af76e172dd5fc7cedf4d7c5a090a2f62be9001557a4db1103e270f90ddefd"
+            EXPECTED_SHA="e0bdebb4da741c4aa36a807543769fef350f0c9c444e4838b57477162af75456"
           fi
           curl --proto '=https' --proto-redir =https -fsSL -o /tmp/nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_${NFPM_ARCH}.deb"
           echo "${EXPECTED_SHA}  /tmp/nfpm.deb" | sha256sum -c -
