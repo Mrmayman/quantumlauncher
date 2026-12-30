@@ -55,12 +55,14 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           OUTPATH: ./dist
-          OUTNAME: quantum_launcher.AppImage
+          OUTNAME: quantum_launcher_appimage_${{ matrix.arch }}.AppImage
           ICON: assets/icon/256x256/ql_logo.png
           DESKTOP: assets/freedesktop/quantum-launcher.desktop
           DEPLOY_OPENGL: "1"
           DEPLOY_VULKAN: "1"
           DEPLOY_PULSE: "1"
+          ADD_HOOKS: "self-updater.hook"
+          UPINFO: "gh-releases-zsync|${{ github.repository_owner }}|${{ github.event.repository.name }}|latest|quantum_launcher_appimage_${{ matrix.arch }}.AppImage.zsync"
           APPNAME: QuantumLauncher
         run: |
           set -euo pipefail
@@ -74,6 +76,8 @@ jobs:
           echo 'execve-sharun-hack.so' >> ./AppDir/.preload
           echo 'export ANYLINUX_EXECVE_WRAP_PATHS="$DATADIR"' > ./AppDir/bin/execve-wrap-path.hook
           quick-sharun --make-appimage
+          test -f "dist/${OUTNAME}"
+          test -f "dist/${OUTNAME}.zsync"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
