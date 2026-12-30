@@ -218,11 +218,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        build: [x86_64-alpine, aarch64-alpine]
         include:
-          - runner: ubuntu-26.04
+          - build: x86_64-alpine
+            runner: ubuntu-26.04
             target: x86_64-unknown-linux-musl
             final_name: linux_musl_x86_64
-          - runner: ubuntu-26.04-arm
+          - build: aarch64-alpine
+            runner: ubuntu-26.04-arm
             target: aarch64-unknown-linux-musl
             final_name: linux_musl_aarch64
     steps:
@@ -296,7 +299,9 @@ jobs:
               binary_path=$(find "$dir" -type f | head -n 1)
               platform_name=$(basename "$dir" | sed 's/quantum-launcher-//')
               pkgname="${{ env.PROJECT_NAME }}_${platform_name}"
-              if [[ "$platform_name" =~ "appimage" ]]; then
+              if [[ "$platform_name" =~ "musl" ]]; then
+                  continue
+              elif [[ "$platform_name" =~ "appimage" ]]; then
                   chmod +x "$dir"/*.AppImage
                   cp "$dir"/*.AppImage "$dir"/*.AppImage.zsync dist/
               elif [[ "$platform_name" =~ "linux" ]]; then
