@@ -6,7 +6,7 @@ Version:        0.6.0
 Release:        1%{?dist}
 Summary:        Simple Minecraft Launcher written in Rust
 
-License:        GPLv3
+License:        GPL-3.0-only
 URL:            https://mrmayman.github.io/quantumlauncher
 Source:         {{{ git_dir_pack }}}
 
@@ -28,8 +28,10 @@ cargo build --profile release --locked
 %install
 install -Dm755 target/release/quantum_launcher %{buildroot}%{_bindir}/quantum-launcher
 install -Dm644 assets/freedesktop/quantum-launcher.desktop %{buildroot}%{_datadir}/applications/io.github.Mrmayman.QuantumLauncher.desktop
-install -Dm644 assets/icon/256x256/ql_logo.png %{buildroot}%{_datadir}/pixmaps/io.github.Mrmayman.QuantumLauncher.png
-install -Dm644 assets/icon/256x256/ql_logo.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/io.github.Mrmayman.QuantumLauncher.png
+for size in 32 128 256 512; do
+    install -Dm644 "assets/icon/${size}x${size}/ql_logo.png" \
+        "%{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/io.github.Mrmayman.QuantumLauncher.png"
+done
 install -Dm644 assets/freedesktop/quantum-launcher.metainfo.xml %{buildroot}%{_datadir}/metainfo/io.github.Mrmayman.QuantumLauncher.metainfo.xml
 
 %files
@@ -37,8 +39,7 @@ install -Dm644 assets/freedesktop/quantum-launcher.metainfo.xml %{buildroot}%{_d
 %doc README.md
 %{_bindir}/quantum-launcher
 %{_datadir}/applications/io.github.Mrmayman.QuantumLauncher.desktop
-%{_datadir}/pixmaps/io.github.Mrmayman.QuantumLauncher.png
-%{_datadir}/icons/hicolor/256x256/apps/io.github.Mrmayman.QuantumLauncher.png
+%{_datadir}/icons/hicolor/*/apps/io.github.Mrmayman.QuantumLauncher.png
 %{_datadir}/metainfo/io.github.Mrmayman.QuantumLauncher.metainfo.xml
 
 %changelog

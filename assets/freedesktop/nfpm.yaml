@@ -33,6 +33,10 @@ contents:
     dst: /usr/share/applications/io.github.Mrmayman.QuantumLauncher.desktop
   - src: assets/freedesktop/quantum-launcher.metainfo.xml
     dst: /usr/share/metainfo/io.github.Mrmayman.QuantumLauncher.metainfo.xml
+  - src: assets/icon/32x32/ql_logo.png
+    dst: /usr/share/icons/hicolor/32x32/apps/io.github.Mrmayman.QuantumLauncher.png
+  - src: assets/icon/128x128/ql_logo.png
+    dst: /usr/share/icons/hicolor/128x128/apps/io.github.Mrmayman.QuantumLauncher.png
   - src: assets/icon/256x256/ql_logo.png
     dst: /usr/share/icons/hicolor/256x256/apps/io.github.Mrmayman.QuantumLauncher.png
   - src: assets/icon/512x512/ql_logo.png
