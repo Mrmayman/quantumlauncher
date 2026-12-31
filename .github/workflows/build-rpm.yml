@@ -10,8 +10,8 @@ env:
 
 jobs:
   RPM:
-    name: Fedora
-    runs-on: ubuntu-latest
+    name: Fedora (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     container:
       image: ${{ matrix.altarch }}/${{ matrix.os }}:${{ matrix.version }}
     strategy:
@@ -23,6 +23,13 @@ jobs:
             os: fedora
             arch: x86_64
             altarch: amd64
+            runner: ubuntu-latest
+          - docker: fedora-latest
+            version: latest
+            os: fedora
+            arch: aarch64
+            altarch: arm64v8
+            runner: ubuntu-26.04-arm
 
     steps:
       - name: Install Build Dependencies
@@ -31,7 +38,7 @@ jobs:
 
       - name: Clone Repo
         run: |
-          git clone https://github.com/Mrmayman/quantumlauncher.git
+          git clone --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" quantumlauncher
 
       - name: Build release package
         run: |
