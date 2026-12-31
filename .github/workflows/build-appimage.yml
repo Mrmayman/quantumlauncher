@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Preparing Container
-        uses: pkgforge-dev/anylinux-setup-action@v2
+        uses: pkgforge-dev/anylinux-setup-action@v7
 
       - name: Install dependencies
         run: |
@@ -64,6 +64,7 @@ jobs:
           ADD_HOOKS: "self-updater.hook"
           UPINFO: "gh-releases-zsync|${{ github.repository_owner }}|${{ github.event.repository.name }}|latest|quantum_launcher_appimage_${{ matrix.arch }}.AppImage.zsync"
           APPNAME: QuantumLauncher
+          ANYLINUX_INTERCEPT_EXECVE_PATHS: '${XDG_DATA_HOME:-$HOME/.local/share}'
         run: |
           set -euo pipefail
           VERSION="$(grep -m1 '^version = ' quantum_launcher/Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
@@ -71,10 +72,7 @@ jobs:
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ env.BIN_NAME }}" ./quantum-launcher
           chmod 0755 ./quantum-launcher
-          quick-sharun ./quantum-launcher /usr/lib/libSDL3.so* /usr/bin/env
-          cc -shared -fPIC -O2 -o ./AppDir/lib/execve-sharun-hack.so assets/appimage/execve-sharun-hack.c -ldl
-          echo 'execve-sharun-hack.so' >> ./AppDir/.preload
-          echo 'export ANYLINUX_EXECVE_WRAP_PATHS="$DATADIR"' > ./AppDir/bin/execve-wrap-path.hook
+          quick-sharun ./quantum-launcher /usr/lib/libSDL3.so*
           quick-sharun --make-appimage
           test -f "dist/${OUTNAME}"
           test -f "dist/${OUTNAME}.zsync"
