@@ -42,14 +42,16 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pacman -Syu --noconfirm sdl3 dbus pkgconf base-devel curl
+          pacman -Syu --noconfirm sdl3 dbus pkgconf base-devel curl \
+           libx11 libxcursor libxi libxkbcommon libxkbcommon-x11    \
+           libxrandr wayland wayland-protocols
           get-debloated-pkgs --add-common --prefer-nano
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --target ${{ matrix.target }}
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Build binary
         run: |
-          cargo build --release --target ${{ matrix.target }}
+          cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Build AppImage
         env:
@@ -76,6 +78,7 @@ jobs:
           quick-sharun --make-appimage
           test -f "dist/${OUTNAME}"
           test -f "dist/${OUTNAME}.zsync"
+          quick-sharun --test "dist/${OUTNAME}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
