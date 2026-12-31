@@ -162,9 +162,9 @@ jobs:
 
           PROFILE=${{ steps.determine_profile.outputs.profile }}
           if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --profile $PROFILE --target ${{ matrix.target }}
+            cross build --profile $PROFILE --locked --target ${{ matrix.target }}
           else
-            cargo build --profile $PROFILE --target ${{ matrix.target }}
+            cargo build --profile $PROFILE --locked --target ${{ matrix.target }}
           fi
 
       - name: Build archive
@@ -226,7 +226,7 @@ jobs:
             apk add --no-cache bash curl git build-base pkgconf dbus-dev
             curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --target ${{ matrix.target }}
             export PATH="$HOME/.cargo/bin:$PATH"
-            RUSTFLAGS="-C target-feature=-crt-static" cargo build --profile release --target ${{ matrix.target }}
+            RUSTFLAGS="-C target-feature=-crt-static" cargo build --profile release --locked --target ${{ matrix.target }}
           '
 
       - uses: actions/upload-artifact@v7
