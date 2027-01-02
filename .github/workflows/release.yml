@@ -162,9 +162,9 @@ jobs:
 
           PROFILE=${{ steps.determine_profile.outputs.profile }}
           if [ "${{ matrix.cross }}" = "true" ]; then
-            cross build --profile $PROFILE --target ${{ matrix.target }}
+            cross build --profile $PROFILE --locked --target ${{ matrix.target }}
           else
-            cargo build --profile $PROFILE --target ${{ matrix.target }}
+            cargo build --profile $PROFILE --locked --target ${{ matrix.target }}
           fi
 
       - name: Build archive
@@ -181,9 +181,11 @@ jobs:
             RESOURCES_DIR="$APP_DIR/Contents/Resources"
             mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
             cp "target/${{ matrix.target }}/$PROFILE/${{ env.BIN_NAME }}" "$MACOS_DIR/${{ env.BIN_NAME }}"
-            cp assets/freedesktop/Info.plist "$APP_DIR/Contents/Info.plist"
-            sips -s format icns "assets/icon/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
-            hdiutil create -volname "${{ env.BIN_NAME}}" -srcfolder "$APP_DIR" -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
+            cp assets/macos/Info.plist "$APP_DIR/Contents/Info.plist"
+            sips -s format icns "assets/icon/512x512/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
+            codesign --force --deep --sign - "$APP_DIR"
+            ln -s /Applications build/Applications
+            hdiutil create -volname "${{ env.BIN_NAME }}" -srcfolder build -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
           elif [[ "${{ matrix.build }}" =~ "linux" ]]; then
             cp "target/${{ matrix.target }}/$PROFILE/${{ env.BIN_NAME }}" "dist/"
           fi
@@ -196,42 +198,99 @@ jobs:
   build-appimages:
     uses: ./.github/workflows/build-appimage.yml
 
+  build-musl:
+    name: build-musl
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [x86_64-alpine, aarch64-alpine]
+        include:
+          - build: x86_64-alpine
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            final_name: linux_musl_x86_64
+          - build: aarch64-alpine
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            final_name: linux_musl_aarch64
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Docker Build binary
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src alpine:latest sh -eu -c '
+            apk add --no-cache bash curl git build-base pkgconf dbus-dev
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --target ${{ matrix.target }}
+            export PATH="$HOME/.cargo/bin:$PATH"
+            RUSTFLAGS="-C target-feature=-crt-static" cargo build --profile release --locked --target ${{ matrix.target }}
+          '
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quantum-launcher-${{ matrix.final_name }}
+          path: target/${{ matrix.target }}/release/${{ env.BIN_NAME }}
+
   publish:
     name: Publish
-    needs: [dist, build-appimages]
+    needs: [dist, build-appimages, build-musl]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
 
       - name: Determine Release Metadata
         id: meta
         run: |
           set -xe
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ ${{ github.event.inputs.tag_name }} != "" ]; then
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ "${{ github.event.inputs.tag_name }}" != "" ]; then
             echo "tag=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
             echo "title=${{ github.event.inputs.release_title || github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
             echo "enabled=${{ github.event.inputs.create_release }}" >> $GITHUB_OUTPUT
-
-            # echo "body<<EOF" >> $GITHUB_OUTPUT
-            # echo "$MANUAL_BODY" >> $GITHUB_OUTPUT
-            # echo "EOF" >> $GITHUB_OUTPUT
+            echo "version=${{ github.event.inputs.tag_name }}" | sed 's/^version=v/version=/' >> $GITHUB_OUTPUT
           elif [ "${{ github.event_name }}" == "push" ]; then
             TAG_NAME=${GITHUB_REF#refs/tags/}
             echo "tag=$TAG_NAME" >> $GITHUB_OUTPUT
             echo "title=$TAG_NAME" >> $GITHUB_OUTPUT
             echo "enabled=true" >> $GITHUB_OUTPUT
+            echo "version=${TAG_NAME#v}" >> $GITHUB_OUTPUT
+          else
+            VERSION="$(grep -m1 '^version = ' quantum_launcher/Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+            echo "version=$VERSION" >> $GITHUB_OUTPUT
           fi
+
+      - name: Install nfpm
+        shell: bash
+        run: |
+          set -euo pipefail
+          NFPM_VER="2.49.2"
+          curl --proto '=https' --proto-redir =https -fsSL -o /tmp/nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_amd64.deb"
+          echo "e0bdebb4da741c4aa36a807543769fef350f0c9c444e4838b57477162af75456  /tmp/nfpm.deb" | sha256sum -c -
+          sudo dpkg -i /tmp/nfpm.deb
 
       - name: Build archive and Copy binaries
         shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -xe
-          mkdir -p dist
-          for dir in quantum-launcher-* ; do
+          mkdir -p dist target/nfpm-stage
+          for dir in artifacts/quantum-launcher-* ; do
               binary_path=$(find "$dir" -type f | head -n 1)
               platform_name=$(basename "$dir" | sed 's/quantum-launcher-//')
               pkgname="${{ env.PROJECT_NAME }}_${platform_name}"
-              if [[ "$platform_name" =~ "linux" ]] || [[ "$platform_name" =~ "appimage" ]]; then
+              if [[ "$platform_name" =~ "musl" ]]; then
+                  continue
+              elif [[ "$platform_name" =~ "appimage" ]]; then
+                  chmod +x "$dir"/*.AppImage
+                  cp "$dir"/*.AppImage "$dir"/*.AppImage.zsync dist/
+              elif [[ "$platform_name" =~ "linux" ]]; then
                   chmod +x "$binary_path"
                   tar -czvf "dist/$pkgname.tar.gz" -C "$(dirname "$binary_path")" .
               elif [[ "$platform_name" =~ "macos" ]]; then
@@ -239,6 +298,28 @@ jobs:
               else
                   zip -j "dist/$pkgname.zip" "$binary_path"
               fi
+          done
+          for arch_pair in "linux_x86_64:amd64" "linux_aarch64:arm64"; do
+              platform="${arch_pair%%:*}"
+              NFPM_ARCH="${arch_pair##*:}"
+              binary_path="artifacts/quantum-launcher-${platform}/${{ env.BIN_NAME }}"
+              [ -f "$binary_path" ] || continue
+              cp "$binary_path" target/nfpm-stage/quantum_launcher
+              chmod 0755 target/nfpm-stage/quantum_launcher
+              export VERSION NFPM_ARCH
+              nfpm package -f assets/freedesktop/nfpm.yaml -p deb -t "dist/${{ env.PROJECT_NAME }}_${platform}.deb"
+              nfpm package -f assets/freedesktop/nfpm.yaml -p rpm -t "dist/${{ env.PROJECT_NAME }}_${platform}.rpm"
+              nfpm package -f assets/freedesktop/nfpm.yaml -p archlinux -t "dist/${{ env.PROJECT_NAME }}_${platform}.pkg.tar.zst"
+          done
+          for arch_pair in "linux_musl_x86_64:amd64" "linux_musl_aarch64:arm64"; do
+              platform="${arch_pair%%:*}"
+              NFPM_ARCH="${arch_pair##*:}"
+              musl_bin="artifacts/quantum-launcher-${platform}/${{ env.BIN_NAME }}"
+              [ -f "$musl_bin" ] || continue
+              cp "$musl_bin" target/nfpm-stage/quantum_launcher
+              chmod 0755 target/nfpm-stage/quantum_launcher
+              export VERSION NFPM_ARCH
+              nfpm package -f assets/freedesktop/nfpm.yaml -p apk -t "dist/${{ env.PROJECT_NAME }}_${platform}.apk"
           done
 
       - name: Create Release and Upload Archives

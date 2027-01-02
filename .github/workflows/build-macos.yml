@@ -56,9 +56,9 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.cross }}" == "true" ]; then
-            cross build --release --target ${{ matrix.target }}
+            cross build --release --locked --target ${{ matrix.target }}
           else
-            cargo build --release --target ${{ matrix.target }}
+            cargo build --release --locked --target ${{ matrix.target }}
           fi
 
       - name: Create DMG
@@ -70,9 +70,11 @@ jobs:
           RESOURCES_DIR="$APP_DIR/Contents/Resources"
           mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
           cp "target/${{ matrix.target }}/release/$BIN_NAME" "$MACOS_DIR/$BIN_NAME"
-          cp assets/freedesktop/Info.plist "$APP_DIR/Contents/Info.plist"
-          sips -s format icns "assets/icon/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
-          hdiutil create -volname "${{ env.BIN_NAME}}" -srcfolder "$APP_DIR" -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
+          cp assets/macos/Info.plist "$APP_DIR/Contents/Info.plist"
+          sips -s format icns "assets/icon/512x512/ql_logo.png" --out "$RESOURCES_DIR/ql_logo.icns"
+          codesign --force --deep --sign - "$APP_DIR"
+          ln -s /Applications build/Applications
+          hdiutil create -volname "${{ env.BIN_NAME }}" -srcfolder build -ov -format UDZO "dist/${{ env.BIN_NAME }}.dmg"
 
       - name: Upload DMG
         uses: actions/upload-artifact@v7

@@ -34,6 +34,11 @@ jobs:
       - name: Checkout sources
         uses: actions/checkout@v7
 
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config libdbus-1-3
+
       - name: Install ${{ matrix.rust }} toolchain
         shell: bash
         run: |
@@ -48,22 +53,32 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.cross }}" == "true" ]; then
-            cross build --release --target ${{ matrix.target }}
+            cross build --release --locked --target ${{ matrix.target }}
           else
-            cargo build --release --target ${{ matrix.target }}
+            cargo build --release --locked --target ${{ matrix.target }}
           fi
 
       - name: Build DEB
+        shell: bash
         run: |
-          sudo apt-get install fakeroot
-          mkdir -p dist build
-
-          install -D "assets/freedesktop/quantum-launcher.desktop" "build/usr/share/applications/quantum-launcher.desktop"
-          install -D "assets/freedesktop/quantum-launcher.metainfo.xml" "build/usr/share/metainfo/quantum-launcher.metainfo.xml"
-          install -D "assets/icon/256x256/ql_logo.png" "build/usr/share/icons/hicolor/256x256/apps/io.github.Mrmayman.QuantumLauncher.png"
-          install -D "target/${{ matrix.target }}/release/${{ env.BIN_NAME }}" "build/usr/bin/quantum-launcher"
-          mv "assets/freedesktop/debian" "build/DEBIAN"
-          fakeroot dpkg-deb --build build dist/$PROJECT_NAME-${{ matrix.build }}.deb
+          set -euo pipefail
+          NFPM_VER="2.49.2"
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            NFPM_ARCH="arm64"
+            EXPECTED_SHA="d6ea210a9bb2807674e260229d20d8132ea43b355b97705517b1732334bcbdba"
+          else
+            NFPM_ARCH="amd64"
+            EXPECTED_SHA="e0bdebb4da741c4aa36a807543769fef350f0c9c444e4838b57477162af75456"
+          fi
+          curl --proto '=https' --proto-redir =https -fsSL -o /tmp/nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_${NFPM_ARCH}.deb"
+          echo "${EXPECTED_SHA}  /tmp/nfpm.deb" | sha256sum -c -
+          sudo dpkg -i /tmp/nfpm.deb
+          mkdir -p dist target/nfpm-stage
+          cp "target/${{ matrix.target }}/release/${{ env.BIN_NAME }}" target/nfpm-stage/quantum_launcher
+          chmod 0755 target/nfpm-stage/quantum_launcher
+          VERSION="$(grep -m1 '^version = ' quantum_launcher/Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+          export VERSION NFPM_ARCH
+          nfpm package -f assets/freedesktop/nfpm.yaml -p deb -t "dist/${{ env.PROJECT_NAME }}_linux_${{ matrix.arch }}.deb"
 
       - uses: actions/upload-artifact@v7
         with:
